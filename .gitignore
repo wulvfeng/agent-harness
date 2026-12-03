@@ -1,0 +1,39 @@
+# 字节码与构建产物
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+*.egg-info/
+src/*.egg-info/
+.eggs/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 测试与覆盖率
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# 类型检查与格式化
+.mypy_cache/
+.ruff_cache/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 本地环境与密钥
+.env
+*.local
+
+# 运行时产物（dsh / codex 的本地状态）
+.dsh/
+.dshsmoke/
