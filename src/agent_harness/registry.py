@@ -124,6 +124,12 @@ def create_default_registry() -> HarnessRegistry:
             apply_skills=True,
             stream_items=True,
             structured_output=True,
+            # 会话恢复：codex 的 thread 归档在 CODEX_HOME，退出即归档，
+            # 恢复走 unarchive→resume；恢复时 sandbox/cwd/model 沿用原线程。
+            resume=True,
+            resume_scope="thread",
+            resume_requires=("session_id",),
+            portable_export=True,
         ),
     ))
     reg.register(HarnessSpec(
@@ -145,6 +151,12 @@ def create_default_registry() -> HarnessRegistry:
             apply_skills=True,
             stream_items=False,
             structured_output=False,
+            # 会话恢复：dsh 的 session 持久化在 DSH_HOME，resume 与续跑分离；
+            # 运行时槽位 key = (cwd, model, skills, permission_mode) 必须一致。
+            resume=True,
+            resume_scope="session",
+            resume_requires=("session_id", "cwd", "model", "skills", "sandbox"),
+            portable_export=True,
         ),
     ))
     return reg

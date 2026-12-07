@@ -48,6 +48,14 @@ class HarnessCapabilities:
     apply_skills: bool = False
     stream_items: bool = False
     structured_output: bool = False
+    # ---- 会话恢复能力（P0，2026-12-07）----
+    # 默认全 False：第三方未声明 = 不支持恢复，SessionManager 走新会话路径。
+    resume: bool = False
+    resume_scope: Literal["thread", "session", "none"] = "none"
+    # 恢复时必须一致的指纹字段（名字对应 SessionState 字段名）。
+    resume_requires: tuple[str, ...] = ()
+    # 是否支持把 home 打包进 payload（跨机迁移）；False = 只支持就地引用。
+    portable_export: bool = False
 
     def supports(self, level: SandboxLevel) -> bool:
         return level in self.sandbox_levels

@@ -2,6 +2,24 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循语义化版本。
 
+## [0.2.0] - 2026-12-07
+
+### 新增（P0 · 会话状态抽象层）
+
+- `session_state`：`SessionState`（跨基座可序列化的会话身份）、`SessionEvent` 统一事件
+- `session_store`：`SessionStore` Protocol + 三档默认（InMemory / FileSystem / Null），
+  `create_default_session_store()`；文件系统版原子写 + per-key 锁 + opaque key
+- `session`：`SessionManager`，包内编排恢复快慢路径、指纹校验、home 丢失检测
+- `session_home`：适配器专用 home 打包/检测工具（zip slip 防线）
+- `capabilities`：新增 `resume` / `resume_scope` / `resume_requires` / `portable_export`
+  四个能力字段（默认保守 False，不改现有行为）
+- 两家适配器新增 `session_home_exists` / `export_session` / `import_session`
+
+### 约束
+
+- 新增字段/方法全部带默认值；现有 `build_agent` / `TaskAgentScope` / `services.py` 零改动
+- 45 → 81 单测全过（新增 36 项，零 SDK / 零 Django 依赖）
+
 ## [0.1.0] - 2026-12-03
 
 首个独立发布版本。此前该包内嵌在 CodeForge 平台的 `django-master/core/agent` 下，

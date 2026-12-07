@@ -29,12 +29,20 @@ class TestDefaultRegistry(unittest.TestCase):
         self.assertTrue(codex.steer)
         self.assertTrue(codex.user_input)
         self.assertTrue(codex.stream_items)
+        self.assertTrue(codex.resume)
+        self.assertEqual(codex.resume_scope, "thread")
+        self.assertEqual(codex.resume_requires, ("session_id",))
+        self.assertTrue(codex.portable_export)
 
         dsh = reg.capabilities("dsh")
         self.assertEqual(dsh.sandbox_scope, "per_session")
         self.assertFalse(dsh.interrupt)   # wire 未暴露 per-turn cancel
         self.assertFalse(dsh.stream_items)
         self.assertTrue(dsh.user_input)
+        self.assertTrue(dsh.resume)
+        self.assertEqual(dsh.resume_scope, "session")
+        self.assertIn("model", dsh.resume_requires)
+        self.assertIn("sandbox", dsh.resume_requires)
 
     def test_both_declare_three_sandbox_levels(self) -> None:
         reg = create_default_registry()

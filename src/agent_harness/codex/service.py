@@ -374,6 +374,38 @@ class CodexAgent:
             await codex.__aexit__(None, None, None)
             self.log.info("codex agent closed")
 
+    # ---------------- 会话状态（P0，包内通用会话抽象用） ----------------
+
+    @staticmethod
+    def _session_home() -> Path:
+        """codex 会话归档目录：CODEX_HOME/sessions + archived_sessions。"""
+        import os
+
+        return Path(os.getenv("CODEX_HOME") or str(Path.home() / ".codex"))
+
+    def session_home_exists(self, session_id: str) -> bool:
+        """home 里是否已有该 thread 的持久化记录（给 SessionManager 判快路径）。"""
+        from ..session_home import home_has_session
+
+        return home_has_session(
+            self._session_home(), session_id,
+            ("sessions", "archived_sessions"),
+        )
+
+    def export_session(self, session_id: str, *, portable: bool = False) -> bytes:
+        """导出会话 payload；非 portable 返回空（就地引用，快路径不打包）。"""
+        if not portable:
+            return b""
+        from ..session_home import pack_home
+
+        return pack_home(self._session_home(), ("sessions", "archived_sessions"))
+
+    def import_session(self, state: Any) -> None:
+        """把 portable payload 解包回 CODEX_HOME（跨机恢复的慢路径）。"""
+        from ..session_home import unpack_home
+
+        unpack_home(getattr(state, "payload", b"") or b"", self._session_home())
+
     async def __aenter__(self) -> "CodexAgent":
         await self.start()
         return self

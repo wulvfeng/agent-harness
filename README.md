@@ -19,6 +19,8 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
 - **能力可声明**：沙盒档位、中断、问答、技能注入等能力通过 `HarnessCapabilities` 查询，而不是让调用方 `try/except` 猜
 - **差异显式化**：同一能力在不同基座上的强度差异（例如沙盒是 per-turn 还是 per-session）写在声明里，不隐藏
 - **加新基座只改两处**：写一个适配器 + 注册一行，业务代码不动
+- **会话状态抽象**（P0）：`SessionState` 统一会话身份，`SessionManager` 包内编排恢复快慢路径；
+  `SessionStore` 三档默认（内存 / 文件 / Null），系统不实现也能跑，差异止于适配器
 
 ## 安装
 
@@ -73,6 +75,32 @@ asyncio.run(main())
 async with agent.session(cwd="/path/to/workdir") as chat:
     text = await chat.ask("解释一下这段代码", timeout=120)
 ```
+
+### 会话恢复（P0）
+
+系统侧只给 key、入口配置和事件回调；恢复路径、指纹校验、home 丢失检测都在包内：
+
+```python
+from agent_harness import SessionManager, SessionEvent
+
+def on_event(e: SessionEvent) -> None:
+    print(e.kind, e.key, e.reason)   # new / resumed / fallback / state_missing / created
+
+async with SessionManager(on_event=on_event) as mgr:   # 默认 FileSystemSessionStore
+    chat = await mgr.resume(
+        "user:123", backend="codex", config=cfg, cwd="/work", model="m",
+    )
+    try:
+        async for chunk in chat.stream("继续上一轮"):
+            ...
+        await mgr.checkpoint("user:123", chat)   # 落盘会话身份
+    finally:
+        await chat.__aexit__(None, None, None)
+```
+
+`store=None` 自动用 `FileSystemSessionStore`（根目录 `AGENT_HARNESS_SESSIONS`）；
+也可注入 `InMemorySessionStore`（测试）、`NullSessionStore`（不持久化）或自定义实现。
+`checkpoint(..., portable=True)` 会把基座 home 打包进 payload，供跨机恢复。
 
 > `ask()` 是**会话级**方法。`codex` 的 `CodexAgent` 额外提供了运行时级的 `agent.ask()`
 > 便利方法（内部自动开会话），但那是 codex 独有扩展，不在契约里 —— 写跨基座代码请用会话级。

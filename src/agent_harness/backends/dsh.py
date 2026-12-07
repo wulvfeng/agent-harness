@@ -362,6 +362,34 @@ class DshRuntime:
         if slots:
             self.log.info("dsh 运行时池已关闭（%d 个）", len(slots))
 
+    # ---- 会话状态（P0，包内通用会话抽象用） -----------------------------
+
+    def _session_home(self) -> Path:
+        """dsh 会话状态目录：DSH_HOME（session 元数据 + profiles + patches）。"""
+        return Path(self._config.get("dsh_home") or str(Path.home() / ".dsh"))
+
+    def session_home_exists(self, session_id: str) -> bool:
+        """home 里是否已有该 session_id 的持久化记录。"""
+        from ..session_home import home_has_session
+
+        return home_has_session(self._session_home(), session_id, ("sessions", "session", "sessions_store"))
+
+    def export_session(self, session_id: str, *, portable: bool = False) -> bytes:
+        """导出会话 payload；非 portable 返回空（就地引用）。"""
+        if not portable:
+            return b""
+        from ..session_home import pack_home
+
+        # dsh 的 session 状态可能在 DSH_HOME 根下多个子目录，打包整个 home
+        # 但排除 skills（可重新下发）与凭据类文件（不跨机搬运）。
+        return pack_home(self._session_home(), ("sessions", "session", "sessions_store", "profiles", "patches"))
+
+    def import_session(self, state: Any) -> None:
+        """把 portable payload 解包回 DSH_HOME。"""
+        from ..session_home import unpack_home
+
+        unpack_home(getattr(state, "payload", b"") or b"", self._session_home())
+
     # ---- 契约：session --------------------------------------------------
 
     def session(

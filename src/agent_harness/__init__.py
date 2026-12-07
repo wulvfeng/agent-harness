@@ -38,6 +38,17 @@ from .contracts import (
 )
 from .registry import HarnessRegistry, HarnessSpec, create_default_registry
 from .scope import CLOSE_TIMEOUT, TaskAgentScope, build_agent, resolve_backend
+# 会话状态抽象（P0，2026-12-07）：零 SDK / 零 Django 依赖
+from .session import SessionManager
+from .session_state import EMPTY_STATE, SessionEvent, SessionState
+from .session_store import (
+    DEFAULT_SESSIONS_ROOT,
+    FileSystemSessionStore,
+    InMemorySessionStore,
+    NullSessionStore,
+    SessionStore,
+    create_default_session_store,
+)
 
 __all__ = [
     "AgentBackend",
@@ -63,4 +74,15 @@ __all__ = [
     "build_agent",
     "resolve_backend",
     "CLOSE_TIMEOUT",
+    # 会话状态抽象
+    "SessionState",
+    "SessionEvent",
+    "EMPTY_STATE",
+    "SessionStore",
+    "InMemorySessionStore",
+    "FileSystemSessionStore",
+    "NullSessionStore",
+    "DEFAULT_SESSIONS_ROOT",
+    "create_default_session_store",
+    "SessionManager",
 ]
