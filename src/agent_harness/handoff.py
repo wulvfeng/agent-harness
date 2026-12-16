@@ -34,6 +34,18 @@ __all__ = [
 CONTEXT_DEFAULT_MAX_CHARS = 4000
 TASK_CONTEXT_VERSION = 1
 
+
+def _coerce_version(value: Any) -> int:
+    """容错版本号：非数字 / 非正数回落到当前版本（``from_dict`` 永不抛）。"""
+    if isinstance(value, bool):
+        return TASK_CONTEXT_VERSION
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return TASK_CONTEXT_VERSION
+    return parsed if parsed > 0 else TASK_CONTEXT_VERSION
+
+
 # 单条消息在摘要里的最大长度（超过则开头 + 结尾保留）
 _PER_MESSAGE_MAX_CHARS = 800
 
@@ -132,6 +144,7 @@ class TaskContext:
         self.stage = _clean(self.stage)
         self.notes = _clean(self.notes)
         self.next_action = _clean(self.next_action)
+        self.version = _coerce_version(self.version)
         self.completed = _clean_list(self.completed)
         self.artifacts = _clean_list(self.artifacts)
         self.decisions = _clean_list(self.decisions)
@@ -168,7 +181,7 @@ class TaskContext:
             decisions=data.get("decisions") or (),
             constraints=data.get("constraints") or (),
             next_action=str(data.get("next_action") or ""),
-            version=int(data.get("version") or TASK_CONTEXT_VERSION),
+            version=data.get("version") or TASK_CONTEXT_VERSION,
         )
 
     @classmethod

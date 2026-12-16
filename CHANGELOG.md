@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.1 (2026-12-16)
+
+### 修复（0.7.0 复查）
+
+- `ConversationRunner`：
+  - **提前关闭 / 取消时显式关闭底层事件流**：`stream()` 在 `finally` 中先
+    `aclose()` 本轮事件迭代器再关闭 chat；`events.iter_session_events` 同样在
+    `finally` 关闭原生 `stream_events()` / 兜底 `iter_agent_events()` 迭代器，
+    避免消费方中途断开后后台轮次继续跑。
+  - **成功指标结算时机**：checkpoint 成功后先记 `turns_completed` / 耗时 / 首 token
+    指标，再产出 `session.checkpointed` / `turn.completed`；消费方收到终态事件即停止
+    迭代时不再漏记成功或误记为失败。
+  - `apply_skills` / `enforce_skill_selection` 返回非 dict 时降级为
+    `supported=False`（不再在后续 `.get()` 处抛 `AttributeError` 打断整轮）。
+- `handoff.TaskContext`：`from_dict()` / 构造时对非法或非正 `version` 容错回落
+  `TASK_CONTEXT_VERSION`（兑现「永不抛」约定，坏状态不会让 `checkpoint` 失败）。
+- 测试：185 → 188 单测全过（新增提前关闭事件流关闭/指标结算、非 dict 技能结果、
+  TaskContext 非法版本用例）。
+
 ## 0.7.0 (2026-12-16)
 
 ### 新增：ConversationRunner · 结构化任务上下文 · 可观测性

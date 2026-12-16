@@ -32,11 +32,14 @@ class ScriptedChat:
         self.apply_calls: list[list[str]] = []
         self.enforce_calls: list[tuple[tuple[str, ...], bool]] = []
         self.closed = 0
+        self.stream_closed = 0
 
     async def apply_skills(self, roots: list[str]) -> dict[str, Any]:
         self.apply_calls.append(list(roots))
         if self.script.get("apply_fail"):
             raise RuntimeError("apply boom")
+        if self.script.get("apply_bad"):
+            return "not-a-dict"  # type: ignore[return-value]
         return self.script.get(
             "apply_result",
             {"supported": True, "visible": ["a"], "missing": []},
@@ -56,8 +59,11 @@ class ScriptedChat:
     async def stream_events(self, prompt: str, **kwargs: Any):
         self.prompts.append(prompt)
         self.stream_kwargs.append(dict(kwargs))
-        for event in self.script.get("events", []):
-            yield event
+        try:
+            for event in self.script.get("events", []):
+                yield event
+        finally:
+            self.stream_closed += 1
 
     async def __aexit__(self, *exc: Any) -> None:
         self.closed += 1
@@ -452,6 +458,77 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(manager.checkpoints[-1]["task_context"])
         await pool.close_all()
 
+    async def test_close_after_checkpoint_still_counts_completed(self) -> None:
+        script = {
+            "resumed": True,
+            "events": [
+                _ev(EventType.TEXT_DELTA, text="hi"),
+                _ev(EventType.TURN_COMPLETED, text="hi"),
+            ],
+        }
+        runner, manager, pool = self.make_runner(script)
+        agen = runner.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/conv-test-cwd-early", request=TurnRequest(prompt="hi"),
+        )
+        seen: list[EventType] = []
+        async for ev in agen:
+            seen.append(ev.type)
+            if ev.type is EventType.SESSION_CHECKPOINTED:
+                break
+        await agen.aclose()  # type: ignore[attr-defined]
+        self.assertEqual(seen, [EventType.TEXT_DELTA, EventType.SESSION_CHECKPOINTED])
+        self.assertEqual(len(manager.checkpoints), 1)
+        assert manager.chat is not None
+        self.assertEqual(manager.chat.closed, 1)
+        # 底层事件流必须被显式关闭（不能等 GC / 后台轮次继续跑）
+        self.assertEqual(manager.chat.stream_closed, 1)
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_completed"], 1)
+        self.assertEqual(snap["turns_failed"], 0)
+        self.assertEqual(snap["turns_cancelled"], 0)
+        await pool.close_all()
+
+    async def test_early_close_during_stream_closes_stream_and_chat(self) -> None:
+        script = {
+            "resumed": True,
+            "events": [
+                _ev(EventType.TEXT_DELTA, text="a"),
+                _ev(EventType.TEXT_DELTA, text="b"),
+                _ev(EventType.TURN_COMPLETED, text="ab"),
+            ],
+        }
+        runner, manager, pool = self.make_runner(script)
+        agen = runner.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/conv-test-cwd-early2", request=TurnRequest(prompt="hi"),
+        )
+        first = await agen.__anext__()
+        self.assertIs(first.type, EventType.TEXT_DELTA)
+        await agen.aclose()
+        self.assertEqual(manager.checkpoints, [])
+        assert manager.chat is not None
+        self.assertEqual(manager.chat.stream_closed, 1)
+        self.assertEqual(manager.chat.closed, 1)
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_completed"], 0)
+        self.assertEqual(snap["turns_failed"], 0)
+        await pool.close_all()
+
+    async def test_non_dict_skill_result_degrades(self) -> None:
+        script = {
+            "resumed": True, "apply_bad": True,
+            "events": [_ev(EventType.TURN_COMPLETED, text="ok")],
+        }
+        runner, manager, pool = self.make_runner(script)
+        events = await self.collect(
+            runner, request=TurnRequest(prompt="hi", skills=("/s/a",)),
+        )
+        cp = [e for e in events if e.type is EventType.SESSION_CHECKPOINTED][0]
+        self.assertFalse(cp.data["skills"]["supported"])
+        self.assertEqual(cp.data["skills"]["reason"], "invalid apply_skills result")
+        await pool.close_all()
+
 
 class TaskContextTests(unittest.TestCase):
     def test_render_and_roundtrip(self) -> None:
@@ -502,6 +579,10 @@ class TaskContextTests(unittest.TestCase):
         ctx = TaskContext.from_dict({"completed": "not-a-list", "objective": 123})
         self.assertEqual(ctx.completed, [])
         self.assertEqual(ctx.objective, "123")
+        for bad_version in ("abc", [1], {"x": 1}, 0, -3, True):
+            parsed = TaskContext.from_dict({"version": bad_version, "stage": "s"})
+            self.assertEqual(parsed.version, 1)
+            self.assertEqual(parsed.stage, "s")
 
 
 if __name__ == "__main__":

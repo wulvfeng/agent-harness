@@ -656,13 +656,17 @@ async def iter_session_events(
     if callable(method):
         terminal: EventType | None = None
         terminal_data: dict[str, Any] = {}
-        async for event in method(prompt, **stream_kwargs):
-            etype = getattr(event, "type", None)
-            if etype in _TERMINAL_EVENTS:
-                terminal = etype
-                data = getattr(event, "data", None)
-                terminal_data = data if isinstance(data, dict) else {}
-            yield event
+        stream = method(prompt, **stream_kwargs)
+        try:
+            async for event in stream:
+                etype = getattr(event, "type", None)
+                if etype in _TERMINAL_EVENTS:
+                    terminal = etype
+                    data = getattr(event, "data", None)
+                    terminal_data = data if isinstance(data, dict) else {}
+                yield event
+        finally:
+            await _close_stream(stream)
         if not strict:
             return
         if terminal is None:
@@ -678,10 +682,28 @@ async def iter_session_events(
     kwargs = {k: v for k, v in stream_kwargs.items() if k != "yield_items"}
     kwargs["yield_items"] = True
     session_id = str(getattr(chat, "thread_id", "") or "")
-    async for event in iter_agent_events(
+    stream = iter_agent_events(
         chat.stream(prompt, **kwargs),
         backend=backend or type(chat).__name__.lower(),
         session_id=session_id,
         strict=strict,
-    ):
-        yield event
+    )
+    try:
+        async for event in stream:
+            yield event
+    finally:
+        await _close_stream(stream)
+
+
+async def _close_stream(stream: Any) -> None:
+    """显式关闭上游异步迭代器（消费方提前退出时触发其 finally 收尾）。
+
+    只吞 ``Exception``：取消类 ``BaseException`` 仍应向上传播，避免掩盖取消。
+    """
+    aclose = getattr(stream, "aclose", None)
+    if not callable(aclose):
+        return
+    try:
+        await aclose()
+    except Exception:  # noqa: BLE001 - 收尾失败不覆盖主异常
+        pass

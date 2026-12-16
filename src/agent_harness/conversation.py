@@ -200,6 +200,7 @@ class ConversationRunner:
                     skills=roots,
                 )
                 chat = result.chat
+                stream_iter: Any = None
                 try:
                     resumed = bool(getattr(result, "resumed", False))
                     reason = str(getattr(result, "reason", "") or "")
@@ -229,9 +230,10 @@ class ConversationRunner:
                     if request.timeout is not None:
                         stream_kwargs["timeout"] = request.timeout
 
-                    async for ev in iter_session_events(
+                    stream_iter = iter_session_events(
                         chat, effective_prompt, backend=backend, **stream_kwargs,
-                    ):
+                    )
+                    async for ev in stream_iter:
                         if ev.type is EventType.TEXT_DELTA:
                             delta_chars += len(str(ev.data.get("text") or ""))
                             if first_token_ms is None:
@@ -314,11 +316,10 @@ class ConversationRunner:
                             ),
                         },
                     )
-                    yield checkpointed
-                    if seq:
-                        terminal_event = replace(terminal_event, sequence=seq + 1)
-                    yield terminal_event
-
+                    # 到此本轮执行与落盘都已完成：先记成功指标，再交出事件。
+                    # 消费方可能在收到 session.checkpointed / turn.completed 后
+                    # 立即停止迭代（提前关闭生成器），不能因此把成功轮次漏记或
+                    # 误记为失败。
                     completed = True
                     self.metrics.turns_completed += 1
                     self.metrics.turn_ms_total += elapsed_ms
@@ -329,11 +330,26 @@ class ConversationRunner:
                         self.metrics.first_token_ms_total += first_token_ms
                         if first_token_ms > self.metrics.first_token_ms_max:
                             self.metrics.first_token_ms_max = first_token_ms
+
+                    yield checkpointed
+                    if seq:
+                        terminal_event = replace(terminal_event, sequence=seq + 1)
+                    yield terminal_event
                 finally:
+                    # 先关事件流（让基座流/后台轮次走 finally 取消），再关会话
                     try:
-                        await chat.__aexit__(None, None, None)
-                    except Exception:  # noqa: BLE001 - 关闭会话失败不覆盖主异常
-                        logger.warning("关闭会话失败", exc_info=True)
+                        if stream_iter is not None:
+                            close = getattr(stream_iter, "aclose", None)
+                            if callable(close):
+                                try:
+                                    await close()
+                                except Exception:  # noqa: BLE001
+                                    logger.warning("关闭事件流失败", exc_info=True)
+                    finally:
+                        try:
+                            await chat.__aexit__(None, None, None)
+                        except Exception:  # noqa: BLE001 - 关闭会话失败不覆盖主异常
+                            logger.warning("关闭会话失败", exc_info=True)
         except BaseException as exc:
             if not completed:
                 if isinstance(exc, GeneratorExit):
@@ -378,6 +394,8 @@ class ConversationRunner:
                     "对话技能注入异常（继续执行）: %s: %s", type(exc).__name__, exc
                 )
                 applied = {"supported": False, "reason": str(exc)}
+            if not isinstance(applied, dict):
+                applied = {"supported": False, "reason": "invalid apply_skills result"}
 
         enforced: dict[str, Any] = {"supported": False, "reason": "not implemented"}
         enforcer = getattr(chat, "enforce_skill_selection", None)
@@ -392,6 +410,8 @@ class ConversationRunner:
                     "技能开关收敛异常（继续执行）: %s: %s", type(exc).__name__, exc
                 )
                 enforced = {"supported": False, "reason": str(exc)}
+            if not isinstance(enforced, dict):
+                enforced = {"supported": False, "reason": "invalid enforce result"}
 
         # SDK 会把「注入根目录名」也算进 missing：它按 `<root>/<技能>/SKILL.md`
         # 归名，根本身归不出技能名（会得到 `.skills`）。这是口径噪音，剔掉再上报。
