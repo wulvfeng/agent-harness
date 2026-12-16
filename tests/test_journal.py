@@ -34,6 +34,11 @@ class TurnJournalTests(unittest.TestCase):
         self.assertIsNone(journal.get("t1", owner="u2"))
         self.assertIsNone(journal.get("t1", key="other"))
         self.assertIsNone(journal.get("missing"))
+        # 归属校验必须严格：记录没留 owner/key 也不能被带过滤条件的查询命中
+        journal.start("t2")
+        journal.finish("t2", "failed", error="x")
+        self.assertIsNone(journal.get("t2", owner="u1"))
+        self.assertIsNone(journal.get("t2", key="k1"))
 
     def test_event_truncation_marks_flag_and_keeps_tail(self) -> None:
         journal = TurnJournal(max_events_per_turn=10)

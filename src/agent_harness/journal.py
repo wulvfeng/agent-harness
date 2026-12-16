@@ -169,9 +169,9 @@ class TurnJournal:
             record = self._records.get(turn_id)
             if record is None:
                 return None
-            if owner and record.owner and record.owner != str(owner):
+            if owner and record.owner != str(owner):
                 return None
-            if key and record.key and record.key != str(key):
+            if key and record.key != str(key):
                 return None
             summary = record.summary(include_events=False)
             if include_events:

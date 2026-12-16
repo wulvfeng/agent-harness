@@ -620,6 +620,59 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info["result"].get("reply"), "ok")
         await pool.close_all()
 
+    async def test_cancel_while_waiting_for_session_lease(self) -> None:
+        script = {
+            "resumed": True, "block_after": 0,
+            "events": [
+                _ev(EventType.TEXT_DELTA, text="a"),
+                _ev(EventType.TURN_COMPLETED, text="a"),
+            ],
+        }
+        runner, _manager, pool = self.make_runner(script)
+
+        async def hold() -> None:
+            async for _ in runner.stream(
+                owner="u1", key="same", backend="codex", config={},
+                cwd="/tmp/conv-test-cwd-queue",
+                request=TurnRequest(prompt="first", turn_id="turn-hold"),
+            ):
+                pass
+
+        holder = asyncio.ensure_future(hold())
+        await asyncio.sleep(0.05)
+
+        queued: list[Any] = []
+
+        async def wait_turn() -> None:
+            try:
+                async for ev in runner.stream(
+                    owner="u1", key="same", backend="codex", config={},
+                    cwd="/tmp/conv-test-cwd-queue",
+                    request=TurnRequest(prompt="second", turn_id="turn-queue"),
+                ):
+                    queued.append(ev)
+            except HarnessCancelledError:
+                queued.append("cancelled")
+
+        waiter = asyncio.ensure_future(wait_turn())
+        await asyncio.sleep(0.05)
+        self.assertTrue(runner.cancel("turn-queue", owner="u1"))
+        await asyncio.wait_for(waiter, timeout=2.0)
+        self.assertEqual(len(queued), 2)
+        self.assertIs(queued[0].type, EventType.TURN_CANCELLED)
+        self.assertEqual(queued[1], "cancelled")
+        info = runner.turn_events("turn-queue", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "cancelled")
+        # 取消排队者不能影响已持有租约的轮次
+        self.assertEqual(pool.stats(include_owners=False)["busy"], 1)
+        self.assertTrue(runner.cancel("turn-hold", owner="u1"))
+        with self.assertRaises(HarnessCancelledError):
+            await asyncio.wait_for(holder, timeout=2.0)
+        await asyncio.sleep(0.02)
+        self.assertEqual(pool.stats(include_owners=False)["busy"], 0)
+        await pool.close_all()
+
     async def test_non_dict_skill_result_degrades(self) -> None:
         script = {
             "resumed": True, "apply_bad": True,

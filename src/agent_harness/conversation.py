@@ -169,6 +169,40 @@ class ConversationMetrics:
 
 
 
+def _discard_task(task: "asyncio.Future[Any]") -> None:
+    """丢弃辅助任务（取走异常，避免 “exception was never retrieved”）。"""
+    if not task.done():
+        task.cancel()
+    task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+
+
+async def _release_acquire_task(
+    cm: Any, enter_task: "asyncio.Future[Any]",
+) -> None:
+    """在取消 / 外部异常路径上回收 ``cm.__aenter__`` 可能已拿到的租约。
+
+    即使外层任务被取消，只要 enter 任务已完成（或取消前恰好返回了租约），
+    也必须调用 ``cm.__aexit__`` 释放池槽位，否则该会话会永久卡在 busy。
+    """
+    lease = None
+    if enter_task.done():
+        try:
+            lease = enter_task.result()
+        except BaseException:  # noqa: BLE001 - 获取失败没有租约
+            lease = None
+    else:
+        enter_task.cancel()
+        try:
+            lease = await enter_task
+        except BaseException:  # noqa: BLE001
+            lease = None
+    if lease is not None:
+        try:
+            await cm.__aexit__(None, None, None)
+        except Exception:  # noqa: BLE001 - 释放失败只告警
+            logger.warning("取消获取会话时释放租约失败", exc_info=True)
+
+
 async def _acquire_session(
     stack: AsyncExitStack,
     pool: RuntimePool,
@@ -190,35 +224,15 @@ async def _acquire_session(
             {enter_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED,
         )
     except BaseException:
-        enter_task.cancel()
-        cancel_task.cancel()
-        await asyncio.gather(enter_task, cancel_task, return_exceptions=True)
+        _discard_task(cancel_task)
+        await _release_acquire_task(cm, enter_task)
         raise
     if cancel_event.is_set() and cancel_task in done:
-        lease = None
-        if enter_task.done():
-            try:
-                lease = enter_task.result()
-            except BaseException:  # noqa: BLE001
-                lease = None
-        else:
-            enter_task.cancel()
-            try:
-                lease = await enter_task
-            except BaseException:  # noqa: BLE001
-                lease = None
-        if lease is not None:
-            try:
-                await cm.__aexit__(None, None, None)
-            except Exception:  # noqa: BLE001
-                logger.warning("取消排队时释放租约失败", exc_info=True)
+        _discard_task(cancel_task)
+        await _release_acquire_task(cm, enter_task)
         raise _UserCancelled()
-    cancel_task.cancel()
-    try:
-        await cancel_task
-    except BaseException:  # noqa: BLE001
-        pass
-    lease = await enter_task
+    _discard_task(cancel_task)
+    lease = enter_task.result()
     stack.push_async_exit(lambda *exc: cm.__aexit__(*exc))
     return lease
 

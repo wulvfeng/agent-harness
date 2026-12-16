@@ -45,6 +45,19 @@ class LegacyChat:
         return _aiter(self.chunks)
 
 
+class RaisingNativeChat:
+    """原生 stream_events 自身抛错且不产出终态（第三方适配器可能如此）。"""
+
+    thread_id = "native-boom"
+
+    async def stream_events(self, prompt: str, **kwargs: Any):
+        yield AgentEvent(
+            type=EventType.TEXT_DELTA, session_id="native-boom",
+            sequence=1, backend="native", data={"text": "半截"},
+        )
+        raise RuntimeError("boom")
+
+
 def _native(etype: EventType, **data: Any) -> AgentEvent:
     return AgentEvent(type=etype, backend="native", data=data)
 
@@ -87,6 +100,20 @@ class CompatibilityMatrixTests(unittest.IsolatedAsyncioTestCase):
                 seen, error = await self._collect(chat)
                 self.assertIsInstance(error, expected)
                 self.assertEqual(seen[-1], EventType.TURN_FAILED)
+
+    async def test_native_exception_emits_single_failed_terminal(self) -> None:
+        seen: list[AgentEvent] = []
+        error: BaseException | None = None
+        try:
+            async for ev in iter_session_events(RaisingNativeChat(), "hi"):
+                seen.append(ev)
+        except BaseException as exc:  # noqa: BLE001
+            error = exc
+        self.assertIsInstance(error, RuntimeError)
+        failed = [ev for ev in seen if ev.type is EventType.TURN_FAILED]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0].data.get("error_type"), "RuntimeError")
+        self.assertEqual(seen[-1].type, EventType.TURN_FAILED)
 
     async def test_cancel_matrix(self) -> None:
         cases = [

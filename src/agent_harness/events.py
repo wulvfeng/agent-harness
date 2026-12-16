@@ -678,19 +678,38 @@ async def iter_session_events(
         last_session_id = str(getattr(chat, "thread_id", "") or "")
         stream = method(prompt, **stream_kwargs)
         try:
-            async for event in stream:
-                etype = getattr(event, "type", None)
-                try:
-                    last_seq = max(last_seq, int(getattr(event, "sequence", 0) or 0))
-                except (TypeError, ValueError):
-                    pass
-                if getattr(event, "session_id", ""):
-                    last_session_id = str(getattr(event, "session_id", ""))
-                if etype in _TERMINAL_EVENTS:
-                    terminal = etype
-                    data = getattr(event, "data", None)
-                    terminal_data = data if isinstance(data, dict) else {}
-                yield event
+            try:
+                async for event in stream:
+                    etype = getattr(event, "type", None)
+                    try:
+                        last_seq = max(last_seq, int(getattr(event, "sequence", 0) or 0))
+                    except (TypeError, ValueError):
+                        pass
+                    if getattr(event, "session_id", ""):
+                        last_session_id = str(getattr(event, "session_id", ""))
+                    if etype in _TERMINAL_EVENTS:
+                        terminal = etype
+                        data = getattr(event, "data", None)
+                        terminal_data = data if isinstance(data, dict) else {}
+                    yield event
+            except Exception as exc:
+                # 原生 stream_events 自身抛错且未先产出终态（内置基座经
+                # iter_agent_events 已产出 turn.failed，不会走到这里）：
+                # 补发一条失败终态，保证严格契约与事件回放一致。
+                if terminal is None:
+                    terminal = EventType.TURN_FAILED
+                    terminal_data = {
+                        "error": str(exc), "error_type": type(exc).__name__,
+                    }
+                    yield AgentEvent(
+                        type=EventType.TURN_FAILED,
+                        session_id=last_session_id,
+                        sequence=last_seq + 1,
+                        timestamp=time.time(),
+                        backend=backend or type(chat).__name__.lower(),
+                        data=dict(terminal_data),
+                    )
+                raise
         finally:
             await _close_stream(stream)
         if not strict:
