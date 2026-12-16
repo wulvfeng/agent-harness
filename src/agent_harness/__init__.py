@@ -49,6 +49,7 @@ from .errors import (
 )
 from .events import (
     EVENT_PROTOCOL_VERSION,
+    TURN_SUCCESS_STATUSES,
     AgentEvent,
     EventType,
     iter_agent_events,
@@ -61,6 +62,8 @@ from .conversation import (
     ConversationRunner,
     TurnRequest,
 )
+from .journal import TurnJournal
+from .steps import StepOutcome, StepRequest, StepRunner
 from .handoff import (
     CONTEXT_DEFAULT_MAX_CHARS,
     TASK_CONTEXT_VERSION,
@@ -149,4 +152,10 @@ __all__ = [
     "ConversationRunner",
     "ConversationMetrics",
     "TurnRequest",
+    # 执行可靠性（0.8.0）：轮次日志 / 单步执行内核 / 终态状态集合
+    "TurnJournal",
+    "StepRunner",
+    "StepRequest",
+    "StepOutcome",
+    "TURN_SUCCESS_STATUSES",
 ]

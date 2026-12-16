@@ -39,6 +39,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import uuid
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -47,6 +49,7 @@ from .config import config_fingerprint
 from .errors import HarnessCancelledError, HarnessIncompleteTurnError
 from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext, append_turn
+from .journal import TurnJournal
 from .pool import RuntimePool
 
 logger = logging.getLogger(__name__)
@@ -66,6 +69,38 @@ SUMMARY_PREFIX = (
 SUMMARY_SUFFIX = "\n【上下文摘要结束，下面是用户的新消息】"
 
 
+class _UserCancelled(Exception):
+    """内部信号：``ConversationRunner.cancel(turn_id)`` 要求中止当前轮。"""
+
+
+async def _next_cancellable(stream_iter: Any, cancel_event: asyncio.Event) -> Any:
+    """取下一事件，同时监听取消信号；取消优先并抛 ``_UserCancelled``。"""
+    next_task = asyncio.ensure_future(stream_iter.__anext__())
+    cancel_task = asyncio.ensure_future(cancel_event.wait())
+    try:
+        done, _pending = await asyncio.wait(
+            {next_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED,
+        )
+    except BaseException:
+        next_task.cancel()
+        cancel_task.cancel()
+        await asyncio.gather(next_task, cancel_task, return_exceptions=True)
+        raise
+    if cancel_event.is_set() and cancel_task in done:
+        next_task.cancel()
+        try:
+            await next_task
+        except BaseException:  # noqa: BLE001 - 丢弃被取消任务的任何结果
+            pass
+        raise _UserCancelled()
+    cancel_task.cancel()
+    try:
+        await cancel_task
+    except BaseException:  # noqa: BLE001
+        pass
+    return next_task.result()
+
+
 @dataclass
 class TurnRequest:
     """一轮对话的结构化输入（业务层只组装字段，不拼提示词）。"""
@@ -78,6 +113,9 @@ class TurnRequest:
     timeout: float | None = None
     # 结构化任务上下文（可选）：合并后随 checkpoint 持久化；新建会话时注入。
     task_context: TaskContext | dict[str, Any] | None = None
+    # 轮次 ID（0.8.0）：由调用方（网页/任务系统）生成并贯穿全链路，用于
+    # 主动取消与事件回放；留空时 runner 自动生成一个仅本进程可见的 ID。
+    turn_id: str = ""
 
 
 @dataclass
@@ -129,6 +167,62 @@ class ConversationMetrics:
         }
 
 
+
+
+async def _acquire_session(
+    stack: AsyncExitStack,
+    pool: RuntimePool,
+    *,
+    owner: str,
+    key: str,
+    config_fp: str,
+    timeout: float | None,
+    cancel_event: asyncio.Event,
+):
+    """获取池租约，同时监听取消信号（排队等待阶段点停止也能立即退出）。"""
+    cm = pool.session(
+        owner=owner, key=key, config_fp=config_fp, timeout=timeout,
+    )
+    enter_task = asyncio.ensure_future(cm.__aenter__())
+    cancel_task = asyncio.ensure_future(cancel_event.wait())
+    try:
+        done, _pending = await asyncio.wait(
+            {enter_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED,
+        )
+    except BaseException:
+        enter_task.cancel()
+        cancel_task.cancel()
+        await asyncio.gather(enter_task, cancel_task, return_exceptions=True)
+        raise
+    if cancel_event.is_set() and cancel_task in done:
+        lease = None
+        if enter_task.done():
+            try:
+                lease = enter_task.result()
+            except BaseException:  # noqa: BLE001
+                lease = None
+        else:
+            enter_task.cancel()
+            try:
+                lease = await enter_task
+            except BaseException:  # noqa: BLE001
+                lease = None
+        if lease is not None:
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:  # noqa: BLE001
+                logger.warning("取消排队时释放租约失败", exc_info=True)
+        raise _UserCancelled()
+    cancel_task.cancel()
+    try:
+        await cancel_task
+    except BaseException:  # noqa: BLE001
+        pass
+    lease = await enter_task
+    stack.push_async_exit(lambda *exc: cm.__aexit__(*exc))
+    return lease
+
+
 class ConversationRunner:
     """对话轮次编排器：池租约 + 会话恢复 + 上下文交接 + 技能 + 事件 + checkpoint。"""
 
@@ -140,6 +234,7 @@ class ConversationRunner:
         keep_system_skills: bool = False,
         acquire_timeout: float | None = None,
         sweep_idle: bool = True,
+        journal: TurnJournal | None = None,
     ) -> None:
         self._pool = pool
         self.handoff_chars = int(handoff_chars or 0)
@@ -147,6 +242,9 @@ class ConversationRunner:
         self.acquire_timeout = acquire_timeout
         self.sweep_idle = bool(sweep_idle)
         self.metrics = ConversationMetrics()
+        self.journal = journal if journal is not None else TurnJournal()
+        # 活跃轮次：turn_id -> {"owner","key","event","loop","created_at"}
+        self._active: dict[str, dict[str, Any]] = {}
 
     # ---- 对外 API ------------------------------------------------------
 
@@ -170,11 +268,32 @@ class ConversationRunner:
         失败 / 取消时先产出对应终态事件，再抛 ``HarnessError`` 子类（失败终态抛
         ``HarnessTurnFailedError`` / ``HarnessCancelledError``），不会产生
         ``session.checkpointed`` / ``turn.completed``。
+
+        0.8.0：轮次事件同步写入 ``self.journal``（供回放）；``cancel(turn_id)``
+        可主动中止正在执行的轮次（产出 ``turn.cancelled`` 后抛取消异常）。
         """
         started = time.monotonic()
         self.metrics.turns_started += 1
         completed = False
         chat: Any = None
+        owner_s = str(owner)
+        key_s = str(key)
+        turn_id = str(getattr(request, "turn_id", "") or uuid.uuid4().hex)
+        cancel_event = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        self._active[turn_id] = {
+            "owner": owner_s,
+            "key": key_s,
+            "event": cancel_event,
+            "loop": loop,
+            "created_at": time.time(),
+        }
+        self.journal.start(turn_id, owner_s, key_s)
+
+        def record(ev: AgentEvent) -> AgentEvent:
+            self.journal.append(turn_id, owner_s, key_s, ev)
+            return ev
+
         try:
             fp = config_fp or config_fingerprint(config or {})
             if self.sweep_idle:
@@ -184,10 +303,12 @@ class ConversationRunner:
                     logger.warning("空闲会话回收失败", exc_info=True)
             Path(cwd).mkdir(parents=True, exist_ok=True)
 
-            async with self._pool.session(
-                owner=str(owner), key=str(key), config_fp=fp,
-                timeout=self.acquire_timeout,
-            ) as lease:
+            async with AsyncExitStack() as stack:
+                lease = await _acquire_session(
+                    stack, self._pool, owner=owner_s, key=key_s,
+                    config_fp=fp, timeout=self.acquire_timeout,
+                    cancel_event=cancel_event,
+                )
                 manager = lease.manager
                 roots = tuple(str(s) for s in (request.skills or ()) if str(s).strip())
                 result = await manager.resume_detailed(
@@ -201,7 +322,13 @@ class ConversationRunner:
                 )
                 chat = result.chat
                 stream_iter: Any = None
+                last_seq = 0
+                stream_session_id = str(
+                    getattr(chat, "thread_id", "") or ""
+                )
                 try:
+                    if cancel_event.is_set():
+                        raise _UserCancelled()
                     resumed = bool(getattr(result, "resumed", False))
                     reason = str(getattr(result, "reason", "") or "")
                     self._record_resume(resumed, reason)
@@ -233,7 +360,17 @@ class ConversationRunner:
                     stream_iter = iter_session_events(
                         chat, effective_prompt, backend=backend, **stream_kwargs,
                     )
-                    async for ev in stream_iter:
+                    while True:
+                        try:
+                            ev = await _next_cancellable(stream_iter, cancel_event)
+                        except StopAsyncIteration:
+                            break
+                        try:
+                            last_seq = max(last_seq, int(ev.sequence or 0))
+                        except (TypeError, ValueError):
+                            pass
+                        if ev.session_id:
+                            stream_session_id = str(ev.session_id)
                         if ev.type is EventType.TEXT_DELTA:
                             delta_chars += len(str(ev.data.get("text") or ""))
                             if first_token_ms is None:
@@ -242,6 +379,7 @@ class ConversationRunner:
                             # 先扣住：checkpoint 成功后才作为最终成功事件交出
                             terminal_event = ev
                             continue
+                        record(ev)
                         yield ev
 
                     if terminal_event is None:
@@ -290,11 +428,12 @@ class ConversationRunner:
                     checkpointed = AgentEvent(
                         type=EventType.SESSION_CHECKPOINTED,
                         session_id=session_id,
-                        turn_id=terminal_event.turn_id,
+                        turn_id=terminal_event.turn_id or turn_id,
                         sequence=seq,
                         timestamp=time.time(),
                         backend=backend or terminal_event.backend,
                         data={
+                            "turn_id": turn_id,
                             "session_id": session_id,
                             "resumed": resumed,
                             "resume_reason": reason,
@@ -331,10 +470,37 @@ class ConversationRunner:
                         if first_token_ms > self.metrics.first_token_ms_max:
                             self.metrics.first_token_ms_max = first_token_ms
 
-                    yield checkpointed
+                    record(checkpointed)
                     if seq:
                         terminal_event = replace(terminal_event, sequence=seq + 1)
+                    record(terminal_event)
+                    self.journal.finish(
+                        turn_id, "completed",
+                        result={
+                            "reply": reply_text,
+                            "usage": usage_dict,
+                            "chars": delta_chars,
+                            "session_id": session_id,
+                        },
+                    )
+                    yield checkpointed
                     yield terminal_event
+                except _UserCancelled:
+                    cancelled = AgentEvent(
+                        type=EventType.TURN_CANCELLED,
+                        session_id=stream_session_id,
+                        turn_id=turn_id,
+                        sequence=last_seq + 1,
+                        timestamp=time.time(),
+                        backend=backend,
+                        data={"reason": "user", "turn_id": turn_id},
+                    )
+                    record(cancelled)
+                    self.journal.finish(
+                        turn_id, "cancelled", error="用户主动取消",
+                    )
+                    yield cancelled
+                    raise HarnessCancelledError("轮次已被用户取消") from None
                 finally:
                     # 先关事件流（让基座流/后台轮次走 finally 取消），再关会话
                     try:
@@ -351,20 +517,111 @@ class ConversationRunner:
                         except Exception:  # noqa: BLE001 - 关闭会话失败不覆盖主异常
                             logger.warning("关闭会话失败", exc_info=True)
         except BaseException as exc:
+            if isinstance(exc, _UserCancelled):
+                # 排队 / 获取租约阶段被用户取消：补发取消终态事件再抛取消异常
+                self.metrics.turns_cancelled += 1
+                cancelled = AgentEvent(
+                    type=EventType.TURN_CANCELLED,
+                    turn_id=turn_id,
+                    sequence=1,
+                    timestamp=time.time(),
+                    backend=backend,
+                    data={"reason": "user", "turn_id": turn_id},
+                )
+                record(cancelled)
+                self.journal.finish(turn_id, "cancelled", error="用户主动取消")
+                yield cancelled
+                raise HarnessCancelledError("轮次已被用户取消") from None
             if not completed:
                 if isinstance(exc, GeneratorExit):
-                    pass  # 消费方提前关闭，不计失败/取消
+                    current = self.journal.get(
+                        turn_id, include_events=False,
+                    ) or {}
+                    if current.get("status") in (None, "", "running"):
+                        self.journal.finish(
+                            turn_id, "interrupted", error="消费方提前关闭",
+                        )
                 elif isinstance(exc, (asyncio.CancelledError, HarnessCancelledError)):
                     self.metrics.turns_cancelled += 1
+                    self.journal.finish(
+                        turn_id, "cancelled", error=str(exc) or "cancelled",
+                    )
                 else:
                     self.metrics.turns_failed += 1
+                    self.journal.finish(
+                        turn_id, "failed", error=f"{type(exc).__name__}: {exc}",
+                    )
             raise
+        finally:
+            active = self._active.get(turn_id)
+            if active is not None and active.get("event") is cancel_event:
+                self._active.pop(turn_id, None)
+
+    # ---- 取消 / 事件回放 ----------------------------------------------
+
+    def cancel(self, turn_id: str, *, owner: str = "", key: str = "") -> bool:
+        """请求取消正在执行的轮次（线程安全）；返回到达活跃轮次返回 True。"""
+        active = self._active.get(str(turn_id or "").strip())
+        if active is None:
+            return False
+        if owner and active.get("owner") != str(owner):
+            return False
+        if key and active.get("key") != str(key):
+            return False
+        event: asyncio.Event = active["event"]
+        loop = active.get("loop")
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if current is loop:
+            event.set()
+            return True
+        if loop is None or loop.is_closed():
+            return False
+        try:
+            loop.call_soon_threadsafe(event.set)
+        except RuntimeError:
+            return False
+        return True
+
+    def active_turns(self) -> list[dict[str, Any]]:
+        """当前活跃轮次摘要（不含事件正文）。"""
+        now = time.time()
+        return [
+            {
+                "turn_id": turn_id,
+                "owner": info.get("owner", ""),
+                "key": info.get("key", ""),
+                "created_at": info.get("created_at", 0.0),
+                "age_ms": round((now - float(info.get("created_at") or now)) * 1000.0, 2),
+            }
+            for turn_id, info in list(self._active.items())
+        ]
+
+    def turn_events(
+        self,
+        turn_id: str,
+        *,
+        after_seq: int = 0,
+        owner: str = "",
+        key: str = "",
+    ) -> dict[str, Any] | None:
+        """按 turn_id 取轮次状态与回放事件（``after_seq`` 之后）。"""
+        return self.journal.get(
+            turn_id, owner=owner, key=key, after_seq=after_seq,
+        )
 
     def stats(self) -> dict[str, Any]:
-        """汇总池与对话指标（快照；不含 owner 明细）。"""
+        """汇总池、对话与轮次日志指标（快照；不含 owner 明细）。"""
         return {
             "metrics": self.metrics.snapshot(),
             "pool": self._pool.stats(include_owners=False),
+            "journal": self.journal.stats(),
+            "active_turns": [
+                {"turn_id": item["turn_id"], "age_ms": item["age_ms"]}
+                for item in self.active_turns()
+            ],
         }
 
     # ---- 内部 ----------------------------------------------------------

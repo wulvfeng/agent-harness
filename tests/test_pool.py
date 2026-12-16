@@ -504,6 +504,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(lease.rebuilt)
         metrics = pool.stats()["metrics"]
         self.assertEqual(metrics["rebuilds"], 1)
+        self.assertEqual(metrics["rebuild_reasons"], {"config_changed": 1})
         self.assertEqual(metrics["factory_calls"], 2)
         self.assertGreaterEqual(metrics["avg_factory_ms"], 0.0)
         self.assertEqual(metrics["acquires"], 2)

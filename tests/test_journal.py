@@ -1,0 +1,77 @@
+"""TurnJournal（0.8.0）测试 —— 有界留存、owner 校验、after_seq 回放。"""
+
+from __future__ import annotations
+
+import unittest
+
+from agent_harness import AgentEvent, EventType, TurnJournal
+
+
+def _ev(seq: int, text: str = "x") -> AgentEvent:
+    return AgentEvent(
+        type=EventType.TEXT_DELTA, backend="codex", sequence=seq,
+        data={"text": text},
+    )
+
+
+class TurnJournalTests(unittest.TestCase):
+    def test_append_get_after_seq_and_owner_check(self) -> None:
+        journal = TurnJournal()
+        journal.start("t1", owner="u1", key="k1")
+        journal.append("t1", "u1", "k1", _ev(1, "a"))
+        journal.append("t1", "u1", "k1", _ev(2, "b"))
+        journal.finish("t1", "completed", result={"reply": "ab"})
+
+        info = journal.get("t1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "completed")
+        self.assertTrue(info["result"]["reply"] == "ab")
+        self.assertEqual([e["sequence"] for e in info["events"]], [1, 2])
+
+        filtered = journal.get("t1", after_seq=1)
+        assert filtered is not None
+        self.assertEqual([e["sequence"] for e in filtered["events"]], [2])
+        self.assertIsNone(journal.get("t1", owner="u2"))
+        self.assertIsNone(journal.get("t1", key="other"))
+        self.assertIsNone(journal.get("missing"))
+
+    def test_event_truncation_marks_flag_and_keeps_tail(self) -> None:
+        journal = TurnJournal(max_events_per_turn=10)
+        journal.start("t1")
+        for seq in range(1, 16):
+            journal.append("t1", "", "", _ev(seq))
+        info = journal.get("t1")
+        assert info is not None
+        self.assertTrue(info["truncated"])
+        self.assertEqual(len(info["events"]), 10)
+        self.assertEqual(info["events"][0]["sequence"], 6)
+        self.assertEqual(info["last_sequence"], 15)
+
+    def test_turn_eviction_keeps_running_turns(self) -> None:
+        journal = TurnJournal(max_turns=2)
+        journal.start("old")
+        journal.finish("old", "completed")
+        journal.start("running")
+        journal.start("new")
+        journal.finish("new", "completed")
+        self.assertIsNone(journal.get("old"))
+        self.assertIsNotNone(journal.get("running"))
+        self.assertIsNotNone(journal.get("new"))
+        self.assertEqual(journal.stats()["active"], 1)
+
+    def test_stats_and_active_turns(self) -> None:
+        journal = TurnJournal()
+        journal.start("a", owner="u", key="k")
+        journal.start("b")
+        journal.finish("b", "failed", error="boom")
+        stats = journal.stats()
+        self.assertEqual(stats["turns"], 2)
+        self.assertEqual(stats["active"], 1)
+        self.assertEqual(stats["by_status"].get("running"), 1)
+        active = journal.active_turns()
+        self.assertEqual([x["turn_id"] for x in active], ["a"])
+        self.assertEqual(active[0]["owner"], "u")
+
+
+if __name__ == "__main__":
+    unittest.main()

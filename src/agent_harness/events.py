@@ -54,6 +54,11 @@ from .text import truncate_line as _truncate_line
 
 EVENT_PROTOCOL_VERSION = 1
 
+#: 合法的「成功」终态状态（小写比较）。空 / 缺省状态按 ``completed`` 处理
+#: （DSH 的 done 块不带 status）；其余未知值一律按失败保底，避免新 SDK 的
+#: ``incomplete/aborted/expired`` 等状态被静默当成成功。
+TURN_SUCCESS_STATUSES = frozenset({"completed", "success", "succeeded"})
+
 #: 工具输出落到事件 ``detail`` 时的裁剪上限（与平台对话执行记录同口径）
 EVENT_DETAIL_MAX_CHARS = 4000
 
@@ -459,7 +464,8 @@ def _events_for_chunk(
 
     if ctype == "done":
         text = str(_get(chunk, "text") or "")
-        status = str(_get(chunk, "status") or "completed")
+        raw_status = _get(chunk, "status")
+        status = str(raw_status if raw_status not in (None, "") else "completed").strip()
         duration = _get(chunk, "duration_ms")
         duration = int(duration) if _is_int(duration) else None
         usage = normalize_usage(_get(chunk, "usage"))
@@ -492,8 +498,20 @@ def _events_for_chunk(
                 {"error": str(_get(chunk, "error") or status), "error_type": status},
                 None,
             ))
-        else:
+        elif lowered in TURN_SUCCESS_STATUSES:
             events.append((EventType.TURN_COMPLETED, completed_data, None))
+        else:
+            # 未知状态保持失败闭包：严格模式下会抛 HarnessTurnFailedError，
+            # 非严格模式也能看到 turn.failed 事件，而不是静默成功。
+            events.append((
+                EventType.TURN_FAILED,
+                {
+                    "error": f"未知执行终态状态: {status}",
+                    "error_type": f"unknown_status:{status}",
+                    "status": status,
+                },
+                None,
+            ))
         return events
 
     return []
@@ -656,10 +674,18 @@ async def iter_session_events(
     if callable(method):
         terminal: EventType | None = None
         terminal_data: dict[str, Any] = {}
+        last_seq = 0
+        last_session_id = str(getattr(chat, "thread_id", "") or "")
         stream = method(prompt, **stream_kwargs)
         try:
             async for event in stream:
                 etype = getattr(event, "type", None)
+                try:
+                    last_seq = max(last_seq, int(getattr(event, "sequence", 0) or 0))
+                except (TypeError, ValueError):
+                    pass
+                if getattr(event, "session_id", ""):
+                    last_session_id = str(getattr(event, "session_id", ""))
                 if etype in _TERMINAL_EVENTS:
                     terminal = etype
                     data = getattr(event, "data", None)
@@ -670,10 +696,19 @@ async def iter_session_events(
         if not strict:
             return
         if terminal is None:
-            raise HarnessIncompleteTurnError(
+            msg = (
                 "事件流结束但未收到终态事件（turn.completed / turn.failed / "
                 "turn.cancelled），按执行中断处理"
             )
+            yield AgentEvent(
+                type=EventType.TURN_FAILED,
+                session_id=last_session_id,
+                sequence=last_seq + 1,
+                timestamp=time.time(),
+                backend=backend or type(chat).__name__.lower(),
+                data={"error": msg, "error_type": "HarnessIncompleteTurnError"},
+            )
+            raise HarnessIncompleteTurnError(msg)
         exc = _terminal_exception(terminal, terminal_data)
         if exc is not None:
             raise exc

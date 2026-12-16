@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0 (2026-12-16)
+
+### 新增：执行可靠性 · 取消闭环 · 回放 · StepRunner
+
+- **未知终态状态严格失败兜底**（`events.py`）：`done` 的 `status` 只接受
+  `completed / success / succeeded`（缺省/空按 completed，兼容 DSH 不带 status）；
+  `unknown / incomplete / aborted / expired / rejected` 等未知值产出 `turn.failed`
+  （`error_type=unknown_status:<status>`，保留原始 `status`），严格模式抛
+  `HarnessTurnFailedError`；原生 `stream_events` 缺失终态时也补发 `turn.failed`。
+- **`TurnJournal`（`journal.py`）**：有界内存轮次日志（200 轮 / 每轮 2000 事件），
+  记录 owner/key/status/events/result；支持 `after_seq` 增量回放、owner/key 校验、
+  超限截断标记、只淘汰已结束轮次；`ConversationRunner.stats()` 暴露 journal 统计。
+- **`ConversationRunner`**：
+  - `TurnRequest.turn_id`（空则自动生成）；`cancel(turn_id, owner=, key=)` 线程安全
+    请求取消活跃轮次（产出 `turn.cancelled` 后抛 `HarnessCancelledError`，不 checkpoint）；
+  - `turn_events(turn_id, after_seq=, owner=, key=)` 回放；`active_turns()`；
+  - 全轮次事件/终态写入 journal；`session.checkpointed` 携带 `turn_id`。
+- **`StepRunner`（`steps.py`）**：工作流单轮执行统一内核
+  `StepRequest / StepOutcome / StepRunner`；`run_chat()` 供已建会话的容器执行器与
+  Django 工作流共用（事件消费、终态、结果/usage/工具汇总、TaskContext 注入、可选技能），
+  `StepRunner(scope).run()` 供 `TaskAgentScope` 调用方直接使用。
+- **测试**：188 → 207 全过（新增 `test_journal.py`、`test_steps.py`、`test_matrix.py`
+  兼容性矩阵，以及未知状态 / 取消 / 回放回归用例）。
+
 ## 0.7.1 (2026-12-16)
 
 ### 修复（0.7.0 复查）

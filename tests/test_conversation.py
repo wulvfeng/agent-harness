@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from types import SimpleNamespace
 from typing import Any
@@ -60,8 +61,10 @@ class ScriptedChat:
         self.prompts.append(prompt)
         self.stream_kwargs.append(dict(kwargs))
         try:
-            for event in self.script.get("events", []):
+            for index, event in enumerate(self.script.get("events", [])):
                 yield event
+                if self.script.get("block_after") == index:
+                    await asyncio.sleep(3600)
         finally:
             self.stream_closed += 1
 
@@ -513,6 +516,108 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
         snap = runner.metrics.snapshot()
         self.assertEqual(snap["turns_completed"], 0)
         self.assertEqual(snap["turns_failed"], 0)
+        await pool.close_all()
+
+    async def test_cancel_active_turn_yields_cancelled_and_no_checkpoint(self) -> None:
+        script = {
+            "resumed": True,
+            "block_after": 0,
+            "events": [
+                _ev(EventType.TEXT_DELTA, text="部分"),
+                _ev(EventType.TURN_COMPLETED, text="完整"),
+            ],
+        }
+        runner, manager, pool = self.make_runner(script)
+        request = TurnRequest(prompt="长任务", turn_id="turn-cancel-1")
+        agen = runner.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/conv-test-cwd-cancel", request=request,
+        )
+        first = await agen.__anext__()
+        self.assertIs(first.type, EventType.TEXT_DELTA)
+        # 另起一个任务拿下一个事件（此时底层流阻塞在 sleep 上）
+        pending = asyncio.ensure_future(agen.__anext__())
+        await asyncio.sleep(0.02)
+        self.assertTrue(runner.cancel("turn-cancel-1", owner="u1"))
+        # 先收到取消终态事件，再拿到 HarnessCancelledError
+        cancelled_ev = await asyncio.wait_for(pending, timeout=1.0)
+        self.assertIs(cancelled_ev.type, EventType.TURN_CANCELLED)
+        self.assertEqual(cancelled_ev.data.get("reason"), "user")
+        with self.assertRaises(HarnessCancelledError):
+            await asyncio.wait_for(agen.__anext__(), timeout=1.0)
+        self.assertEqual(manager.checkpoints, [])
+        assert manager.chat is not None
+        self.assertEqual(manager.chat.closed, 1)
+        self.assertEqual(manager.chat.stream_closed, 1)
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_cancelled"], 1)
+        self.assertEqual(snap["turns_completed"], 0)
+        # journal 记录 cancelled 状态与事件
+        info = runner.turn_events("turn-cancel-1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "cancelled")
+        self.assertTrue(any(e["type"] == "turn.cancelled" for e in info["events"]))
+        # 已结束的轮次不能再取消；owner 不匹配也拒绝
+        self.assertFalse(runner.cancel("turn-cancel-1"))
+        self.assertFalse(runner.cancel("no-such-turn"))
+        await pool.close_all()
+
+    async def test_cancel_rejects_wrong_owner_and_journal_replays_events(self) -> None:
+        script = {
+            "resumed": True, "block_after": 0,
+            "events": [
+                _ev(EventType.TEXT_DELTA, sequence=2, text="a"),
+                _ev(EventType.TURN_COMPLETED, sequence=3, text="ab"),
+            ],
+        }
+        runner, manager, pool = self.make_runner(script)
+        request = TurnRequest(prompt="长任务", turn_id="turn-owner-1")
+        agen = runner.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/conv-test-cwd-owner", request=request,
+        )
+        await agen.__anext__()
+        pending = asyncio.ensure_future(agen.__anext__())
+        await asyncio.sleep(0.02)
+        self.assertFalse(runner.cancel("turn-owner-1", owner="u2"))
+        self.assertTrue(runner.cancel("turn-owner-1", owner="u1", key="k"))
+        cancelled_event = await asyncio.wait_for(pending, timeout=1.0)
+        self.assertIs(cancelled_event.type, EventType.TURN_CANCELLED)
+        with self.assertRaises(HarnessCancelledError):
+            await asyncio.wait_for(agen.__anext__(), timeout=1.0)
+        # 重放：after_seq 过滤
+        all_info = runner.turn_events("turn-owner-1", owner="u1")
+        assert all_info is not None
+        self.assertGreaterEqual(all_info["last_sequence"], 3)
+        later = runner.turn_events("turn-owner-1", after_seq=100, owner="u1")
+        assert later is not None
+        self.assertEqual(later["events"], [])
+        other = runner.turn_events("turn-owner-1", owner="u2")
+        self.assertIsNone(other)
+        stats = runner.stats()
+        self.assertEqual(stats["journal"]["by_status"].get("cancelled"), 1)
+        await pool.close_all()
+
+    async def test_success_journal_replays_full_terminal(self) -> None:
+        script = {
+            "resumed": True,
+            "events": [
+                _ev(EventType.TEXT_DELTA, sequence=2, text="ok"),
+                _ev(EventType.TURN_COMPLETED, sequence=3, text="ok"),
+            ],
+        }
+        runner, manager, pool = self.make_runner(script)
+        await self.collect(
+            runner, request=TurnRequest(prompt="hi", turn_id="turn-ok-1"),
+        )
+        info = runner.turn_events("turn-ok-1")
+        assert info is not None
+        self.assertEqual(info["status"], "completed")
+        types = [e["type"] for e in info["events"]]
+        self.assertIn("text.delta", types)
+        self.assertIn("session.checkpointed", types)
+        self.assertEqual(types[-1], "turn.completed")
+        self.assertEqual(info["result"].get("reply"), "ok")
         await pool.close_all()
 
     async def test_non_dict_skill_result_degrades(self) -> None:

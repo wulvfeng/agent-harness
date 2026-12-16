@@ -38,6 +38,15 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
 - **可观测性**（0.7.0）：`RuntimePool.stats()` 与 `ConversationRunner.stats()` 提供
   排队/获取耗时、冷启动耗时、重建/淘汰/回收、恢复成功率、首 token 耗时、
   checkpoint 失败率等指标；`pool.session(timeout=...)` 支持租约获取超时
+- **执行可靠性**（0.8.0）：
+  - 未知终态状态严格失败兜底（只认 `completed / success / succeeded`，其余落
+    `turn.failed`，保留原始 status）；
+  - `ConversationRunner.cancel(turn_id)` 主动取消（含排队 / 流式阶段），产出
+    `turn.cancelled` 后抛 `HarnessCancelledError`，不 checkpoint；
+  - `TurnJournal` 有界内存轮次日志：按 `turn_id` / `after_seq` 回放事件，供断线
+    重连与排障；`turn_events()` / `active_turns()` 对外可查；
+  - `StepRunner` 单步执行内核（`StepRequest / StepOutcome / StepRunner.run_chat`），
+    工作流 / 容器执行器共享同一套事件、终态与结果归集实现
 
 ## 安装
 

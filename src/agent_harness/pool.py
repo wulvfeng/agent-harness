@@ -150,6 +150,7 @@ class RuntimePool:
         self._factory_total_s = 0.0
         self._factory_max_s = 0.0
         self._waiters = 0
+        self._rebuild_reasons: dict[str, int] = {}
 
     # ---- 内部：按事件循环惰性取 Condition（避免跨 loop 复用绑定报错）----
 
@@ -194,6 +195,10 @@ class RuntimePool:
             self._factory_total_s += elapsed
             if elapsed > self._factory_max_s:
                 self._factory_max_s = elapsed
+
+    def _note_rebuild_reason(self, reason: str) -> None:
+        label = str(reason or "unknown")
+        self._rebuild_reasons[label] = self._rebuild_reasons.get(label, 0) + 1
 
     def _record_acquire(self, started: float) -> None:
         waited = max(0.0, time.monotonic() - started)
@@ -290,6 +295,7 @@ class RuntimePool:
                         await self._wait(cond, deadline)
                         continue
                     if existing.stale or self._unhealthy(existing.manager):
+                        self._note_rebuild_reason("stale" if existing.stale else "unhealthy")
                         self._entries.pop((owner, key), None)
                         existing.busy = True  # 已出表，防止被其他等待者再拿到
                         to_close.append(existing.manager)
@@ -360,6 +366,7 @@ class RuntimePool:
                         await self._safe_close_all([leaked])
                         raise HarnessError("RuntimePool 已关闭")
                     self._counters["rebuilds"] += 1
+                    self._note_rebuild_reason("config_changed")
                     self._record_acquire(started)
                     return SessionLease(
                         owner=owner, key=key, manager=new_manager,
@@ -549,6 +556,7 @@ class RuntimePool:
                     (self._factory_total_s / factory_calls) * 1000.0, 2
                 ) if factory_calls else 0.0,
                 "max_factory_ms": round(self._factory_max_s * 1000.0, 2),
+                "rebuild_reasons": dict(self._rebuild_reasons),
             },
         }
         if include_owners:

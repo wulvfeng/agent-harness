@@ -273,6 +273,42 @@ class TestFailureAndCancel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.kind, "failed")
         self.assertIn("nope", str(ctx.exception))
 
+    async def test_unknown_done_status_fails_closed(self) -> None:
+        """未知终态状态不能默认成功：严格模式抛错并保留原始状态。"""
+        for bad in ("unknown", "incomplete", "aborted", "expired", "rejected"):
+            with self.subTest(status=bad):
+                seen: list[EventType] = []
+                with self.assertRaises(HarnessTurnFailedError) as ctx:
+                    async for ev in iter_agent_events(
+                        _aiter([{"type": "done", "text": "x", "status": bad}]),
+                        backend="codex",
+                    ):
+                        seen.append(ev.type)
+                self.assertEqual(seen, [EventType.TURN_STARTED, EventType.TURN_FAILED])
+                self.assertEqual(ctx.exception.error_type, f"unknown_status:{bad}")
+                self.assertIn(bad, str(ctx.exception))
+
+    async def test_unknown_status_observable_in_non_strict(self) -> None:
+        seen: list[AgentEvent] = []
+        async for ev in iter_agent_events(
+            _aiter([{"type": "done", "text": "x", "status": "mystery"}]),
+            backend="codex", strict=False,
+        ):
+            seen.append(ev)
+        self.assertEqual([e.type for e in seen], [EventType.TURN_STARTED, EventType.TURN_FAILED])
+        self.assertEqual(seen[-1].data["status"], "mystery")
+
+    async def test_success_statuses_and_missing_status(self) -> None:
+        for status in ("completed", "success", "succeeded", "", None):
+            with self.subTest(status=status):
+                chunk = {"type": "done", "text": "ok"}
+                if status is not None:
+                    chunk["status"] = status
+                seen: list[EventType] = []
+                async for ev in iter_agent_events(_aiter([chunk]), backend="dsh"):
+                    seen.append(ev.type)
+                self.assertEqual(seen, [EventType.TURN_STARTED, EventType.TURN_COMPLETED])
+
     async def test_done_with_cancelled_status_raises_cancelled(self) -> None:
         seen: list[EventType] = []
         with self.assertRaises(HarnessCancelledError) as ctx:
