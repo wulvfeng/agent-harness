@@ -5,7 +5,11 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from agent_harness.errors import HarnessError, HarnessNotStartedError
+from agent_harness.errors import (
+    HarnessError,
+    HarnessNotStartedError,
+    HarnessTimeoutError,
+)
 from agent_harness.pool import RuntimePool
 
 
@@ -451,6 +455,74 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNot(got, managers[0])
         self.assertEqual(pool.stats()["entries"], 1)
         self.assertEqual(pool.stats()["busy"], 0)
+        await pool.close_all()
+
+    async def test_acquire_timeout_raises_and_records_metrics(self) -> None:
+        managers: list[FakeManager] = []
+        pool = self.make_pool(managers)
+        hold = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def holder() -> None:
+            async with pool.session(owner="u", key="s"):
+                entered.set()
+                await hold.wait()
+
+        task = asyncio.create_task(holder())
+        await entered.wait()
+
+        async def wait_with_timeout() -> None:
+            async with pool.session(owner="u", key="s", timeout=0.05):
+                pass
+
+        waiter = asyncio.create_task(wait_with_timeout())
+        await asyncio.sleep(0.01)
+        stats_while_waiting = pool.stats()
+        self.assertEqual(stats_while_waiting["waiting"], 1)
+        with self.assertRaises(HarnessTimeoutError):
+            await asyncio.wait_for(waiter, 1.0)
+        stats = pool.stats()
+        self.assertEqual(stats["metrics"]["acquire_timeouts"], 1)
+        self.assertEqual(stats["waiting"], 0)
+        self.assertEqual(stats["busy"], 1)
+
+        hold.set()
+        await task
+        # 超时只是放弃本次等待，不影响槽位与后续请求
+        async with pool.session(owner="u", key="s", timeout=1.0) as lease:
+            self.assertIs(lease.manager, managers[0])
+        self.assertEqual(pool.stats()["metrics"]["acquires"], 2)  # holder + 后续成功
+        self.assertGreaterEqual(pool.stats()["metrics"]["avg_acquire_wait_ms"], 0.0)
+        await pool.close_all()
+
+    async def test_pool_metrics_track_rebuild_and_evictions(self) -> None:
+        managers: list[FakeManager] = []
+        pool = self.make_pool(managers, max_per_owner=1, max_entries=8)
+        async with pool.session(owner="u", key="s1", config_fp="f1"):
+            pass
+        async with pool.session(owner="u", key="s1", config_fp="f2") as lease:
+            self.assertTrue(lease.rebuilt)
+        metrics = pool.stats()["metrics"]
+        self.assertEqual(metrics["rebuilds"], 1)
+        self.assertEqual(metrics["factory_calls"], 2)
+        self.assertGreaterEqual(metrics["avg_factory_ms"], 0.0)
+        self.assertEqual(metrics["acquires"], 2)
+
+        # max_per_owner=1：新会话淘汰空闲的 s1
+        async with pool.session(owner="u", key="s2"):
+            pass
+        metrics = pool.stats()["metrics"]
+        self.assertEqual(metrics["evictions"], 1)
+        self.assertEqual(pool.stats()["idle"], 1)
+        self.assertEqual(metrics["acquire_timeouts"], 0)
+        self.assertNotIn("owners", pool.stats(include_owners=False))
+
+        # 空闲回收计数
+        pool._idle_timeout = 0.01
+        await asyncio.sleep(0.02)
+        released = await pool.release_idle()
+        self.assertEqual(len(released), 1)
+        self.assertEqual(pool.stats()["metrics"]["idle_releases"], 1)
         await pool.close_all()
 
 

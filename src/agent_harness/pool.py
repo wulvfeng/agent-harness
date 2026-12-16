@@ -47,7 +47,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable
 
-from .errors import HarnessError
+from .errors import HarnessError, HarnessTimeoutError
 from .session import SessionManager
 
 logger = logging.getLogger(__name__)
@@ -131,6 +131,25 @@ class RuntimePool:
         self._entries: dict[tuple[str, str], _Entry] = {}
         self._conds: dict[int, asyncio.Condition] = {}
         self._closed = False
+        # ---- 可观测指标（0.7.0）：累计值，stats() 返回快照 ----
+        self._counters: dict[str, int] = {
+            "attempts": 0,
+            "acquires": 0,
+            "acquire_timeouts": 0,
+            "rebuilds": 0,
+            "evictions": 0,
+            "idle_releases": 0,
+            "unhealthy": 0,
+            "stale_releases": 0,
+            "created": 0,
+            "factory_calls": 0,
+            "factory_failures": 0,
+        }
+        self._wait_total_s = 0.0
+        self._wait_max_s = 0.0
+        self._factory_total_s = 0.0
+        self._factory_max_s = 0.0
+        self._waiters = 0
 
     # ---- 内部：按事件循环惰性取 Condition（避免跨 loop 复用绑定报错）----
 
@@ -142,9 +161,51 @@ class RuntimePool:
             self._conds[loop_id] = cond
         return cond
 
+    async def _wait(self, cond: asyncio.Condition, deadline: float | None) -> None:
+        """在 Condition 上等待（可带截止时间）；超时抛 HarnessTimeoutError。"""
+        self._waiters += 1
+        try:
+            if deadline is None:
+                await cond.wait()
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._counters["acquire_timeouts"] += 1
+                raise HarnessTimeoutError("获取运行时租约超时（排队等待时间过长）")
+            try:
+                await asyncio.wait_for(cond.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                self._counters["acquire_timeouts"] += 1
+                raise HarnessTimeoutError("获取运行时租约超时（排队等待时间过长）") from None
+        finally:
+            self._waiters -= 1
+
+    def _build_manager(self, owner: str, key: str) -> SessionManager:
+        """调用工厂并记录创建耗时（失败也计数，便于排查冷启动过慢/失败率）。"""
+        started = time.monotonic()
+        self._counters["factory_calls"] += 1
+        try:
+            return self._factory(owner, key)
+        except BaseException:
+            self._counters["factory_failures"] += 1
+            raise
+        finally:
+            elapsed = time.monotonic() - started
+            self._factory_total_s += elapsed
+            if elapsed > self._factory_max_s:
+                self._factory_max_s = elapsed
+
+    def _record_acquire(self, started: float) -> None:
+        waited = max(0.0, time.monotonic() - started)
+        self._counters["acquires"] += 1
+        self._wait_total_s += waited
+        if waited > self._wait_max_s:
+            self._wait_max_s = waited
+
     def _unhealthy(self, manager: SessionManager) -> bool:
         if self._health_check is None:
             return False
+        unhealthy = False
         try:
             result = self._health_check(manager)
             if hasattr(result, "__await__"):  # 只接受同步健康检查；协程不可在此 await
@@ -153,10 +214,13 @@ class RuntimePool:
                     close()
                 logger.warning("health_check 必须是同步函数，已忽略")
                 return False
-            return not bool(result)
+            unhealthy = not bool(result)
         except Exception:  # noqa: BLE001 - 健康检查本身失败按不健康处理
             logger.warning("运行时健康检查异常，按失效处理", exc_info=True)
-            return True
+            unhealthy = True
+        if unhealthy:
+            self._counters["unhealthy"] += 1
+        return unhealthy
 
     def _pick_victims_locked(self, owner: str, key: str) -> list[_Entry] | None:
         """为新建槽位挑选可淘汰的空闲 LRU 槽位；腾不出名额返回 None（需等待）。"""
@@ -204,7 +268,13 @@ class RuntimePool:
 
     # ---- 内部：获取 / 释放 --------------------------------------------
 
-    async def _acquire(self, owner: str, key: str, config_fp: str) -> SessionLease:
+    async def _acquire(
+        self, owner: str, key: str, config_fp: str,
+        timeout: float | None = None,
+    ) -> SessionLease:
+        started = time.monotonic()
+        deadline = (started + timeout) if (timeout is not None and timeout > 0) else None
+        self._counters["attempts"] += 1
         while True:
             cond = self._cond()
             to_close: list[SessionManager] = []
@@ -217,7 +287,7 @@ class RuntimePool:
                 existing = self._entries.get((owner, key))
                 if existing is not None:
                     if existing.busy:
-                        await cond.wait()
+                        await self._wait(cond, deadline)
                         continue
                     if existing.stale or self._unhealthy(existing.manager):
                         self._entries.pop((owner, key), None)
@@ -237,17 +307,19 @@ class RuntimePool:
                 else:
                     victims = self._pick_victims_locked(owner, key)
                     if victims is None:
-                        await cond.wait()
+                        await self._wait(cond, deadline)
                         continue
                     if victims:
                         for victim in victims:
                             self._entries.pop((victim.owner, victim.key), None)
                             victim.busy = True  # 已出表
                             to_close.append(victim.manager)
+                        self._counters["evictions"] += len(victims)
                         cond.notify_all()
                         retry = True
                     else:
-                        manager = self._factory(owner, key)
+                        manager = self._build_manager(owner, key)
+                        self._counters["created"] += 1
                         entry = _Entry(
                             owner=owner,
                             key=key,
@@ -270,7 +342,7 @@ class RuntimePool:
                 installed = False
                 try:
                     await self._safe_close_all([old_manager])
-                    new_manager = self._factory(owner, key)
+                    new_manager = self._build_manager(owner, key)
                     leaked: SessionManager | None = None
                     async with cond:
                         if self._closed:
@@ -287,6 +359,8 @@ class RuntimePool:
                         new_manager = None  # 交给 leaked 分支关闭，except 不再重复关
                         await self._safe_close_all([leaked])
                         raise HarnessError("RuntimePool 已关闭")
+                    self._counters["rebuilds"] += 1
+                    self._record_acquire(started)
                     return SessionLease(
                         owner=owner, key=key, manager=new_manager,
                         config_fp=config_fp, rebuilt=True, _entry=entry,
@@ -307,6 +381,7 @@ class RuntimePool:
                     if new_manager is not None and not installed:
                         await self._safe_close_all([new_manager])
                     raise
+            self._record_acquire(started)
             return SessionLease(
                 owner=owner, key=key, manager=entry.manager,
                 config_fp=entry.config_fp, rebuilt=False, _entry=entry,
@@ -323,6 +398,7 @@ class RuntimePool:
             if stale or entry.stale:
                 self._entries.pop((lease.owner, lease.key), None)
                 victim = entry.manager
+                self._counters["stale_releases"] += 1
             else:
                 entry.busy = False
                 entry.last_active = time.monotonic()
@@ -339,6 +415,7 @@ class RuntimePool:
         owner: str,
         key: str,
         config_fp: str = "",
+        timeout: float | None = None,
     ) -> AsyncIterator[SessionLease]:
         """租一个会话的独占运行时。
 
@@ -350,8 +427,11 @@ class RuntimePool:
         同一 ``(owner, key)`` 串行；不同 key 并行；``config_fp`` 变化会重建
         manager（``lease.rebuilt=True``）。lease 体内抛基座崩溃类异常时，
         释放阶段会回收该 runtime，下次请求自动重建。
+
+        ``timeout``：可选等待上限（秒，<=0/None = 不限）。同一会话前一轮未结束、
+        或池容量耗尽等待空闲槽位超过上限时，抛 :class:`HarnessTimeoutError`。
         """
-        lease = await self._acquire(str(owner), str(key), config_fp)
+        lease = await self._acquire(str(owner), str(key), config_fp, timeout=timeout)
         invalidate = False
         try:
             yield lease
@@ -380,6 +460,8 @@ class RuntimePool:
                 cond.notify_all()
         for entry in victims:
             await self._safe_close_all([entry.manager])
+        if victims:
+            self._counters["idle_releases"] += len(victims)
         return [(e.owner, e.key) for e in victims]
 
     async def invalidate(self, owner: str, key: str | None = None) -> int:
@@ -430,19 +512,45 @@ class RuntimePool:
             cond.notify_all()
         await self._safe_close_all([e.manager for e in entries])
 
-    def stats(self) -> dict[str, Any]:
-        """可观测快照（供日志 / 监控 / 测试）。"""
+    def stats(self, *, include_owners: bool = True) -> dict[str, Any]:
+        """可观测快照（供日志 / 监控 / 测试）。
+
+        ``include_owners=False`` 时不返回 owner 明细（健康接口等非授权上下文用）。
+        指标口径：
+        - ``acquires`` 成功租约数；``avg_acquire_wait_ms`` 含排队等待（同会话串行 /
+          容量满等待）的平均耗时；``acquire_timeouts`` 超时次数；
+        - ``rebuilds`` 配置变更重建次数；``evictions`` LRU 淘汰次数；
+          ``idle_releases`` 空闲回收次数；``unhealthy`` 健康检查判失效次数；
+        - ``avg_factory_ms`` SessionManager 创建平均耗时（冷启动参考）。
+        """
         owners: dict[str, int] = {}
         busy = 0
         for entry in self._entries.values():
             owners[entry.owner] = owners.get(entry.owner, 0) + 1
             if entry.busy:
                 busy += 1
-        return {
+        acquires = self._counters["acquires"]
+        factory_calls = self._counters["factory_calls"]
+        snapshot: dict[str, Any] = {
             "entries": len(self._entries),
             "busy": busy,
-            "owners": owners,
+            "idle": len(self._entries) - busy,
+            "waiting": self._waiters,
             "closed": self._closed,
             "max_entries": self._max_entries,
             "max_per_owner": self._max_per_owner,
+            "metrics": {
+                **self._counters,
+                "avg_acquire_wait_ms": round(
+                    (self._wait_total_s / acquires) * 1000.0, 2
+                ) if acquires else 0.0,
+                "max_acquire_wait_ms": round(self._wait_max_s * 1000.0, 2),
+                "avg_factory_ms": round(
+                    (self._factory_total_s / factory_calls) * 1000.0, 2
+                ) if factory_calls else 0.0,
+                "max_factory_ms": round(self._factory_max_s * 1000.0, 2),
+            },
         }
+        if include_owners:
+            snapshot["owners"] = owners
+        return snapshot

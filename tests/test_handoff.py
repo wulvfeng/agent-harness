@@ -140,6 +140,25 @@ class SessionStateContextTests(unittest.TestCase):
         back = SessionState.from_dict({"backend": "codex", "session_id": "th"})
         self.assertEqual(back.context, "")
 
+    def test_task_context_roundtrip(self) -> None:
+        state = SessionState(
+            backend="codex", session_id="th",
+            task_context={"objective": "毕业论文", "artifacts": ["a.docx"]},
+        )
+        data = state.to_dict()
+        self.assertEqual(data["task_context"]["objective"], "毕业论文")
+        back = SessionState.from_dict(data)
+        assert back is not None
+        self.assertEqual(back.task_context["artifacts"], ["a.docx"])
+
+    def test_old_json_without_task_context_defaults_empty(self) -> None:
+        back = SessionState.from_dict({"backend": "codex", "session_id": "th"})
+        assert back is not None
+        self.assertEqual(back.task_context, {})
+        bad = SessionState.from_dict({"task_context": "not-a-dict"})
+        assert bad is not None
+        self.assertEqual(bad.task_context, {})
+
     def test_filesystem_store_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = FileSystemSessionStore(Path(tmp))
@@ -255,6 +274,39 @@ class ResumeDetailedTests(unittest.IsolatedAsyncioTestCase):
         # 显式传空串：清空
         state3 = await mgr.checkpoint("k", chat, context="")
         self.assertEqual(state3.context, "")
+        await mgr.close_all()
+
+    async def test_task_context_returned_and_checkpoint_preserve_override_clear(self) -> None:
+        from agent_harness import TaskContext
+
+        await self.store.save("k", SessionState(
+            backend="codex", session_id="th-1", model="m", cwd="/w",
+            task_context={"objective": "旧目标", "artifacts": ["a.docx"]},
+        ))
+        mgr, _ = self._manager()
+        res = await mgr.resume_detailed(
+            "k", backend="dsh", config={}, cwd="/w", model="m",
+        )
+        # 跨基座新建会话也带回结构化任务上下文
+        self.assertFalse(res.resumed)
+        self.assertEqual(res.task_context["objective"], "旧目标")
+
+        chat = res.chat
+        chat.thread_id = "s-2"
+        # 不传 task_context：保留旧值
+        state = await mgr.checkpoint("k", chat)
+        self.assertEqual(state.task_context["objective"], "旧目标")
+        # 传 TaskContext：覆盖
+        state2 = await mgr.checkpoint(
+            "k", chat,
+            task_context=TaskContext(objective="新目标", stage="第四章"),
+        )
+        self.assertEqual(state2.task_context["objective"], "新目标")
+        self.assertEqual(state2.task_context["stage"], "第四章")
+        self.assertEqual(state2.task_context["artifacts"], [])
+        # 显式空 TaskContext：清空
+        state3 = await mgr.checkpoint("k", chat, task_context=TaskContext())
+        self.assertEqual(state3.task_context, {})
         await mgr.close_all()
 
     async def test_empty_supplied_skills_triggers_new_dsh_session(self) -> None:

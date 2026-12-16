@@ -56,7 +56,17 @@ from .events import (
     item_to_dict,
     normalize_usage,
 )
-from .handoff import CONTEXT_DEFAULT_MAX_CHARS, append_turn
+from .conversation import (
+    ConversationMetrics,
+    ConversationRunner,
+    TurnRequest,
+)
+from .handoff import (
+    CONTEXT_DEFAULT_MAX_CHARS,
+    TASK_CONTEXT_VERSION,
+    TaskContext,
+    append_turn,
+)
 from .pool import RuntimePool, SessionLease
 from .registry import HarnessRegistry, HarnessSpec, create_default_registry
 from .scope import CLOSE_TIMEOUT, TaskAgentScope, build_agent, resolve_backend
@@ -130,7 +140,13 @@ __all__ = [
     # 多会话并发池（0.5.0）
     "RuntimePool",
     "SessionLease",
-    # 上下文交接（0.6.0）
+    # 上下文交接（0.6.0 / 0.7.0）
     "append_turn",
     "CONTEXT_DEFAULT_MAX_CHARS",
+    "TaskContext",
+    "TASK_CONTEXT_VERSION",
+    # 对话轮次编排（0.7.0）
+    "ConversationRunner",
+    "ConversationMetrics",
+    "TurnRequest",
 ]

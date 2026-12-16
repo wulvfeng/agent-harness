@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.7.0 (2026-12-16)
+
+### 新增：ConversationRunner · 结构化任务上下文 · 可观测性
+
+- **`conversation.py`（核心）**：新增 `ConversationRunner` / `TurnRequest` 统一对话轮次
+  编排（本地 Django 与容器 `executor_server` 共用同一实现）：
+  - 池租约（含获取超时）→ `resume_detailed` → 任务上下文 / 历史回放 / 滚动摘要注入
+    → 技能注入与逐轮收敛 → 统一事件流（strict 终态）→ checkpoint → 事件顺序；
+  - **结构化输入**：`TurnRequest(prompt, history, skills, timeout, task_context)`；
+    `prompt` 始终是用户原文，`history` 独立传入（不再用中文字符串标记猜测是否含历史）；
+  - **done 顺序**：checkpoint 成功后才产出新事件 `session.checkpointed`，随后才产出
+    `turn.completed`（业务层据此发前端 done）；失败 / 取消 / 缺失终态不落 checkpoint；
+  - **会话 checkpoint 确认**：`session.checkpointed.data` 带 `history_applied`
+    （历史回放已接收并处理）、`resumed` / `resume_reason`、`usage`、`chars`、`skills`、
+    `duration_ms` / `first_token_ms` 等；
+  - **技能收敛**收进包内（空列表也下发 `apply_skills` 清残留；`enforce_skill_selection`）；
+  - **指标**：`ConversationRunner.stats()` 返回池快照 + 对话指标
+    （turns / 恢复成功率 / 交接次数 / checkpoint 失败率 / 首 token 耗时 / 取消次数）。
+- **`handoff.TaskContext`（0.7.0）**：结构化任务上下文（`objective` / `stage` /
+  `notes` / `completed` / `artifacts` / `decisions` / `constraints` / `next_action`），
+  `render()` 生成提示词块，`merge()` / `to_dict()` / `from_dict()`；
+  `SessionState.task_context` 持久化、`ResumeResult.task_context` 返回、
+  `checkpoint(..., task_context=...)` 传入（不传保留旧值）。
+- **`events.py`**：新增 `EventType.SESSION_CHECKPOINTED = "session.checkpointed"`。
+- **`pool.RuntimePool`**：
+  - `pool.session(..., timeout=秒)` 租约获取超时（超时抛 `HarnessTimeoutError`，不残留 busy）；
+  - `stats()` 新增 `idle` / `waiting` 与 `metrics`（acquires / acquire_timeouts /
+    avg/max_acquire_wait_ms / factory 耗时统计 / rebuilds / evictions / idle_releases /
+    unhealthy / stale_releases / created / factory_failures）；`stats(include_owners=False)`
+    供健康接口脱敏展示。
+- 测试：185 单测全过（0.6.2 为 160；新增 `tests/test_conversation.py` 与池超时/指标、
+  TaskContext / SessionManager.task_context 用例）。
+
 ## 0.6.2 (2026-12-16)
 
 ### 修复（可靠性 · P0/P1）

@@ -24,6 +24,10 @@
     turn.completed    本轮成功收尾        data={"text","status","duration_ms","usage"}
     turn.failed       本轮异常            data={"error","error_type"}（随后仍向上抛原异常）
     turn.cancelled    本轮被取消          data={"reason"}（随后仍抛 CancelledError）
+    session.checkpointed  会话状态已落盘   data={"session_id","resumed","resume_reason",
+                                              "usage","chars","skills","history_applied",...}
+                      （0.7.0 ConversationRunner 在 checkpoint 成功后发出，先于最终
+                       turn.completed —— 消费方据此区分「模型生成完」与「会话可归档」）
 
 ⚠️ ``usage.updated`` 只是信息流，**不能作为计费 / 扣点依据** —— 权威用量取
 ``turn.completed.data["usage"]``，且仅在成功落库之后扣点（避免按事件流重复扣）。
@@ -67,6 +71,7 @@ class EventType(str, Enum):
     TURN_COMPLETED = "turn.completed"
     TURN_FAILED = "turn.failed"
     TURN_CANCELLED = "turn.cancelled"
+    SESSION_CHECKPOINTED = "session.checkpointed"
 
 
 @dataclass(frozen=True)

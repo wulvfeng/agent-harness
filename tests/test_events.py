@@ -382,6 +382,7 @@ class TestProtocolExtras(unittest.IsolatedAsyncioTestCase):
                 "turn.completed",
                 "turn.failed",
                 "turn.cancelled",
+                "session.checkpointed",
             },
         )
 

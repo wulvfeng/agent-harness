@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .capabilities import HarnessCapabilities
+from .handoff import TaskContext
 from .registry import HarnessRegistry
 from .scope import TaskAgentScope
 from .session_state import SessionEvent, SessionEventKind, SessionState
@@ -56,6 +57,8 @@ class ResumeResult:
     # 上次 checkpoint 保存的业务上下文摘要（SessionState.context）：
     # 新建会话时可作为首轮提示词的前置上下文（跨基座 / 上下文丢失后继续）。
     context: str = ""
+    # 上次 checkpoint 保存的结构化任务上下文（SessionState.task_context，0.7.0）。
+    task_context: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -216,6 +219,7 @@ class SessionManager:
         prev_backend = state.backend if state is not None else ""
         prev_session_id = state.session_id if state is not None else ""
         prev_context = state.context if state is not None else ""
+        prev_task_context = dict(state.task_context) if state is not None else {}
         cap = self._capabilities(backend)
 
         async def _fresh(reason: str) -> ResumeResult:
@@ -228,6 +232,7 @@ class SessionManager:
                 previous_backend=prev_backend,
                 previous_session_id=prev_session_id,
                 context=prev_context,
+                task_context=dict(prev_task_context),
             )
 
         # 能力声明不支持恢复 / 无状态 → 新会话
@@ -300,6 +305,7 @@ class SessionManager:
             previous_backend=state.backend,
             previous_session_id=state.session_id,
             context=state.context,
+            task_context=dict(state.task_context),
         )
 
     async def _new_session(
@@ -327,6 +333,7 @@ class SessionManager:
     async def checkpoint(
         self, key: str, chat: Any, *, portable: bool = False,
         context: str | None = None,
+        task_context: TaskContext | dict[str, Any] | None = None,
     ) -> SessionState:
         """把当前会话落成 ``SessionState`` 并写 store。
 
@@ -334,6 +341,9 @@ class SessionManager:
         传 None / 不传 = **保留**上一次已保存的 context（旧调用方零改动，
         不会把摘要清空）。它随 ``resume_detailed().context`` 返回，用于跨基座
         或原生上下文丢失后的继续对话。
+
+        ``task_context`` 是结构化任务上下文（0.7.0）：传 TaskContext/dict =
+        覆盖保存（空 dict 可显式清空）；传 None / 不传 = 保留旧值。
         """
         live = self._live.get(key) or _LiveContext()
         runtime = live.runtime
@@ -368,6 +378,13 @@ class SessionManager:
             context if context is not None
             else (old.context if old is not None else "")
         )
+        if task_context is None:
+            task_dict = dict(old.task_context) if old is not None else {}
+        else:
+            task_dict = TaskContext.coerce(task_context).to_dict()
+            # 空 TaskContext 表示「没有任务上下文」：存空 dict，避免持久化一堆空字段
+            if TaskContext.from_dict(task_dict).is_empty():
+                task_dict = {}
         state = SessionState(
             version=1,
             backend=backend,
@@ -379,6 +396,7 @@ class SessionManager:
             created_at=old.created_at if old is not None and old.created_at else now,
             last_active_at=now,
             context=str(context_text or ""),
+            task_context=task_dict,
             payload=payload,
         )
         await self._store.save(key, state)

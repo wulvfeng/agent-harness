@@ -30,6 +30,14 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
 - **跨基座上下文交接**（0.6.0）：`SessionState.context` 保存业务滚动摘要；
   `resume_detailed()` 返回本次是否续接 / 新建原因 / 上次摘要；换基座、换模型
   或 home 丢失时，调用方可用 `append_turn()` 把摘要带进新会话首轮提示词
+- **对话轮次编排**（`ConversationRunner`，0.7.0）：池租约 + 会话恢复 + 结构化输入
+  （prompt / history / task_context 分开）+ 技能收敛 + 统一事件 + 终态严格 +
+  checkpoint 后再发完成信号；本地与容器业务共用一份实现
+- **结构化任务上下文**（`TaskContext`，0.7.0）：目标 / 阶段 / 已完成 / 产物 /
+  决定 / 约束 / 下一步，随 `SessionState.task_context` 持久化，新建会话时注入
+- **可观测性**（0.7.0）：`RuntimePool.stats()` 与 `ConversationRunner.stats()` 提供
+  排队/获取耗时、冷启动耗时、重建/淘汰/回收、恢复成功率、首 token 耗时、
+  checkpoint 失败率等指标；`pool.session(timeout=...)` 支持租约获取超时
 
 ## 安装
 
@@ -134,6 +142,7 @@ async with agent.session(cwd="/work") as chat:
 
 - 事件类型：`turn.started` · `text.delta` · `reasoning.delta`（预留）· `tool.started`（预留）·
   `tool.completed` · `tool.failed` · `usage.updated` · `turn.completed` · `turn.failed` · `turn.cancelled`
+  · `session.checkpointed`（0.7.0：会话状态已落盘，先于最终 `turn.completed`）
 - 业务侧统一用 `iter_session_events(chat, prompt, **kwargs)`：原生事件通道优先，第三方只实现旧
   `stream()` 时自动归一化；工具事件 `data` 含 `title`（展示用一行）与 `summary/detail/ok/...`。
 - `sequence` 每轮从 1 递增（可配合 `start_sequence` 续传），`to_wire()` 输出可 `json.dumps`，
@@ -172,6 +181,11 @@ async with pool.session(owner=user_key, key=session_key, config_fp=fp) as lease:
 - **异常重建**：`invalidate(owner, key=None)` 显式失效；lease 体内抛出崩溃类异常
   （如 `TransportClosedError`、`HarnessNotStartedError`）自动回收该 runtime；
   也可传 `health_check=lambda manager: bool` 在复用空闲槽位前校验。
+- **获取超时（0.7.0）**：`pool.session(..., timeout=300)` 等待超时抛 `HarnessTimeoutError`；
+  超时只放弃本次等待，不影响槽位与后续请求。
+- **指标（0.7.0）**：`pool.stats()` 含 `entries / busy / idle / waiting / metrics`；
+  `metrics` 覆盖 acquire 等待均值/最大值、超时次数、工厂创建耗时、重建/淘汰/空闲回收/
+  失效次数。`stats(include_owners=False)` 用于健康接口脱敏输出。
 - **边界**：隔离的是进程级状态；`CODEX_HOME` / `DSH_HOME` 仍是共享目录（按 thread_id /
   技能路径分文件），dsh 的共享 home 启动竞态已按 home 串行化。
 
@@ -194,6 +208,43 @@ await manager.checkpoint(key, chat, context=new_context)
 - `resume_detailed()` 返回 `ResumeResult(chat, resumed, reason, previous_backend,
   previous_session_id, context)`；`resume()` 仍只返回 `chat`（旧调用零改动）。
 - 包只负责「持久化摘要 + 告诉你本次是不是新会话」，提示词怎么拼由业务层决定。
+
+### 对话轮次编排（`ConversationRunner`，0.7.0）
+
+业务层只组装结构化输入与转换事件，轮次生命周期全部在包内：
+
+```python
+from agent_harness import ConversationRunner, TurnRequest, TaskContext, RuntimePool
+
+runner = ConversationRunner(
+    pool, handoff_chars=4000, keep_system_skills=False,
+    acquire_timeout=600,          # 租约获取等待上限（秒）；None = 不限
+)
+
+request = TurnRequest(
+    prompt="继续修改第四章",
+    history="",                   # 独立的历史回放正文（与用户原文分离）
+    skills=("/sessions/u/.skills/xxx",),
+    task_context=TaskContext(objective="毕业论文", stage="第四章修改",
+                             artifacts=["论文/初稿.docx"]),
+)
+async for ev in runner.stream(
+    owner=user_key, key=session_key, backend="codex",
+    config=cfg, cwd=cwd, model=model, sandbox="workspace-write", request=request,
+):
+    ...  # ev.type: text.delta / tool.* / session.checkpointed / turn.completed ...
+```
+
+- **事件顺序**：`text.delta` / `tool.*` → `session.checkpointed`（已落盘）→
+  `turn.completed`（最终成功）。`session.checkpointed.data` 含 `session_id`、`resumed`、
+  `resume_reason`、`history_applied`、`usage`、`chars`、`skills`、`duration_ms`、
+  `first_token_ms`。
+- **本地与远程零重复**：上下文拼装、技能收敛、终态校验、摘要滚动、done 顺序都在这里，
+  业务只需要实现 `TurnRequest` 字段来源与 wire 事件转换。
+- **历史回放确认**：`history` 在续接成功时不重复注入但仍回报 `history_applied=True`
+  （成功 checkpoint 后）；业务据此清除快照，失败则保留重试。
+- **`TaskContext`**：`render()` 生成提示词块；新建会话时与历史 / 摘要一起前置注入
+  （顺序：任务上下文 → 历史回放（优先）/ 滚动摘要 → 用户原文）。
 
 ## 核心概念
 

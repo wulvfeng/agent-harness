@@ -46,6 +46,9 @@ class SessionState:
     # 由 SessionManager.resume_detailed() 原样带回，调用方可把它注入首轮提示词，
     # 实现「跨基座 / 上下文丢失后继续」。包内只持久化与搬运，不解释内容。
     context: str = ""
+    # 结构化任务上下文（0.7.0）：TaskContext.to_dict() 的形态（目标 / 阶段 /
+    # 产物 / 决定 / 约束 / 下一步）。与 context 互补，空 dict = 未设置。
+    task_context: dict[str, Any] = field(default_factory=dict)
     # opaque：只有产出它的适配器认识；系统侧只搬运、不解析。
     # bytes 而非 str：各家 home 打包后是二进制（zip），base64 只在 json 落盘时做。
     payload: bytes = b""
@@ -65,6 +68,7 @@ class SessionState:
             "created_at": self.created_at,
             "last_active_at": self.last_active_at,
             "context": self.context,
+            "task_context": dict(self.task_context or {}),
             "payload_b64": base64.b64encode(self.payload).decode("ascii") if self.payload else "",
         }
 
@@ -80,6 +84,7 @@ class SessionState:
             payload = b""
         raw_skills = data.get("skills") or ()
         skills = tuple(str(s) for s in raw_skills) if isinstance(raw_skills, (list, tuple)) else ()
+        raw_task = data.get("task_context")
         return cls(
             version=int(data.get("version") or 1),
             backend=str(data.get("backend") or ""),
@@ -91,6 +96,7 @@ class SessionState:
             created_at=float(data.get("created_at") or 0.0),
             last_active_at=float(data.get("last_active_at") or 0.0),
             context=str(data.get("context") or ""),
+            task_context=dict(raw_task) if isinstance(raw_task, dict) else {},
             payload=payload,
         )
 
