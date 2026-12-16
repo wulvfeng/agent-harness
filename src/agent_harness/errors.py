@@ -23,6 +23,7 @@ __all__ = [
     "HarnessCancelledError",
     "HarnessTurnFailedError",
     "HarnessIncompleteTurnError",
+    "DuplicateTurnError",
     "classify_error",
 ]
 
@@ -81,6 +82,12 @@ class HarnessIncompleteTurnError(HarnessError):
     """
 
     kind = "incomplete"
+
+
+class DuplicateTurnError(HarnessError):
+    """同一轮次 ID 已经存在（活跃中或已留存），拒绝重复执行。"""
+
+    kind = "duplicate"
 
 
 def classify_error(exc: BaseException) -> str:

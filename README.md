@@ -47,6 +47,12 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
     重连与排障；`turn_events()` / `active_turns()` 对外可查；
   - `StepRunner` 单步执行内核（`StepRequest / StepOutcome / StepRunner.run_chat`），
     工作流 / 容器执行器共享同一套事件、终态与结果归集实现
+- **一致性修复**（0.8.3）：`ConversationRunner` 统一事件 `turn_id` 与连续
+  `sequence`、delta-only 最终正文兜底、终态承诺前移且取消/失败指标与 Journal
+  在终态事件交付前落定、重复 `turn_id` 抛 `DuplicateTurnError`、收到首个失败/
+  取消终态即停止消费后续事件（终态唯一）；`TurnJournal` 深拷贝快照隔离（不可
+  拷贝字段退化为浅拷贝，旁路日志不打断主流程）、识别序号缺口与游标超前
+  （`reset_required`）、淘汰后 `finish()` 不抛错
 
 ## 安装
 

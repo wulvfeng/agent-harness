@@ -38,6 +38,7 @@ from .contracts import (
     HarnessSession,
 )
 from .errors import (
+    DuplicateTurnError,
     HarnessCancelledError,
     HarnessConfigError,
     HarnessError,
@@ -137,6 +138,7 @@ __all__ = [
     "HarnessCancelledError",
     "HarnessTurnFailedError",
     "HarnessIncompleteTurnError",
+    "DuplicateTurnError",
     "classify_error",
     "FINGERPRINT_FIELDS",
     "config_fingerprint",

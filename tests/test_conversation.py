@@ -184,8 +184,10 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cp.data["reply"], "最终回复")
         self.assertEqual(cp.data["skills"]["visible"], 1)
         self.assertEqual(events[2].data["text"], "最终回复")
-        self.assertEqual(cp.sequence, 5)
-        self.assertEqual(events[2].sequence, 6)
+        self.assertEqual(cp.sequence, 2)
+        self.assertEqual(events[2].sequence, 3)
+        # 所有对外事件统一使用请求 turn_id 与从 1 连续的序号
+        self.assertEqual([e.sequence for e in events], [1, 2, 3])
 
         # checkpoint：摘要基于请求原文（不含历史），任务上下文合并持久化
         saved = manager.checkpoints[-1]
@@ -588,7 +590,10 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
         # 重放：after_seq 过滤
         all_info = runner.turn_events("turn-owner-1", owner="u1")
         assert all_info is not None
-        self.assertGreaterEqual(all_info["last_sequence"], 3)
+        self.assertGreaterEqual(all_info["last_sequence"], 2)
+        self.assertEqual(
+            [e["sequence"] for e in all_info["events"]], [1, 2],
+        )
         later = runner.turn_events("turn-owner-1", after_seq=100, owner="u1")
         assert later is not None
         self.assertEqual(later["events"], [])

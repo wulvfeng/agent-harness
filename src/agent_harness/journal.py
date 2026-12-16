@@ -9,14 +9,27 @@
 
     GET /v1/chat/turns/{turn_id}/events?afterSeq=4
 
-返回 ``{turn_id, status, events, last_sequence, truncated, ...}``。状态区分
-``running / completed / failed / cancelled / interrupted``。
+返回 ``{turn_id, status, events, last_sequence, truncated, reset_required, ...}``。
+状态区分 ``running / completed / failed / cancelled / interrupted``。
+
+快照隔离 / 序号连续性（0.8.3）
+-------------------------------------------------------------------
+- 写入与读取均做深拷贝：调用方修改自己拿到的事件/结果，不会污染 Journal
+  内部保存的数据。字段不可 ``deepcopy`` 时退化为浅拷贝——旁路日志永不打断
+  主流程，也不让回放接口 500。
+- ``sequence`` 由协议约定每轮从 1 连续递增（``ConversationRunner`` 在写入
+  前统一重排）。``get(after_seq>0)`` 会同时识别三类不连续并置
+  ``reset_required=True``：①容量截断导致游标之前的记录已被淘汰；
+  ②返回的事件序号没有从 ``after_seq+1`` 开始连续递增（如 1,2,4 缺 3）；
+  ③游标超出日志已知最大序号（客户端比日志更超前，续传无法校验）。
+  客户端应重新拉 ``after_seq=0`` 的完整快照。
 """
 
 from __future__ import annotations
 
 import threading
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,6 +39,22 @@ __all__ = ["TurnJournal", "DEFAULT_MAX_TURNS", "DEFAULT_MAX_EVENTS_PER_TURN"]
 
 DEFAULT_MAX_TURNS = 200
 DEFAULT_MAX_EVENTS_PER_TURN = 2000
+
+
+def _safe_copy(value: Any) -> Any:
+    """深拷贝快照；遇到不可拷贝对象时退化为浅拷贝。
+
+    日志只是旁路：写入或回放都不该因为某个字段不可 ``deepcopy`` 而打断主流程
+    或让回放接口 500。退化时仍复制顶层容器，常见的「调用方改自己那份」仍被隔离。
+    """
+    try:
+        return deepcopy(value)
+    except Exception:  # noqa: BLE001 - 退化为浅拷贝，保证可用
+        if isinstance(value, dict):
+            return dict(value)
+        if isinstance(value, (list, tuple)):
+            return list(value)
+        return value
 
 
 @dataclass
@@ -68,10 +97,10 @@ class TurnRecord:
             "last_sequence": last_seq,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
-            "result": dict(self.result),
+            "result": _safe_copy(self.result),
         }
         if include_events:
-            payload["events"] = [dict(item) for item in self.events]
+            payload["events"] = [_safe_copy(item) for item in self.events]
         return payload
 
 
@@ -91,13 +120,22 @@ class TurnJournal:
 
     # ---- 写入 ----------------------------------------------------------
 
+    def has(self, turn_id: str) -> bool:
+        """该轮次 ID 是否仍留存于 Journal（活跃或已结束，尚未被淘汰）。"""
+        key = str(turn_id or "").strip()
+        if not key:
+            return False
+        with self._lock:
+            return key in self._records
+
     def start(self, turn_id: str, owner: str = "", key: str = "") -> None:
         turn_id = str(turn_id or "").strip()
         if not turn_id:
             return
         with self._lock:
-            existing = self._records.get(turn_id)
-            if existing is not None and existing.status == "running":
+            # 重复 turn_id 不覆盖已有记录（活跃或已结束）：Runner 注册阶段会用
+            # DuplicateTurnError 拒绝重复执行，这里守住 Journal 内部一致性。
+            if self._records.get(turn_id) is not None:
                 return
             self._records[turn_id] = TurnRecord(
                 turn_id=turn_id, owner=str(owner or ""), key=str(key or ""),
@@ -115,9 +153,9 @@ class TurnJournal:
         if not turn_id:
             return
         if isinstance(event, AgentEvent):
-            wire = event.to_wire()
+            wire = _safe_copy(event.to_wire())
         elif isinstance(event, dict):
-            wire = dict(event)
+            wire = _safe_copy(event)
         else:
             return
         with self._lock:
@@ -150,12 +188,14 @@ class TurnJournal:
         with self._lock:
             record = self._records.get(turn_id)
             if record is None:
-                record = TurnRecord(turn_id=turn_id)
+                # 记录可能已被淘汰（或从未 start）：补一条空归属记录，保证
+                # finish() 永不因缺参数抛错（旁路日志不能打断主流程）。
+                record = TurnRecord(turn_id=turn_id, owner="", key="")
                 self._records[turn_id] = record
             record.status = str(status or "")
             record.error = str(error or "")
             if isinstance(result, dict):
-                record.result = dict(result)
+                record.result = _safe_copy(result)
             record.updated_at = time.time()
             self._prune_locked()
 
@@ -189,21 +229,33 @@ class TurnJournal:
                 except (TypeError, ValueError):
                     threshold = 0
                 threshold = max(0, threshold)
-                events = []
+                events: list[dict[str, Any]] = []
+                gap = False
+                expected = threshold + 1
                 for item in record.events:
                     try:
                         seq = int(item.get("sequence") or 0)
                     except (TypeError, ValueError):
                         seq = 0
-                    if seq > threshold:
-                        events.append(dict(item))
+                    if seq <= threshold:
+                        continue
+                    if threshold > 0 and seq != expected:
+                        gap = True
+                    expected = seq + 1
+                    events.append(_safe_copy(item))
                 summary["events"] = events
-                # 增量续传要求事件序号连续：如果客户端携带的 after_seq 之前
-                # 的记录已被截断淘汰（首条可用事件序号 > after_seq + 1），
-                # 消费方必须重新拉取完整快照，不能把残缺尾部当成全部。
+                # 增量续传要求事件序号连续：①容量截断把游标之前的记录淘汰；
+                # ②返回的事件序号没有从 after_seq+1 开始连续递增（数据缺口）；
+                # ③游标超出日志已知最大序号（客户端比日志更超前，续传无法校验）。
                 first_available = int(summary.get("first_sequence") or 0)
-                if threshold > 0 and first_available > threshold + 1:
-                    summary["reset_required"] = True
+                last_available = int(summary.get("last_sequence") or 0)
+                if threshold > 0:
+                    if first_available and first_available > threshold + 1:
+                        summary["reset_required"] = True
+                    elif gap:
+                        summary["reset_required"] = True
+                    elif threshold > last_available:
+                        summary["reset_required"] = True
             return summary
 
     def active_turns(self) -> list[dict[str, Any]]:

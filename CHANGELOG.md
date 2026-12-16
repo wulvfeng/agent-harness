@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.8.3 (2026-12-16)
+
+### 修复（0.8.2 复查：轮次内部状态一致性）
+
+- `ConversationRunner`：
+  - **事件规范化**：所有对外产出（含 `session.checkpointed` / `turn.completed`
+    / `turn.cancelled`）统一使用请求的 `turn_id` 与从 1 连续递增的 `sequence`
+    （不再透出底层 SDK 的空/外部 turn_id 或不连续序号）。
+  - **最终正文兜底**：底层 `turn.completed` 未带正文时，用已收到的 `text.delta`
+    拼接作为最终回复，写入 `session.checkpointed.reply`、上下文摘要、Journal
+    `result.reply` 与最终 `turn.completed.data.text`。
+  - **终态承诺前移 / 取消闭环**：收到完成终态后立即移出活跃表（checkpoint 期间
+    及 `turn.completed` 事件内调用 `cancel()` 返回 `False`）；取消/失败终态的
+    Metrics 与 Journal 在交付终态事件之前完成，消费方收到 `turn.cancelled` /
+    `turn.failed` 后立即 `aclose()` 也不会漏记或改写终态。
+  - **重复 turn_id 拒绝**：新增 `DuplicateTurnError(HarnessError)`；活跃轮次或
+    Journal 已留存的 `turn_id` 再次执行时直接拒绝，不污染原记录。
+  - **终态唯一（复查修复）**：底层先发 `turn.failed` / `turn.cancelled` 又发
+    `turn.completed` 时，收到第一个终态事件即停止消费后续事件并按该终态抛异常。
+    修复前一轮会被计两次（failed + completed）、Journal 终态被静默改写成
+    `completed`，且失败轮次的上下文仍会照常 checkpoint 落盘。
+- `TurnJournal`：
+  - **快照隔离**：写入（事件/结果）与读取（summary/events/result）均深拷贝，
+    调用方修改返回值不会影响内部保存的数据。
+  - **序号缺口识别**：`get(after_seq>0)` 除容量截断外，也会识别返回事件未从
+    `after_seq+1` 连续递增的缺口并置 `reset_required=True`；新增 `has(turn_id)`。
+  - **深拷贝兜底（复查修复）**：字段不可 `deepcopy` 时退化为浅拷贝——旁路日志
+    不得因某个字段不可拷贝而打断主流程或让回放接口 500（0.8.3 初版会抛
+    `TypeError`，属回归）。
+  - **淘汰后 finish 不抛错（复查修复）**：`finish()` 目标记录已被淘汰时补建空
+    归属记录，不再因 `TurnRecord` 缺 `owner` / `key` 抛 `TypeError`。
+  - **游标超前识别（复查修复）**：`after_seq` 超出日志已知最大序号时置
+    `reset_required=True`，客户端不再把「游标错乱」误判成「没有新事件」。
+- **测试**：224 → 237 全过（新增 turn_id 统一、delta-only 回复兜底、完成事件内
+  取消、取消事件后立即关闭统计、重复 turn_id 拒绝、终态指标/事件 exactly-once、
+  Journal 快照隔离、序号缺口、游标超前、不可拷贝负载、淘汰后 finish、双终态与
+  取消后迟到事件用例）。
+
 ## 0.8.2 (2026-12-16)
 
 ### 增量回放与故障测试

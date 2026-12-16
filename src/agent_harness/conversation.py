@@ -46,7 +46,12 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .config import config_fingerprint
-from .errors import HarnessCancelledError, HarnessIncompleteTurnError
+from .errors import (
+    DuplicateTurnError,
+    HarnessCancelledError,
+    HarnessIncompleteTurnError,
+    HarnessTurnFailedError,
+)
 from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext, append_turn
 from .journal import TurnJournal
@@ -57,6 +62,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "ConversationMetrics",
     "ConversationRunner",
+    "DuplicateTurnError",
     "TurnRequest",
     "SUMMARY_PREFIX",
     "SUMMARY_SUFFIX",
@@ -287,12 +293,25 @@ class ConversationRunner:
         可主动中止正在执行的轮次（产出 ``turn.cancelled`` 后抛取消异常）。
         """
         started = time.monotonic()
-        self.metrics.turns_started += 1
-        completed = False
         chat: Any = None
         owner_s = str(owner)
         key_s = str(key)
-        turn_id = str(getattr(request, "turn_id", "") or uuid.uuid4().hex)
+        requested_tid = str(getattr(request, "turn_id", "") or "").strip()
+        if requested_tid and (
+            requested_tid in self._active or self.journal.has(requested_tid)
+        ):
+            raise DuplicateTurnError(
+                f"轮次 ID 已存在，拒绝重复执行: {requested_tid}"
+            )
+        turn_id = requested_tid or uuid.uuid4().hex
+        if not requested_tid:
+            while turn_id in self._active or self.journal.has(turn_id):
+                turn_id = uuid.uuid4().hex
+        self.metrics.turns_started += 1
+        # 本轮的终态是否已经“承诺”（已写指标并写入 Journal）：一旦承诺，
+        # 后续消费方关闭/异常不得再改写终态，也不允许再被 cancel 命中。
+        terminal_recorded = False
+        seq_counter = 0
         cancel_event = asyncio.Event()
         loop = asyncio.get_running_loop()
         self._active[turn_id] = {
@@ -304,9 +323,37 @@ class ConversationRunner:
         }
         self.journal.start(turn_id, owner_s, key_s)
 
+        def detach_active() -> None:
+            active = self._active.get(turn_id)
+            if active is not None and active.get("event") is cancel_event:
+                self._active.pop(turn_id, None)
+
+        def next_seq() -> int:
+            nonlocal seq_counter
+            seq_counter += 1
+            return seq_counter
+
         def record(ev: AgentEvent) -> AgentEvent:
             self.journal.append(turn_id, owner_s, key_s, ev)
             return ev
+
+        def account_cancelled(error_text: str) -> None:
+            nonlocal terminal_recorded
+            if terminal_recorded:
+                return
+            terminal_recorded = True
+            self.metrics.turns_cancelled += 1
+            self.journal.finish(turn_id, "cancelled", error=error_text)
+            detach_active()
+
+        def account_failed(error_text: str) -> None:
+            nonlocal terminal_recorded
+            if terminal_recorded:
+                return
+            terminal_recorded = True
+            self.metrics.turns_failed += 1
+            self.journal.finish(turn_id, "failed", error=error_text)
+            detach_active()
 
         try:
             fp = config_fp or config_fingerprint(config or {})
@@ -336,7 +383,6 @@ class ConversationRunner:
                 )
                 chat = result.chat
                 stream_iter: Any = None
-                last_seq = 0
                 stream_session_id = str(
                     getattr(chat, "thread_id", "") or ""
                 )
@@ -365,7 +411,9 @@ class ConversationRunner:
                         self.metrics.task_context_injected += 1
 
                     terminal_event: AgentEvent | None = None
+                    underlying_terminal: AgentEvent | None = None
                     delta_chars = 0
+                    delta_parts: list[str] = []
                     first_token_ms: float | None = None
                     stream_kwargs: dict[str, Any] = {}
                     if request.timeout is not None:
@@ -376,25 +424,70 @@ class ConversationRunner:
                     )
                     while True:
                         try:
-                            ev = await _next_cancellable(stream_iter, cancel_event)
+                            raw_ev = await _next_cancellable(stream_iter, cancel_event)
                         except StopAsyncIteration:
                             break
-                        try:
-                            last_seq = max(last_seq, int(ev.sequence or 0))
-                        except (TypeError, ValueError):
-                            pass
-                        if ev.session_id:
-                            stream_session_id = str(ev.session_id)
-                        if ev.type is EventType.TEXT_DELTA:
-                            delta_chars += len(str(ev.data.get("text") or ""))
+                        if raw_ev.session_id:
+                            stream_session_id = str(raw_ev.session_id)
+                        if raw_ev.type is EventType.TEXT_DELTA:
+                            text = str(raw_ev.data.get("text") or "")
+                            delta_chars += len(text)
+                            if text:
+                                delta_parts.append(text)
                             if first_token_ms is None:
                                 first_token_ms = (time.monotonic() - started) * 1000.0
-                        if ev.type is EventType.TURN_COMPLETED:
-                            # 先扣住：checkpoint 成功后才作为最终成功事件交出
-                            terminal_event = ev
+                        if raw_ev.type is EventType.TURN_COMPLETED:
+                            # 先扣住：checkpoint 成功后才作为最终成功事件交出；
+                            # 此处不分配序号，checkpointed 要先占下一个连续序号。
+                            terminal_event = replace(raw_ev, turn_id=turn_id)
                             continue
+                        # 对外事件统一使用请求 turn_id 与连续序号（忽略底层 SDK
+                        # 自带的 turn_id / 不连续 sequence，保证 Journal 可回放）。
+                        ev = replace(
+                            raw_ev,
+                            turn_id=turn_id,
+                            sequence=next_seq(),
+                        )
                         record(ev)
+                        if ev.type is EventType.TURN_FAILED:
+                            err = str(
+                                ev.data.get("error")
+                                or ev.data.get("error_type")
+                                or "turn failed"
+                            )
+                            account_failed(err)
+                            underlying_terminal = ev
+                        elif ev.type is EventType.TURN_CANCELLED:
+                            account_cancelled(
+                                str(ev.data.get("reason") or "cancelled")
+                            )
+                            underlying_terminal = ev
                         yield ev
+                        if underlying_terminal is not None:
+                            # 底层已给出失败/取消终态：本轮到此为止，不再消费后续
+                            # 事件，也绝不允许再进成功路径——否则一轮会被计两次
+                            # （failed + completed），Journal 终态被静默改写成
+                            # completed，失败轮次的上下文还会照常 checkpoint 落盘。
+                            break
+
+                    if underlying_terminal is not None:
+                        if underlying_terminal.type is EventType.TURN_CANCELLED:
+                            reason = str(
+                                underlying_terminal.data.get("reason") or "cancelled"
+                            )
+                            raise HarnessCancelledError(f"turn cancelled: {reason}")
+                        err = str(
+                            underlying_terminal.data.get("error")
+                            or underlying_terminal.data.get("error_type")
+                            or "turn failed"
+                        )
+                        raise HarnessTurnFailedError(
+                            err,
+                            error=err,
+                            error_type=str(
+                                underlying_terminal.data.get("error_type") or ""
+                            ),
+                        )
 
                     if terminal_event is None:
                         # strict=True 下不应到达；保守兜底避免把半截执行当成功
@@ -402,7 +495,20 @@ class ConversationRunner:
                             "事件流结束但未收到 turn.completed"
                         )
 
+                    # 已收到成功终态：后续只做落盘，期间不再接受取消
+                    detach_active()
                     reply_text = str(terminal_event.data.get("text") or "")
+                    if not reply_text and delta_parts:
+                        # 部分基座 done 不带正文：用已收到的增量兜底，避免
+                        # checkpoint / 上下文摘要 / Journal 写入空回复。
+                        reply_text = "".join(delta_parts)
+                    if reply_text and reply_text != str(
+                        terminal_event.data.get("text") or ""
+                    ):
+                        terminal_event = replace(
+                            terminal_event,
+                            data={**terminal_event.data, "text": reply_text},
+                        )
                     usage = terminal_event.data.get("usage")
                     usage_dict = dict(usage) if isinstance(usage, dict) else {}
 
@@ -437,13 +543,12 @@ class ConversationRunner:
                     session_id = str(
                         getattr(state, "session_id", "") or terminal_event.session_id or ""
                     )
-                    seq = int(getattr(terminal_event, "sequence", 0) or 0)
                     elapsed_ms = (time.monotonic() - started) * 1000.0
                     checkpointed = AgentEvent(
                         type=EventType.SESSION_CHECKPOINTED,
                         session_id=session_id,
-                        turn_id=terminal_event.turn_id or turn_id,
-                        sequence=seq,
+                        turn_id=turn_id,
+                        sequence=next_seq(),
                         timestamp=time.time(),
                         backend=backend or terminal_event.backend,
                         data={
@@ -469,11 +574,15 @@ class ConversationRunner:
                             ),
                         },
                     )
-                    # 到此本轮执行与落盘都已完成：先记成功指标，再交出事件。
-                    # 消费方可能在收到 session.checkpointed / turn.completed 后
-                    # 立即停止迭代（提前关闭生成器），不能因此把成功轮次漏记或
-                    # 误记为失败。
-                    completed = True
+                    terminal_event = replace(
+                        terminal_event,
+                        turn_id=turn_id,
+                        sequence=next_seq(),
+                    )
+                    # 到此本轮执行与落盘都已完成：先记成功指标与终态（不可取消），
+                    # 再交出事件。消费方可能在收到 session.checkpointed /
+                    # turn.completed 后立即停止迭代，不能漏记或改写终态。
+                    terminal_recorded = True
                     self.metrics.turns_completed += 1
                     self.metrics.turn_ms_total += elapsed_ms
                     if elapsed_ms > self.metrics.turn_ms_max:
@@ -485,8 +594,6 @@ class ConversationRunner:
                             self.metrics.first_token_ms_max = first_token_ms
 
                     record(checkpointed)
-                    if seq:
-                        terminal_event = replace(terminal_event, sequence=seq + 1)
                     record(terminal_event)
                     self.journal.finish(
                         turn_id, "completed",
@@ -504,15 +611,13 @@ class ConversationRunner:
                         type=EventType.TURN_CANCELLED,
                         session_id=stream_session_id,
                         turn_id=turn_id,
-                        sequence=last_seq + 1,
+                        sequence=next_seq(),
                         timestamp=time.time(),
                         backend=backend,
                         data={"reason": "user", "turn_id": turn_id},
                     )
                     record(cancelled)
-                    self.journal.finish(
-                        turn_id, "cancelled", error="用户主动取消",
-                    )
+                    account_cancelled("用户主动取消")
                     yield cancelled
                     raise HarnessCancelledError("轮次已被用户取消") from None
                 finally:
@@ -533,20 +638,19 @@ class ConversationRunner:
         except BaseException as exc:
             if isinstance(exc, _UserCancelled):
                 # 排队 / 获取租约阶段被用户取消：补发取消终态事件再抛取消异常
-                self.metrics.turns_cancelled += 1
                 cancelled = AgentEvent(
                     type=EventType.TURN_CANCELLED,
                     turn_id=turn_id,
-                    sequence=1,
+                    sequence=next_seq(),
                     timestamp=time.time(),
                     backend=backend,
                     data={"reason": "user", "turn_id": turn_id},
                 )
                 record(cancelled)
-                self.journal.finish(turn_id, "cancelled", error="用户主动取消")
+                account_cancelled("用户主动取消")
                 yield cancelled
                 raise HarnessCancelledError("轮次已被用户取消") from None
-            if not completed:
+            if not terminal_recorded:
                 if isinstance(exc, GeneratorExit):
                     current = self.journal.get(
                         turn_id, include_events=False,
@@ -555,21 +659,14 @@ class ConversationRunner:
                         self.journal.finish(
                             turn_id, "interrupted", error="消费方提前关闭",
                         )
+                    detach_active()
                 elif isinstance(exc, (asyncio.CancelledError, HarnessCancelledError)):
-                    self.metrics.turns_cancelled += 1
-                    self.journal.finish(
-                        turn_id, "cancelled", error=str(exc) or "cancelled",
-                    )
+                    account_cancelled(str(exc) or "cancelled")
                 else:
-                    self.metrics.turns_failed += 1
-                    self.journal.finish(
-                        turn_id, "failed", error=f"{type(exc).__name__}: {exc}",
-                    )
+                    account_failed(f"{type(exc).__name__}: {exc}")
             raise
         finally:
-            active = self._active.get(turn_id)
-            if active is not None and active.get("event") is cancel_event:
-                self._active.pop(turn_id, None)
+            detach_active()
 
     # ---- 取消 / 事件回放 ----------------------------------------------
 

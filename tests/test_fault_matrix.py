@@ -1,4 +1,4 @@
-"""自动化故障矩阵（0.8.2）—— 运行时 / 通信 / 数据一致性 / 工作流四组。
+"""自动化故障矩阵（0.8.2 / 0.8.3）—— 运行时 / 通信 / 数据一致性 / 工作流四组。
 
 与 ``test_conversation`` / ``test_pool`` 等单元测试互补：这里按评审列出的
 故障场景集中做回归，确保后续改动不会把「取消 / 断流 / 并发 / 切换基座」
@@ -25,6 +25,7 @@ from typing import Any
 from agent_harness import (
     AgentEvent,
     ConversationRunner,
+    DuplicateTurnError,
     EventType,
     HarnessCancelledError,
     HarnessTimeoutError,
@@ -118,6 +119,35 @@ class _FlakyManager:
 def _make_runner(script: dict[str, Any]) -> tuple[ConversationRunner, RuntimePool]:
     manager = _FlakyManager(script)
     pool = RuntimePool(lambda owner, key: manager, max_per_owner=4, max_entries=8)
+    runner = ConversationRunner(pool, handoff_chars=4000, sweep_idle=False)
+    return runner, pool
+
+
+def _runner_for_chat(
+    chat: Any, *, checkpoints: list[dict[str, Any]] | None = None,
+) -> tuple[ConversationRunner, RuntimePool]:
+    """用单个自定义 chat 构造 runner（供 0.8.3 回归用例使用）。"""
+    saved = checkpoints if checkpoints is not None else []
+
+    class _Manager:
+        async def resume_detailed(self, key: str, **kwargs: Any) -> Any:
+            return SimpleNamespace(
+                chat=chat, resumed=True, reason="ok",
+                previous_backend="", previous_session_id="", context="",
+                task_context={},
+            )
+
+        async def checkpoint(
+            self, key: str, chat_obj: Any, *, context: str | None = None,
+            task_context: Any = None, portable: bool = False,
+        ) -> Any:
+            saved.append({"context": context, "task_context": task_context})
+            return SimpleNamespace(session_id="s-x")
+
+        async def close_all(self) -> None:
+            pass
+
+    pool = RuntimePool(lambda owner, key: _Manager(), max_per_owner=1, max_entries=2)
     runner = ConversationRunner(pool, handoff_chars=4000, sweep_idle=False)
     return runner, pool
 
@@ -296,6 +326,293 @@ class ChatCommunicationFaultTests(unittest.IsolatedAsyncioTestCase):
         assert info is not None
         self.assertEqual(info["status"], "completed")
         self.assertEqual(runner.metrics.snapshot()["turns_cancelled"], 0)
+        await pool.close_all()
+
+    async def test_all_events_share_request_turn_id(self) -> None:
+        class ChatWithWeirdIds:
+            thread_id = "tid-chat"
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                yield AgentEvent(
+                    type=EventType.TEXT_DELTA, turn_id="", sequence=7,
+                    backend="fake", data={"text": "hi"},
+                )
+                yield AgentEvent(
+                    type=EventType.TURN_COMPLETED, turn_id="provider-id",
+                    sequence=9, backend="fake",
+                    data={"text": "hi", "status": "completed"},
+                )
+
+            async def __aexit__(self, *exc: Any) -> None:
+                pass
+
+        runner, pool = _runner_for_chat(ChatWithWeirdIds())
+        events = [
+            ev async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-turn-id",
+                request=TurnRequest(prompt="hi", turn_id="req-turn-1"),
+            )
+        ]
+        self.assertEqual([e.turn_id for e in events], ["req-turn-1"] * 3)
+        self.assertEqual([e.sequence for e in events], [1, 2, 3])
+        info = runner.turn_events("req-turn-1", owner="u1")
+        assert info is not None
+        self.assertEqual(
+            [e["turn_id"] for e in info["events"]], ["req-turn-1"] * 3,
+        )
+        self.assertEqual([e["sequence"] for e in info["events"]], [1, 2, 3])
+        await pool.close_all()
+
+    async def test_delta_only_response_saved_to_checkpoint(self) -> None:
+        class DeltaOnlyChat:
+            thread_id = "tid-delta"
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                yield AgentEvent(
+                    type=EventType.TEXT_DELTA, backend="fake",
+                    data={"text": "hello"},
+                )
+                yield AgentEvent(
+                    type=EventType.TURN_COMPLETED, backend="fake",
+                    data={"text": "", "status": "completed"},
+                )
+
+            async def __aexit__(self, *exc: Any) -> None:
+                pass
+
+        checkpoints: list[dict[str, Any]] = []
+        runner, pool = _runner_for_chat(DeltaOnlyChat(), checkpoints=checkpoints)
+        events = [
+            ev async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-delta-only",
+                request=TurnRequest(prompt="hi", turn_id="delta-only-1"),
+            )
+        ]
+        cp = next(e for e in events if e.type is EventType.SESSION_CHECKPOINTED)
+        self.assertEqual(cp.data.get("reply"), "hello")
+        terminal = events[-1]
+        self.assertIs(terminal.type, EventType.TURN_COMPLETED)
+        self.assertEqual(terminal.data.get("text"), "hello")
+        info = runner.turn_events("delta-only-1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["result"].get("reply"), "hello")
+        self.assertIn("助手：hello", str(checkpoints[-1]["context"]))
+        await pool.close_all()
+
+    async def test_cancel_inside_completed_event(self) -> None:
+        runner, pool = _make_runner({"mode": "ok"})
+        cancel_results: list[bool] = []
+        async for ev in runner.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/fault-cancel-completed",
+            request=TurnRequest(prompt="hi", turn_id="cancel-in-completed"),
+        ):
+            if ev.type is EventType.TURN_COMPLETED:
+                cancel_results.append(
+                    runner.cancel("cancel-in-completed", owner="u1")
+                )
+        self.assertEqual(cancel_results, [False])
+        info = runner.turn_events("cancel-in-completed", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "completed")
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_completed"], 1)
+        self.assertEqual(snap["turns_cancelled"], 0)
+        await pool.close_all()
+
+    async def test_close_immediately_after_cancelled_event(self) -> None:
+        runner, pool = _make_runner({"mode": "block"})
+        agen = runner.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/fault-cancel-aclose",
+            request=TurnRequest(prompt="长任务", turn_id="cancel-aclose-1"),
+        )
+        first = await agen.__anext__()
+        self.assertIs(first.type, EventType.TEXT_DELTA)
+        pending = asyncio.ensure_future(agen.__anext__())
+        await asyncio.sleep(0.02)
+        self.assertTrue(runner.cancel("cancel-aclose-1", owner="u1"))
+        cancelled_ev = await asyncio.wait_for(pending, timeout=1.0)
+        self.assertIs(cancelled_ev.type, EventType.TURN_CANCELLED)
+        await agen.aclose()  # 不再请求下一个事件，直接关闭
+        self.assertEqual(runner.metrics.snapshot()["turns_cancelled"], 1)
+        info = runner.turn_events("cancel-aclose-1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "cancelled")
+        self.assertEqual(runner.active_turns(), [])
+        await pool.close_all()
+
+    async def test_duplicate_turn_id_rejected(self) -> None:
+        runner, pool = _make_runner({"mode": "ok"})
+        _ = [
+            ev async for ev in runner.stream(
+                owner="u1", key="k1", backend="codex", config={},
+                cwd="/tmp/fault-dup",
+                request=TurnRequest(prompt="hi", turn_id="dup-completed"),
+            )
+        ]
+        with self.assertRaises(DuplicateTurnError):
+            async for _ev in runner.stream(
+                owner="u1", key="k2", backend="codex", config={},
+                cwd="/tmp/fault-dup",
+                request=TurnRequest(prompt="hi", turn_id="dup-completed"),
+            ):
+                pass
+        # 原记录保持不变
+        info = runner.turn_events("dup-completed", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "completed")
+        await pool.close_all()
+
+        # 活跃轮次使用同一 ID 同样拒绝
+        runner2, pool2 = _make_runner({"mode": "block"})
+        agen = runner2.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/fault-dup-active",
+            request=TurnRequest(prompt="长任务", turn_id="dup-active"),
+        )
+        await agen.__anext__()
+        with self.assertRaises(DuplicateTurnError):
+            async for _ev in runner2.stream(
+                owner="u2", key="other", backend="codex", config={},
+                cwd="/tmp/fault-dup-active",
+                request=TurnRequest(prompt="hi", turn_id="dup-active"),
+            ):
+                pass
+        self.assertTrue(runner2.cancel("dup-active", owner="u1"))
+        await agen.aclose()
+        await pool2.close_all()
+
+    async def test_terminal_metrics_and_events_exactly_once(self) -> None:
+        runner, pool = _make_runner({"mode": "ok"})
+        events = [
+            ev async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-terminal-once",
+                request=TurnRequest(prompt="hi", turn_id="terminal-once-ok"),
+            )
+        ]
+        self.assertEqual(
+            len([e for e in events if e.type is EventType.TURN_COMPLETED]), 1,
+        )
+        info = runner.turn_events("terminal-once-ok", owner="u1")
+        assert info is not None
+        self.assertEqual(
+            len([e for e in info["events"] if e["type"] == "turn.completed"]), 1,
+        )
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_completed"], 1)
+        self.assertEqual(snap["turns_failed"], 0)
+        self.assertEqual(snap["turns_cancelled"], 0)
+        await pool.close_all()
+
+        # 失败：收到 turn.failed 后立即关闭，也必须只记一次失败
+        runner2, pool2 = _make_runner({"mode": "crash"})
+        seen_failed: list[EventType] = []
+        agen = runner2.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/fault-terminal-fail",
+            request=TurnRequest(prompt="hi", turn_id="terminal-once-fail"),
+        )
+        async for ev in agen:
+            seen_failed.append(ev.type)
+            if ev.type is EventType.TURN_FAILED:
+                break
+        await agen.aclose()
+        self.assertEqual(seen_failed.count(EventType.TURN_FAILED), 1)
+        snap2 = runner2.metrics.snapshot()
+        self.assertEqual(snap2["turns_failed"], 1)
+        self.assertEqual(snap2["turns_cancelled"], 0)
+        self.assertEqual(snap2["turns_completed"], 0)
+        info2 = runner2.turn_events("terminal-once-fail", owner="u1")
+        assert info2 is not None
+        self.assertEqual(info2["status"], "failed")
+        self.assertEqual(
+            len([e for e in info2["events"] if e["type"] == "turn.failed"]), 1,
+        )
+        self.assertEqual(runner2.active_turns(), [])
+        await pool2.close_all()
+
+    async def test_failed_then_completed_keeps_single_failed_terminal(self) -> None:
+        """底层先发 turn.failed 又发 turn.completed：终态必须唯一且不得进成功路径。"""
+
+        class DoubleTerminalChat:
+            thread_id = "tid-double"
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                yield _ev(EventType.TEXT_DELTA, sequence=1, text="半截")
+                yield _ev(
+                    EventType.TURN_FAILED, sequence=2,
+                    error="boom", error_type="RuntimeError",
+                )
+                yield _ev(
+                    EventType.TURN_COMPLETED, sequence=3,
+                    text="不该成功", status="completed",
+                )
+
+        saved: list[dict[str, Any]] = []
+        runner, pool = _runner_for_chat(DoubleTerminalChat(), checkpoints=saved)
+        seen: list[EventType] = []
+        with self.assertRaises(HarnessError):
+            async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-double-terminal",
+                request=TurnRequest(prompt="hi", turn_id="double-terminal"),
+            ):
+                seen.append(ev.type)
+
+        # 失败终态之后不得再出现 checkpointed / completed
+        self.assertNotIn(EventType.SESSION_CHECKPOINTED, seen)
+        self.assertNotIn(EventType.TURN_COMPLETED, seen)
+        self.assertEqual(seen.count(EventType.TURN_FAILED), 1)
+        # 失败轮次不得 checkpoint 落盘
+        self.assertEqual(saved, [])
+
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_failed"], 1)
+        self.assertEqual(snap["turns_completed"], 0)
+        self.assertEqual(snap["turns_cancelled"], 0)
+
+        info = runner.turn_events("double-terminal", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "failed")
+        self.assertEqual(info["error"], "boom")
+        self.assertEqual(
+            [e["type"] for e in info["events"]],
+            ["text.delta", "turn.failed"],
+        )
+        await pool.close_all()
+
+    async def test_cancelled_terminal_stops_consuming_later_events(self) -> None:
+        """底层发 turn.cancelled 后不再消费后续事件，终态唯一。"""
+
+        class LateEventChat:
+            thread_id = "tid-late"
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                yield _ev(EventType.TURN_CANCELLED, sequence=1, reason="sdk")
+                yield _ev(EventType.TEXT_DELTA, sequence=2, text="迟到的增量")
+
+        runner, pool = _runner_for_chat(LateEventChat())
+        seen: list[EventType] = []
+        with self.assertRaises(HarnessCancelledError):
+            async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-late-after-cancel",
+                request=TurnRequest(prompt="hi", turn_id="late-after-cancel"),
+            ):
+                seen.append(ev.type)
+
+        self.assertEqual(seen, [EventType.TURN_CANCELLED])
+        info = runner.turn_events("late-after-cancel", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "cancelled")
+        self.assertEqual([e["type"] for e in info["events"]], ["turn.cancelled"])
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_cancelled"], 1)
+        self.assertEqual(snap["turns_completed"], 0)
         await pool.close_all()
 
     async def test_consumer_closing_after_done_keeps_success(self) -> None:
