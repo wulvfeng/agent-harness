@@ -44,6 +44,21 @@ EventSink = Callable[[SessionEvent], None]
 
 
 @dataclass
+class ResumeResult:
+    """``resume_detailed()`` 的结果：chat + 恢复判定 + 上次留下的上下文摘要。"""
+
+    chat: Any
+    # True = 续接原生会话（快/慢路径）；False = 新建会话（原因见 reason）
+    resumed: bool = False
+    reason: str = ""
+    previous_backend: str = ""
+    previous_session_id: str = ""
+    # 上次 checkpoint 保存的业务上下文摘要（SessionState.context）：
+    # 新建会话时可作为首轮提示词的前置上下文（跨基座 / 上下文丢失后继续）。
+    context: str = ""
+
+
+@dataclass
 class _LiveContext:
     """一次 resume 的上下文，checkpoint 时回退用（chat 不一定暴露这些属性）。"""
 
@@ -129,7 +144,16 @@ class SessionManager:
         for field_name in cap.resume_requires:
             want = supplied.get(field_name)
             have = stored.get(field_name)
-            # 空值不参与比对：与平台「thread_model 为空不丢弃」的存量兼容一致
+            # skills 的空元组是**有意义的值**（「本轮不选任何技能」），不能按
+            # 「空值不参与比对」跳过 —— 否则 dsh 取消全部技能后仍会命中旧会话
+            # （旧会话启动时带 customSkillDirs，技能关不掉）。
+            if field_name == "skills":
+                want_skills = tuple(str(s) for s in (want or ()))
+                have_skills = tuple(str(s) for s in (have or ()))
+                if want_skills != have_skills:
+                    return f"skills: stored={have_skills!r} supplied={want_skills!r}"
+                continue
+            # 其余字段空值不参与比对：与平台「thread_model 为空不丢弃」的存量兼容一致
             if not want or not have:
                 continue
             if str(want) != str(have):
@@ -149,7 +173,7 @@ class SessionManager:
         skills: Any = (),
         sandbox: str = "",
     ) -> Any:
-        """恢复（或新建）一个会话，返回**已 __aenter__ 的** chat。
+        """恢复（或新建）一个会话，返回**已 __aenter__ 的** chat（简版入口）。
 
         调用方用法：:
 
@@ -159,35 +183,67 @@ class SessionManager:
                 await manager.checkpoint(key, chat)
             finally:
                 await chat.__aexit__(None, None, None)
+
+        需要知道「本次是续接还是新建、为什么、上次上下文摘要是什么」时用
+        :meth:`resume_detailed`。
+        """
+        result = await self.resume_detailed(
+            key, backend=backend, config=config, cwd=cwd,
+            model=model, skills=skills, sandbox=sandbox,
+        )
+        return result.chat
+
+    async def resume_detailed(
+        self,
+        key: str,
+        *,
+        backend: str,
+        config: dict[str, Any] | None,
+        cwd: str,
+        model: str = "",
+        skills: Any = (),
+        sandbox: str = "",
+    ) -> ResumeResult:
+        """恢复（或新建）会话并返回 :class:`ResumeResult`。
+
+        ``ResumeResult.context`` 是上次 checkpoint 保存的业务上下文摘要
+        （``SessionState.context``）：新建会话（换基座 / 换模型 / home 丢失）
+        时调用方可用它作为首轮提示词的前置上下文（跨基座 / 上下文丢失后继续）；
+        续接时也原样返回，便于调用方滚动累加摘要。
         """
         skill_tuple = tuple(str(s) for s in (skills or ()))
         state = await self._store.load(key)
+        prev_backend = state.backend if state is not None else ""
+        prev_session_id = state.session_id if state is not None else ""
+        prev_context = state.context if state is not None else ""
         cap = self._capabilities(backend)
+
+        async def _fresh(reason: str) -> ResumeResult:
+            chat = await self._new_session(
+                key, backend=backend, config=config, cwd=cwd, model=model,
+                skills=skill_tuple, sandbox=sandbox, reason=reason,
+            )
+            return ResumeResult(
+                chat=chat, resumed=False, reason=reason,
+                previous_backend=prev_backend,
+                previous_session_id=prev_session_id,
+                context=prev_context,
+            )
 
         # 能力声明不支持恢复 / 无状态 → 新会话
         if not cap.resume or state is None or not state.session_id:
             reason = "no_state" if state is None else "resume_unsupported"
-            return await self._new_session(
-                key, backend=backend, config=config, cwd=cwd, model=model,
-                skills=skill_tuple, sandbox=sandbox, reason=reason,
-            )
+            return await _fresh(reason)
 
         # 指纹校验（换基座 / 换模型等 → 新会话）
         if state.backend and state.backend != backend:
-            return await self._new_session(
-                key, backend=backend, config=config, cwd=cwd, model=model,
-                skills=skill_tuple, sandbox=sandbox,
-                reason=f"backend: {state.backend!r} != {backend!r}",
-            )
+            return await _fresh(f"backend: {state.backend!r} != {backend!r}")
         mismatch = self._fingerprint_mismatch(
             state, cap, backend=backend, model=model, cwd=cwd,
             skills=skill_tuple, sandbox=sandbox,
         )
         if mismatch:
-            return await self._new_session(
-                key, backend=backend, config=config, cwd=cwd, model=model,
-                skills=skill_tuple, sandbox=sandbox, reason=mismatch,
-            )
+            return await _fresh(mismatch)
 
         runtime = await self._scope.get(backend, config=config)
         self._live[key] = _LiveContext(
@@ -219,35 +275,32 @@ class SessionManager:
                             await result
                     except Exception as exc:  # noqa: BLE001
                         self._emit("fallback", key, f"import_session: {type(exc).__name__}: {exc}")
-                        return await self._new_session(
-                            key, backend=backend, config=config, cwd=cwd, model=model,
-                            skills=skill_tuple, sandbox=sandbox,
-                            reason=f"import failed: {exc}",
-                        )
+                        return await _fresh(f"import failed: {exc}")
                 else:
                     self._emit("fallback", key, "import_session not implemented")
-                    return await self._new_session(
-                        key, backend=backend, config=config, cwd=cwd, model=model,
-                        skills=skill_tuple, sandbox=sandbox, reason="import unsupported",
-                    )
+                    return await _fresh("import unsupported")
             else:
                 self._emit("state_missing", key, f"home missing: {state.session_id}")
-                return await self._new_session(
-                    key, backend=backend, config=config, cwd=cwd, model=model,
-                    skills=skill_tuple, sandbox=sandbox, reason="state_missing",
-                )
+                return await _fresh("state_missing")
 
         # 快路径：直接带 thread_id 恢复
         chat = runtime.session(
             thread_id=state.session_id,
             cwd=cwd or state.cwd or None,
             model=model or state.model or None,
-            skills=skill_tuple or state.skills or None,
+            # 技能只在「启动期就需要」的基座（dsh）随会话创建传入；codex 走
+            # 会话内逐轮 apply_skills（传进去反而让不同技能组合互相冲突）。
+            skills=(skill_tuple or state.skills or None) if cap.skills_at_session_start else None,
             sandbox=sandbox or state.sandbox or None,
         )
         await chat.__aenter__()
         self._emit("resumed", key, f"session_id={state.session_id}")
-        return chat
+        return ResumeResult(
+            chat=chat, resumed=True, reason="",
+            previous_backend=state.backend,
+            previous_session_id=state.session_id,
+            context=state.context,
+        )
 
     async def _new_session(
         self, key: str, *, backend: str, config: dict[str, Any] | None,
@@ -255,13 +308,15 @@ class SessionManager:
         reason: str = "",
     ) -> Any:
         runtime = await self._scope.get(backend, config=config)
+        cap = self._capabilities(backend)
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skills,
             sandbox=sandbox, runtime=runtime,
         )
         chat = runtime.session(
             thread_id=None, cwd=cwd or None, model=model or None,
-            skills=skills or None, sandbox=sandbox or None,
+            skills=(skills or None) if cap.skills_at_session_start else None,
+            sandbox=sandbox or None,
         )
         await chat.__aenter__()
         self._emit("new", key, reason)
@@ -271,15 +326,24 @@ class SessionManager:
 
     async def checkpoint(
         self, key: str, chat: Any, *, portable: bool = False,
+        context: str | None = None,
     ) -> SessionState:
-        """把当前会话落成 ``SessionState`` 并写 store。"""
+        """把当前会话落成 ``SessionState`` 并写 store。
+
+        ``context`` 是业务上下文摘要（0.6.0）：传字符串 = 覆盖保存；
+        传 None / 不传 = **保留**上一次已保存的 context（旧调用方零改动，
+        不会把摘要清空）。它随 ``resume_detailed().context`` 返回，用于跨基座
+        或原生上下文丢失后的继续对话。
+        """
         live = self._live.get(key) or _LiveContext()
         runtime = live.runtime
         session_id = str(getattr(chat, "thread_id", "") or "")
         model = str(getattr(chat, "_model", "") or live.model)
         cwd = str(getattr(chat, "_cwd", "") or live.cwd)
-        raw_skills = getattr(chat, "_skill_roots", None) or live.skills
-        skills = tuple(str(s) for s in (raw_skills or ()))
+        # ⚠️ 记调用方**传入**的技能根（而非 chat._skill_roots）：后者是适配器
+        # 归一化后的形式（如 dsh 会 resolve / 取父目录），下一轮指纹比对拿它和
+        # 原始入参比会不一致 → 同会话每轮都被判成换技能而新建会话。
+        skills = tuple(str(s) for s in (live.skills or ()))
         sandbox = str(getattr(chat, "_permission_mode", "") or live.sandbox)
         backend = live.backend
 
@@ -300,6 +364,10 @@ class SessionManager:
 
         now = time.time()
         old = await self._store.load(key)
+        context_text = (
+            context if context is not None
+            else (old.context if old is not None else "")
+        )
         state = SessionState(
             version=1,
             backend=backend,
@@ -310,6 +378,7 @@ class SessionManager:
             sandbox=sandbox,
             created_at=old.created_at if old is not None and old.created_at else now,
             last_active_at=now,
+            context=str(context_text or ""),
             payload=payload,
         )
         await self._store.save(key, state)

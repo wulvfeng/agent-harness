@@ -31,7 +31,9 @@ class TestDefaultRegistry(unittest.TestCase):
         self.assertTrue(codex.stream_items)
         self.assertTrue(codex.resume)
         self.assertEqual(codex.resume_scope, "thread")
-        self.assertEqual(codex.resume_requires, ("session_id",))
+        # model 必须进指纹：codex resume 不透传 model，不比对会让换模型静默失效
+        self.assertIn("session_id", codex.resume_requires)
+        self.assertIn("model", codex.resume_requires)
         self.assertTrue(codex.portable_export)
 
         dsh = reg.capabilities("dsh")

@@ -1,5 +1,113 @@
 # Changelog
 
+## 0.6.1 (2026-12-16)
+
+### 修复（0.5.0 / 0.6.0 复查）
+
+- `registry`：codex 的 `resume_requires` 补上 `model` —— resume 不透传 model，
+  不比对会让「换模型」静默沿用旧线程的旧模型，也避免平台换模型后注入的历史
+  回放被重复喂进旧线程。
+- `session.resume_detailed`：指纹比对对 `skills` 做**严格元组比对**（空元组是
+  「本轮不选技能」的有效值）。此前「空值不参与比对」导致 dsh 取消全部技能后
+  仍续接带旧 `customSkillDirs` 的会话。
+- `session.checkpoint`：`state.skills` 记调用方**传入**的技能根，而非适配器
+  归一化后的 `chat._skill_roots` —— 否则下一轮指纹拿归一化值比原始入参永远
+  不一致，同会话每轮都会新建。
+- `pool.RuntimePool`：配置变更重建 manager 期间若池被 `close_all()`，关闭新
+  manager 并抛错，避免泄漏一个不在池里的基座进程。
+- `handoff.append_turn`：`max_chars=1` 时输出长度不再超限。
+- 测试：146 → 149 单测全过（新增 skills 指纹 / checkpoint 入参 / 截断边界）。
+
+## 0.6.0 (2026-12-16)
+
+### 新增（P2 · 跨基座上下文恢复 / 全新会话可带上下文）
+
+- `session_state.SessionState` 新增 `context: str = ""`：随会话状态持久化的
+  业务上下文摘要（旧 `state.json` 缺该字段时回落空串，兼容存量）。
+- `session.resume_detailed(...) -> ResumeResult`：返回 `chat` / `resumed` /
+  `reason` / `previous_backend` / `previous_session_id` / `context`；原
+  `resume()` 内部委托并仍返回 chat（旧调用零改动）。新建会话（换基座 / 换模型 /
+  home 丢失 / import 失败）时 `context` 带回上一会话保存的摘要，供调用方作为
+  首轮提示词前置上下文，实现跨基座 / 上下文丢失后继续。
+- `session.checkpoint(..., context=None)`：`context` 传字符串=覆盖保存；
+  不传/None=**保留**旧摘要（旧调用不会把摘要清空）。
+- 新增 `handoff.append_turn(previous, user_text, assistant_text, max_chars=4000)`：
+  滚动摘要纯函数（空白折叠、单条过长保留首尾、总量超限保留尾部）。
+- 导出 `ResumeResult` / `append_turn` / `CONTEXT_DEFAULT_MAX_CHARS`。
+- 测试：130 → 146 单测全过（新增 `tests/test_handoff.py`）。
+
+## 0.5.0 (2026-12-16)
+
+### 新增（P2 · 多会话并发池 RuntimePool）
+
+- `pool`：新增 `RuntimePool` / `SessionLease`（导出到包顶层）。
+  - 池化粒度 = **(owner, session key)**：每个会话独立 `SessionManager` →
+    独立 `TaskAgentScope` / 基座进程；同会话串行，不同会话（同用户亦然）并行。
+    解决此前「按用户一把锁」导致同用户多会话窗口排队的问题，同时隔离 codex
+    `skills/extraRoots` 等进程级状态。
+  - `pool.session(owner=..., key=..., config_fp=...)` 异步上下文：返回 `SessionLease`
+    （`manager` / `rebuilt` / `config_fp`）；`config_fp` 变化时关闭旧 manager 并重建
+    （磁盘 `SessionState` 与原生上下文保留，下次 resume 快路径）。
+  - 容量：`max_per_owner` / `max_entries`（0 = 不限）；满了先淘汰空闲 LRU 槽位
+    （关闭其 runtime），无空闲可淘汰则等待，绝不强杀正在跑的会话。
+  - `release_idle()` 回收空闲超时槽位（跳过在跑的）；`invalidate(owner, key=None)`
+    显式失效（空闲立即关闭，在跑的标 stale 于释放时回收）。
+  - lease 体内抛出基座崩溃类异常（`TransportClosedError` 等名称特征 /
+    `HarnessNotStartedError`）→ 释放时自动回收该 runtime，下次请求重建。
+  - 可选同步 `health_check(manager) -> bool`：复用空闲槽位前校验，False/异常按失效处理。
+  - `touch(owner, key=None)` 刷新活跃时间；`stats()` 返回可观测快照；`close_all()` 收尾。
+- `backends.dsh`：DSH_HOME 级启动锁改为**模块级按 home 共享**（0.5.0 起
+  RuntimePool 会为每个会话各建一个 `DshRuntime`，共享同一个 `DSH_HOME`；
+  实例级锁挡不住跨 runtime 并发启动 `profiles/` 的竞态）。
+- 测试：112 → 130 单测全过（新增 `tests/test_pool.py` 18 项）。
+
+## 0.4.0 (2026-12-16)
+
+### 新增 / 变更（P1 · 业务链路迁到统一事件，SDK 差异收回包内）
+
+- `events`：`iter_session_events(chat, prompt, ...)` 会话级唯一入口 —— 优先走
+  `chat.stream_events()`，第三方只实现旧 `stream()` 也能自动归一化；工具事件
+  `data` 增加展示用 `title`（`运行命令 · …` / `修改文件 · …` / `调用工具 · …`，
+  与旧 `summarize_thread_item` 同口径）与 `command` 字段。
+- `skills`：新增 `enforce_skill_selection()`（纯回调，零 SDK 依赖）；`CodexSession`
+  新增 `enforce_skill_selection(roots, keep_system_skills=...)` 方法（原先散在
+  `executor_server/chat_service.py` 的私有 RPC 钻取整体收进包内）；`DshSession`
+  同名方法返回 `supported=False`，业务侧不再 `if agent == "codex"`。
+- `backends.dsh`：公开 `merge_endpoint_config`（`_merge_endpoint_config` 保留为别名）。
+- `config`：新增 `config_fingerprint()` / `FINGERPRINT_FIELDS`（消除业务侧两份重复实现）。
+- `errors`：统一基类 `HarnessError` + 子类 + `classify_error()`；`CodexServiceError`
+  / `DshError` 改为继承它（旧捕获方式不变）。
+- `capabilities`：新增 `event_stream` / `skills_at_session_start`；
+  `SessionManager` 按后者决定技能根是否随会话创建传入（dsh=True / codex=False）。
+- `TaskAgentScope.get()`：同一 scope 内收到**不同的显式 config** 时关闭旧基座并重建
+  （config=None 仍沿用已有实例，不破坏旧调用）。
+- 业务迁移：本地聊天、容器聊天、工作流步骤、Docker 执行器全部改走
+  `iter_session_events()`；容器聊天 codex 工具事件由 `item` 改为与前端一致的 `tool`。
+- 测试：97 → 112 单测全过（新增 `tests/test_v040.py`）。
+
+## 0.3.0 (2026-12-16)
+
+### 新增（P0 · 统一事件协议 v1）
+
+- `events`：`EventType` / `AgentEvent`（含 `sequence` / `timestamp` / `backend` /
+  `data` / `raw` / `protocol_version`）+ `to_wire()` / `from_wire()`（可直接推 SSE / 回放）。
+- `iter_agent_events()`：把 codex（`StreamChunk` + RootModel `ThreadItem` + 嵌套
+  `ThreadTokenUsage`）与 dsh（dict 块 + `DshCallRecord`）归一为同一套事件：
+  `turn.started` / `text.delta` / `tool.completed` / `tool.failed` / `usage.updated` /
+  `turn.completed` / `turn.failed` / `turn.cancelled`（`reasoning.delta`、`tool.started`
+  先占位，legacy 流不伪造）。
+- `CodexSession.stream_events()` / `DshSession.stream_events()`：与旧 `stream()`
+  同源的双轨旁路（旧流与旧调用方零改动）；异常/取消先补事件再原样上抛。
+- `item_to_dict()` / `normalize_usage()` 进包：业务层不再重复处理 SDK 形状差异
+  （`_item_dict` / `_usage_dict`）。
+- 契约测试：`tests/test_events.py` + `tests/fixtures/events_golden.json` 黄金样本，
+  覆盖 RootModel 扁平化、老版 pydantic、usage 嵌套/平铺、失败/取消/提前退出关闭上游。
+
+### 约束
+
+- 新增符号带默认值；`AgentSession` / `AgentRuntime` 契约与旧 `stream()` 行为不变，
+  零 SDK / 零 Django 依赖，81 → 97 单测全过。
+
 ## 0.2.1 (2026-12-16)
 
 - codex：`_config_overrides` 支持从配置顶层键透传 `model_context_window` /

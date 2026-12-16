@@ -124,11 +124,16 @@ def create_default_registry() -> HarnessRegistry:
             apply_skills=True,
             stream_items=True,
             structured_output=True,
+            event_stream=True,
+            skills_at_session_start=False,
             # 会话恢复：codex 的 thread 归档在 CODEX_HOME，退出即归档，
             # 恢复走 unarchive→resume；恢复时 sandbox/cwd/model 沿用原线程。
+            # ⚠️ model 必须进指纹：resume 不透传 model（沿用旧线程设置），
+            #   不比对会让「换模型」静默沿用旧模型；也保证平台换模型时重建
+            #   会话并走历史回放（与工作流 _reusable_thread_id 规则一致）。
             resume=True,
             resume_scope="thread",
-            resume_requires=("session_id",),
+            resume_requires=("session_id", "model"),
             portable_export=True,
         ),
     ))
@@ -151,6 +156,8 @@ def create_default_registry() -> HarnessRegistry:
             apply_skills=True,
             stream_items=False,
             structured_output=False,
+            event_stream=True,
+            skills_at_session_start=True,
             # 会话恢复：dsh 的 session 持久化在 DSH_HOME，resume 与续跑分离；
             # 运行时槽位 key = (cwd, model, skills, permission_mode) 必须一致。
             resume=True,

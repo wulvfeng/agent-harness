@@ -29,6 +29,7 @@ from .capabilities import (
     UserInputAnswer,
     UserInputRequest,
 )
+from .config import FINGERPRINT_FIELDS, config_fingerprint
 from .contracts import (
     AgentBackend,
     AgentRuntime,
@@ -36,10 +37,29 @@ from .contracts import (
     HarnessRuntime,
     HarnessSession,
 )
+from .errors import (
+    HarnessCancelledError,
+    HarnessConfigError,
+    HarnessError,
+    HarnessNotStartedError,
+    HarnessTimeoutError,
+    classify_error,
+)
+from .events import (
+    EVENT_PROTOCOL_VERSION,
+    AgentEvent,
+    EventType,
+    iter_agent_events,
+    iter_session_events,
+    item_to_dict,
+    normalize_usage,
+)
+from .handoff import CONTEXT_DEFAULT_MAX_CHARS, append_turn
+from .pool import RuntimePool, SessionLease
 from .registry import HarnessRegistry, HarnessSpec, create_default_registry
 from .scope import CLOSE_TIMEOUT, TaskAgentScope, build_agent, resolve_backend
 # 会话状态抽象（P0，2026-12-07）：零 SDK / 零 Django 依赖
-from .session import SessionManager
+from .session import ResumeResult, SessionManager
 from .session_state import EMPTY_STATE, SessionEvent, SessionState
 from .session_store import (
     DEFAULT_SESSIONS_ROOT,
@@ -85,4 +105,28 @@ __all__ = [
     "DEFAULT_SESSIONS_ROOT",
     "create_default_session_store",
     "SessionManager",
+    "ResumeResult",
+    # 统一事件协议（v1）—— 流式执行过程归一化
+    "EVENT_PROTOCOL_VERSION",
+    "EventType",
+    "AgentEvent",
+    "iter_agent_events",
+    "iter_session_events",
+    "item_to_dict",
+    "normalize_usage",
+    # 统一错误基类 / 分类 / 配置指纹
+    "HarnessError",
+    "HarnessConfigError",
+    "HarnessNotStartedError",
+    "HarnessTimeoutError",
+    "HarnessCancelledError",
+    "classify_error",
+    "FINGERPRINT_FIELDS",
+    "config_fingerprint",
+    # 多会话并发池（0.5.0）
+    "RuntimePool",
+    "SessionLease",
+    # 上下文交接（0.6.0）
+    "append_turn",
+    "CONTEXT_DEFAULT_MAX_CHARS",
 ]

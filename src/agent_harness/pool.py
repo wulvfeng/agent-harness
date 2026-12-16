@@ -1,0 +1,435 @@
+"""RuntimePool（0.5.0）—— 多会话并发的运行时池（一会话一运行时）。
+
+为什么需要它
+-------------------------------------------------------------------
+0.4.0 之前业务侧按 **用户** 持有 ``SessionManager`` + 一把 ``asyncio.Lock``：
+同一用户同时开多个会话窗口（各自独立 cwd / 独立会话 key）也会排成一条队。
+更关键的是 **不能简单把用户锁换成会话锁** —— 同一个 runtime 里有进程级共享状态：
+
+- codex：``skills/extraRoots/set`` 作用在**整个 app-server 进程**上（覆盖式），
+  不同技能集的会话共用 runtime 会互相顶掉；
+- dsh：``customSkillDirs`` / 权限档位是子进程**启动参数**（进槽位 key），
+  但技能根不同的会话仍会各自拉起槽位，共享 runtime 收益有限。
+
+因此本模块把池化粒度下沉到 **(owner, session key)**：每个会话一个独立
+``SessionManager``（→ 独立 ``TaskAgentScope`` → 独立基座进程），
+进程级状态天然隔离，于是不同会话可以真正并行。
+
+语义
+-------------------------------------------------------------------
+- **同一会话串行**：一个会话同时只允许一轮（``busy`` 占用），后来者等待；
+- **不同会话并行**：不同 key（即使用户相同）互不阻塞；
+- **容量**：``max_per_owner``（同 owner 上限）/ ``max_entries``（全局上限）；
+  满了先淘汰**空闲**的 LRU 槽位（关掉其 runtime、保留磁盘会话状态），
+  没有空闲可淘汰就等待，绝不抽掉正在跑的会话；
+- **空闲回收**：``release_idle()`` 关闭超时未活动的空闲槽位；
+- **配置变更重建**：同一会话 ``config_fp`` 变化 → 关闭旧 manager 并重建
+  （磁盘 ``SessionState`` 与原生上下文保留，下次 ``resume`` 走快路径）；
+- **异常重建**：``invalidate()`` 显式失效；或 lease 体内抛出基座崩溃类异常
+  （如 ``TransportClosedError`` / ``HarnessNotStartedError``）→ 自动标 stale，
+  释放时回收，下次请求重建基座；
+- **健康检查**：可选 ``health_check(manager) -> bool``，复用空闲槽位前校验，
+  返回 False（或抛异常）按失效处理。
+
+⚠️ 共享 home 的已知边界：本池隔离的是**进程级**状态；``CODEX_HOME`` /
+``DSH_HOME`` 仍是卷/环境级的共享目录（codex 的线程归档按 thread_id 分文件、
+skills 开关按技能路径写 config，各会话技能根目录彼此独立）。dsh 侧的多个
+运行时并发启动共享 ``DSH_HOME`` 的竞态已在 ``backends.dsh`` 用「按 home 的
+进程级启动锁」收敛。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Callable
+
+from .errors import HarnessError
+from .session import SessionManager
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["RuntimePool", "SessionLease", "DEFAULT_CLOSE_TIMEOUT"]
+
+DEFAULT_CLOSE_TIMEOUT = 30.0
+
+ManagerFactory = Callable[[str, str], SessionManager]
+HealthCheck = Callable[[SessionManager], bool]
+
+# 基座进程崩溃类异常名特征（小写子串匹配）—— 命中即在释放时判 stale，
+# 下次请求重建 runtime。刻意保守：只认明确的传输/进程断裂名，不误伤业务错误。
+_CRASH_HINTS: tuple[str, ...] = (
+    "transportclosed",
+    "processclosed",
+    "brokenpipe",
+    "connectionreset",
+    "connectionclosed",
+    "unexpectedeof",
+    "eof",
+)
+
+
+def _should_invalidate(exc: BaseException) -> bool:
+    """lease 体内抛出的异常是否意味着底层基座已不可用。"""
+    if isinstance(exc, asyncio.CancelledError):
+        return False
+    if isinstance(exc, HarnessError) and getattr(exc, "kind", "") == "not_started":
+        return True
+    name = type(exc).__name__.lower()
+    return any(hint in name for hint in _CRASH_HINTS)
+
+
+@dataclass
+class SessionLease:
+    """一次会话租约：``manager`` 在该 lease 期间归调用方独占。"""
+
+    owner: str
+    key: str
+    manager: SessionManager
+    config_fp: str = ""
+    rebuilt: bool = False
+    _entry: Any = field(default=None, repr=False, compare=False)
+
+
+@dataclass(eq=False)
+class _Entry:
+    owner: str
+    key: str
+    manager: SessionManager
+    config_fp: str
+    last_active: float
+    busy: bool = False
+    stale: bool = False
+
+
+class RuntimePool:
+    """按 (owner, session) 粒度池化 ``SessionManager`` 的并发运行时池。"""
+
+    def __init__(
+        self,
+        manager_factory: ManagerFactory,
+        *,
+        max_per_owner: int = 4,
+        max_entries: int = 32,
+        idle_timeout: float = 1800.0,
+        close_timeout: float = DEFAULT_CLOSE_TIMEOUT,
+        health_check: HealthCheck | None = None,
+    ) -> None:
+        if not callable(manager_factory):
+            raise TypeError("manager_factory 必须可调用: (owner, key) -> SessionManager")
+        if max_per_owner < 0 or max_entries < 0:
+            raise ValueError("max_per_owner / max_entries 必须 >= 0（0 = 不限）")
+        self._factory = manager_factory
+        self._max_per_owner = int(max_per_owner)
+        self._max_entries = int(max_entries)
+        self._idle_timeout = float(idle_timeout)
+        self._close_timeout = float(close_timeout)
+        self._health_check = health_check
+        self._entries: dict[tuple[str, str], _Entry] = {}
+        self._conds: dict[int, asyncio.Condition] = {}
+        self._closed = False
+
+    # ---- 内部：按事件循环惰性取 Condition（避免跨 loop 复用绑定报错）----
+
+    def _cond(self) -> asyncio.Condition:
+        loop_id = id(asyncio.get_running_loop())
+        cond = self._conds.get(loop_id)
+        if cond is None:
+            cond = asyncio.Condition()
+            self._conds[loop_id] = cond
+        return cond
+
+    def _unhealthy(self, manager: SessionManager) -> bool:
+        if self._health_check is None:
+            return False
+        try:
+            result = self._health_check(manager)
+            if hasattr(result, "__await__"):  # 只接受同步健康检查；协程不可在此 await
+                close = getattr(result, "close", None)
+                if callable(close):
+                    close()
+                logger.warning("health_check 必须是同步函数，已忽略")
+                return False
+            return not bool(result)
+        except Exception:  # noqa: BLE001 - 健康检查本身失败按不健康处理
+            logger.warning("运行时健康检查异常，按失效处理", exc_info=True)
+            return True
+
+    def _pick_victims_locked(self, owner: str, key: str) -> list[_Entry] | None:
+        """为新建槽位挑选可淘汰的空闲 LRU 槽位；腾不出名额返回 None（需等待）。"""
+        entries = list(self._entries.values())
+        total = len(entries)
+        need_global = 0
+        if self._max_entries > 0 and total + 1 > self._max_entries:
+            need_global = total + 1 - self._max_entries
+        owner_entries = [e for e in entries if e.owner == owner]
+        need_owner = 0
+        if self._max_per_owner > 0 and len(owner_entries) + 1 > self._max_per_owner:
+            need_owner = len(owner_entries) + 1 - self._max_per_owner
+        if need_owner == 0 and need_global == 0:
+            return []
+        # 只淘汰空闲（未在跑、未 stale 的也在候选中；stale 空闲同样可以回收）
+        idle = sorted(
+            (e for e in entries if not e.busy and (e.owner, e.key) != (owner, key)),
+            key=lambda e: e.last_active,
+        )
+        owner_idle = [e for e in idle if e.owner == owner]
+        chosen = owner_idle[:need_owner]
+        if len(chosen) < need_owner:
+            return None
+        chosen_ids = {id(e) for e in chosen}
+        need_total = max(need_owner, need_global)
+        for e in idle:
+            if len(chosen) >= need_total:
+                break
+            if id(e) in chosen_ids:
+                continue
+            chosen.append(e)
+            chosen_ids.add(id(e))
+        if len(chosen) < need_total:
+            return None
+        return chosen
+
+    async def _safe_close_all(self, managers: list[SessionManager]) -> None:
+        for manager in managers:
+            try:
+                await asyncio.wait_for(manager.close_all(), timeout=self._close_timeout)
+            except asyncio.TimeoutError:
+                logger.warning("关闭会话基座超时（%ss），子进程可能残留", self._close_timeout)
+            except Exception:  # noqa: BLE001 - 收尾/淘汰路径不向上抛
+                logger.exception("关闭会话基座失败")
+
+    # ---- 内部：获取 / 释放 --------------------------------------------
+
+    async def _acquire(self, owner: str, key: str, config_fp: str) -> SessionLease:
+        while True:
+            cond = self._cond()
+            to_close: list[SessionManager] = []
+            retry = False
+            entry: _Entry | None = None
+            rebuilt = False
+            async with cond:
+                if self._closed:
+                    raise HarnessError("RuntimePool 已关闭")
+                existing = self._entries.get((owner, key))
+                if existing is not None:
+                    if existing.busy:
+                        await cond.wait()
+                        continue
+                    if existing.stale or self._unhealthy(existing.manager):
+                        self._entries.pop((owner, key), None)
+                        existing.busy = True  # 已出表，防止被其他等待者再拿到
+                        to_close.append(existing.manager)
+                        cond.notify_all()
+                        retry = True
+                    elif config_fp and existing.config_fp != config_fp:
+                        existing.busy = True
+                        existing.last_active = time.monotonic()
+                        entry = existing
+                        rebuilt = True
+                    else:
+                        existing.busy = True
+                        existing.last_active = time.monotonic()
+                        entry = existing
+                else:
+                    victims = self._pick_victims_locked(owner, key)
+                    if victims is None:
+                        await cond.wait()
+                        continue
+                    if victims:
+                        for victim in victims:
+                            self._entries.pop((victim.owner, victim.key), None)
+                            victim.busy = True  # 已出表
+                            to_close.append(victim.manager)
+                        cond.notify_all()
+                        retry = True
+                    else:
+                        manager = self._factory(owner, key)
+                        entry = _Entry(
+                            owner=owner,
+                            key=key,
+                            manager=manager,
+                            config_fp=config_fp,
+                            last_active=time.monotonic(),
+                            busy=True,
+                        )
+                        self._entries[(owner, key)] = entry
+
+            if retry:
+                if to_close:
+                    await self._safe_close_all(to_close)
+                continue
+
+            assert entry is not None
+            if rebuilt:
+                old_manager = entry.manager
+                await self._safe_close_all([old_manager])
+                try:
+                    new_manager = self._factory(owner, key)
+                except BaseException:
+                    async with cond:
+                        if self._entries.get((owner, key)) is entry:
+                            self._entries.pop((owner, key), None)
+                        entry.busy = False
+                        cond.notify_all()
+                    raise
+                leaked: SessionManager | None = None
+                async with cond:
+                    if self._closed:
+                        # 关闭旧基座 / 建新 manager 期间池被 close_all()：
+                        # 槽位已被摘除，新 manager 不在池里，必须自己关掉防泄漏
+                        entry.busy = False
+                        leaked = new_manager
+                    else:
+                        entry.manager = new_manager
+                        entry.config_fp = config_fp
+                        entry.last_active = time.monotonic()
+                if leaked is not None:
+                    await self._safe_close_all([leaked])
+                    raise HarnessError("RuntimePool 已关闭")
+                return SessionLease(
+                    owner=owner, key=key, manager=new_manager,
+                    config_fp=config_fp, rebuilt=True, _entry=entry,
+                )
+            return SessionLease(
+                owner=owner, key=key, manager=entry.manager,
+                config_fp=entry.config_fp, rebuilt=False, _entry=entry,
+            )
+
+    async def _release(self, lease: SessionLease, *, stale: bool = False) -> None:
+        cond = self._cond()
+        victim: SessionManager | None = None
+        async with cond:
+            entry = self._entries.get((lease.owner, lease.key))
+            if entry is None or entry.manager is not lease.manager:
+                # 期间被 close_all()/invalidate 摘除：已不归池管
+                return
+            if stale or entry.stale:
+                self._entries.pop((lease.owner, lease.key), None)
+                victim = entry.manager
+            else:
+                entry.busy = False
+                entry.last_active = time.monotonic()
+            cond.notify_all()
+        if victim is not None:
+            await self._safe_close_all([victim])
+
+    # ---- 对外 API ------------------------------------------------------
+
+    @asynccontextmanager
+    async def session(
+        self,
+        *,
+        owner: str,
+        key: str,
+        config_fp: str = "",
+    ) -> AsyncIterator[SessionLease]:
+        """租一个会话的独占运行时。
+
+        用法::
+
+            async with pool.session(owner=owner, key=session_key, config_fp=fp) as lease:
+                chat = await lease.manager.resume(session_key, ...)
+
+        同一 ``(owner, key)`` 串行；不同 key 并行；``config_fp`` 变化会重建
+        manager（``lease.rebuilt=True``）。lease 体内抛基座崩溃类异常时，
+        释放阶段会回收该 runtime，下次请求自动重建。
+        """
+        lease = await self._acquire(str(owner), str(key), config_fp)
+        invalidate = False
+        try:
+            yield lease
+        except BaseException as exc:
+            invalidate = _should_invalidate(exc)
+            raise
+        finally:
+            await self._release(lease, stale=invalidate)
+
+    async def release_idle(self) -> list[tuple[str, str]]:
+        """关闭空闲超时的槽位（只关 runtime，会话状态/原生上下文保留在磁盘）。"""
+        if self._idle_timeout <= 0:
+            return []
+        cond = self._cond()
+        now = time.monotonic()
+        victims: list[_Entry] = []
+        async with cond:
+            for (owner, key), entry in list(self._entries.items()):
+                if entry.busy:
+                    continue  # 正在跑：绝不能关
+                if now - entry.last_active < self._idle_timeout:
+                    continue
+                self._entries.pop((owner, key), None)
+                victims.append(entry)
+            if victims:
+                cond.notify_all()
+        for entry in victims:
+            await self._safe_close_all([entry.manager])
+        return [(e.owner, e.key) for e in victims]
+
+    async def invalidate(self, owner: str, key: str | None = None) -> int:
+        """显式失效槽位：空闲的立即摘除并关闭；在跑的标 stale，释放时回收。
+
+        Returns: 命中的槽位数。
+        """
+        cond = self._cond()
+        count = 0
+        victims: list[SessionManager] = []
+        async with cond:
+            for (o, k), entry in list(self._entries.items()):
+                if o != owner or (key is not None and k != key):
+                    continue
+                count += 1
+                if entry.busy:
+                    entry.stale = True
+                else:
+                    self._entries.pop((o, k), None)
+                    victims.append(entry.manager)
+            if count:
+                cond.notify_all()
+        if victims:
+            await self._safe_close_all(victims)
+        return count
+
+    def touch(self, owner: str, key: str | None = None) -> int:
+        """刷新活跃时间（推迟 idle 回收）；返回命中的槽位数。"""
+        owner = str(owner)
+        now = time.monotonic()
+        hit = 0
+        for entry in self._entries.values():
+            if entry.owner != owner or (key is not None and entry.key != key):
+                continue
+            entry.last_active = now
+            hit += 1
+        return hit
+
+    async def close_all(self) -> None:
+        """关闭并清空全部槽位（进程退出/测试收尾）；之后池不可再用。"""
+        cond = self._cond()
+        async with cond:
+            self._closed = True
+            entries = list(self._entries.values())
+            self._entries.clear()
+            for entry in entries:
+                entry.busy = True
+            cond.notify_all()
+        await self._safe_close_all([e.manager for e in entries])
+
+    def stats(self) -> dict[str, Any]:
+        """可观测快照（供日志 / 监控 / 测试）。"""
+        owners: dict[str, int] = {}
+        busy = 0
+        for entry in self._entries.values():
+            owners[entry.owner] = owners.get(entry.owner, 0) + 1
+            if entry.busy:
+                busy += 1
+        return {
+            "entries": len(self._entries),
+            "busy": busy,
+            "owners": owners,
+            "closed": self._closed,
+            "max_entries": self._max_entries,
+            "max_per_owner": self._max_per_owner,
+        }

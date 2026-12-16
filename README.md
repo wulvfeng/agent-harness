@@ -21,6 +21,15 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
 - **加新基座只改两处**：写一个适配器 + 注册一行，业务代码不动
 - **会话状态抽象**（P0）：`SessionState` 统一会话身份，`SessionManager` 包内编排恢复快慢路径；
   `SessionStore` 三档默认（内存 / 文件 / Null），系统不实现也能跑，差异止于适配器
+- **统一事件协议**（v1）：`stream_events()` 把 codex / dsh 的流式块归一成 `AgentEvent`
+  （带 `sequence` / `turn_id` / `protocol_version`，可 `to_wire()` 推 SSE / 回放）；
+  与旧 `stream()` 双轨并行，迁移不必一次到位
+- **多会话并发池**（`RuntimePool`，0.5.0）：按 `(owner, session key)` 池化
+  `SessionManager`；同会话串行、不同会话并行；容量上限 / 空闲回收 / 配置重建 /
+  异常重建，且各自独立基座进程（进程级技能状态不串会话）
+- **跨基座上下文交接**（0.6.0）：`SessionState.context` 保存业务滚动摘要；
+  `resume_detailed()` 返回本次是否续接 / 新建原因 / 上次摘要；换基座、换模型
+  或 home 丢失时，调用方可用 `append_turn()` 把摘要带进新会话首轮提示词
 
 ## 安装
 
@@ -104,6 +113,87 @@ async with SessionManager(on_event=on_event) as mgr:   # 默认 FileSystemSessio
 
 > `ask()` 是**会话级**方法。`codex` 的 `CodexAgent` 额外提供了运行时级的 `agent.ask()`
 > 便利方法（内部自动开会话），但那是 codex 独有扩展，不在契约里 —— 写跨基座代码请用会话级。
+
+### 统一事件协议（v1）
+
+业务只认 `AgentEvent`，不再分辨 codex 的 item / dsh 的 tool / 两种 usage 结构：
+
+```python
+from agent_harness import EventType
+
+async with agent.session(cwd="/work") as chat:
+    async for ev in chat.stream_events("写一个 hello world"):
+        if ev.type is EventType.TEXT_DELTA:
+            print(ev.data["text"], end="", flush=True)
+        elif ev.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED):
+            print("\n[工具]", ev.data["kind"], ev.data["summary"], ev.data["ok"])
+        elif ev.type is EventType.TURN_COMPLETED:
+            print("\n用量:", ev.data["usage"])
+        # 推 SSE / 落库：ev.to_wire()  →  {"v":1,"type":"text.delta",...}
+```
+
+- 事件类型：`turn.started` · `text.delta` · `reasoning.delta`（预留）· `tool.started`（预留）·
+  `tool.completed` · `tool.failed` · `usage.updated` · `turn.completed` · `turn.failed` · `turn.cancelled`
+- 业务侧统一用 `iter_session_events(chat, prompt, **kwargs)`：原生事件通道优先，第三方只实现旧
+  `stream()` 时自动归一化；工具事件 `data` 含 `title`（展示用一行）与 `summary/detail/ok/...`。
+- `sequence` 每轮从 1 递增（可配合 `start_sequence` 续传），`to_wire()` 输出可 `json.dumps`，
+  `AgentEvent.from_wire()` 反向还原。
+- `tool.*` 的 `data` 口径：`kind`（`command` / `file` / `tool`）、`name`、`summary`、`title`、
+  `detail`（≤4000 字符）、`ok`；命令另带 `command` / `exit_code` / `duration_ms`，文件变更带 `paths`。
+- 技能：`chat.enforce_skill_selection(roots, keep_system_skills=...)`（codex 收敛开关，dsh 返回
+  `supported=False`）；`HarnessCapabilities.event_stream` / `skills_at_session_start` 声明能力。
+- 错误：统一基类 `HarnessError` + `classify_error(exc)`（`cancelled/timeout/not_started/config/parse/fatal`）。
+- `usage.updated` 只是信息流；**计费/扣点以 `turn.completed.data["usage"]` 为准**（成功落库才扣）。
+- `ev.raw` 保留归一化前的原始块，仅进程内调试用，`to_wire()` 默认不带；业务不要依赖它。
+
+### 多会话并发池（`RuntimePool`，0.5.0）
+
+```python
+from agent_harness import RuntimePool, SessionManager
+
+pool = RuntimePool(
+    lambda owner, key: SessionManager(root=f"/sessions/{owner}"),
+    max_per_owner=4,      # 同 owner 最多保留的会话运行时（0 = 不限）
+    max_entries=32,       # 全局上限（0 = 不限）
+    idle_timeout=1800,    # 空闲回收秒（<=0 关闭）
+)
+
+async with pool.session(owner=user_key, key=session_key, config_fp=fp) as lease:
+    chat = await lease.manager.resume(session_key, backend="codex", config=cfg, cwd=cwd)
+    ...
+```
+
+- **同会话串行、不同会话并行**：一个会话一个 `SessionManager`（→ 独立基座进程），
+  codex 的 `extraRoots` / dsh 的 `customSkillDirs` 等进程级状态天然隔离。
+- **容量**：超出 `max_per_owner` / `max_entries` 时先淘汰空闲 LRU 槽位（关 runtime），
+  无空闲可淘汰就等待；绝不抽掉正在跑的会话。
+- **配置变更**：同会话 `config_fp` 变化 → 关旧 manager 并重建（磁盘会话状态保留）。
+- **空闲回收**：`release_idle()` 跳过在跑的；`touch(owner, key=None)` 刷新活跃时间。
+- **异常重建**：`invalidate(owner, key=None)` 显式失效；lease 体内抛出崩溃类异常
+  （如 `TransportClosedError`、`HarnessNotStartedError`）自动回收该 runtime；
+  也可传 `health_check=lambda manager: bool` 在复用空闲槽位前校验。
+- **边界**：隔离的是进程级状态；`CODEX_HOME` / `DSH_HOME` 仍是共享目录（按 thread_id /
+  技能路径分文件），dsh 的共享 home 启动竞态已按 home 串行化。
+
+### 上下文交接（跨基座 / 新会话可带上下文，0.6.0）
+
+```python
+from agent_harness import append_turn
+
+result = await manager.resume_detailed(key, backend="dsh", config=cfg, cwd=work)
+prompt = user_prompt
+if not result.resumed and result.context:      # 换基座 / 换模型 / home 丢失
+    prompt = "【上一会话摘要】\n" + result.context + "\n【新消息】\n" + user_prompt
+# ... 跑完本轮 ...
+new_context = append_turn(result.context, user_prompt, reply_text, max_chars=4000)
+await manager.checkpoint(key, chat, context=new_context)
+```
+
+- `SessionState.context`：业务方保存的滚动摘要（旧调用 `checkpoint(key, chat)` 不传
+  `context` 时**保留**原摘要，不会被清空）。
+- `resume_detailed()` 返回 `ResumeResult(chat, resumed, reason, previous_backend,
+  previous_session_id, context)`；`resume()` 仍只返回 `chat`（旧调用零改动）。
+- 包只负责「持久化摘要 + 告诉你本次是不是新会话」，提示词怎么拼由业务层决定。
 
 ## 核心概念
 

@@ -41,6 +41,11 @@ class SessionState:
     sandbox: str = ""
     created_at: float = 0.0
     last_active_at: float = 0.0
+    # 业务上下文摘要（0.6.0）：调用方在 checkpoint 时保存的「上次会话谈了什么 /
+    # 产物与结论摘要」。原生上下文无法续接（换基座 / 换模型 / home 丢失）时，
+    # 由 SessionManager.resume_detailed() 原样带回，调用方可把它注入首轮提示词，
+    # 实现「跨基座 / 上下文丢失后继续」。包内只持久化与搬运，不解释内容。
+    context: str = ""
     # opaque：只有产出它的适配器认识；系统侧只搬运、不解析。
     # bytes 而非 str：各家 home 打包后是二进制（zip），base64 只在 json 落盘时做。
     payload: bytes = b""
@@ -59,6 +64,7 @@ class SessionState:
             "sandbox": self.sandbox,
             "created_at": self.created_at,
             "last_active_at": self.last_active_at,
+            "context": self.context,
             "payload_b64": base64.b64encode(self.payload).decode("ascii") if self.payload else "",
         }
 
@@ -84,6 +90,7 @@ class SessionState:
             sandbox=str(data.get("sandbox") or ""),
             created_at=float(data.get("created_at") or 0.0),
             last_active_at=float(data.get("last_active_at") or 0.0),
+            context=str(data.get("context") or ""),
             payload=payload,
         )
 

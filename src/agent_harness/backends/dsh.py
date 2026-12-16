@@ -97,6 +97,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
+from ..errors import HarnessError
+from ..events import AgentEvent, iter_agent_events
 from ..mcp import (
     MCP_ENV_KEY,
     MCP_SERVERS_KEY,
@@ -110,12 +112,31 @@ from ..text import (
 
 logger = logging.getLogger(__name__)
 
+# 0.5.0：DSH_HOME 级启动串行锁（进程内共享）。
+# 为什么从「每 runtime 一把」升级为「每 home 一把」：RuntimePool 会按会话持有
+# 多个 DshRuntime，它们共享同一个 DSH_HOME；dsh 启动时会往 $DSH_HOME/profiles/
+# 写/维护内容 —— 只有锁住同一个 home 才能避免并发初始化竞态。
+# key 带事件循环 id：asyncio.Lock 绑定首次等待的 loop，测试里每个 asyncio.run
+# 是独立 loop，不带 loop 会跨 loop 复用报错。
+_HOME_START_LOCKS: dict[tuple[str, int], asyncio.Lock] = {}
+
+
+def _home_start_lock(home: Path) -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    key = (str(home), loop_id)
+    lock = _HOME_START_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _HOME_START_LOCKS[key] = lock
+    return lock
+
 __all__ = [
     "DshRuntime",
     "DshSession",
     "DshCallRecord",
     "DshError",
     "build_dsh_agent",
+    "merge_endpoint_config",
     "BUILTIN_PROVIDER",
     "ENDPOINT_API_KEY_ENV",
 ]
@@ -239,8 +260,8 @@ _TOOL_TEXT_KEYS = (
 _CLOSE_SLACK = 5.0
 
 
-class DshError(RuntimeError):
-    """dsh 基座调用失败的基类。"""
+class DshError(HarnessError):
+    """dsh 基座调用失败的基类（继承 HarnessError，兼容既有 except DshError）。"""
 
 
 class DshTurnError(DshError):
@@ -321,7 +342,9 @@ class DshRuntime:
         # 启动串行锁：多个运行时共享同一个 DSH_HOME，而 dsh 启动时会往
         # $DSH_HOME/profiles/ 下写/维护东西 → 并发初始化同一个 home 有竞态风险。
         # 启动阶段串行，启动完成后各槽位可真正并行跑。
-        self._start_lock: asyncio.Lock | None = None
+        # ⚠️ 锁在模块级按 home 共享（见 `_home_start_lock`）—— 0.5.0 起
+        #    RuntimePool 会为每个会话各建一个 DshRuntime，实例级锁挡不住
+        #    跨 runtime 的并发启动。
         self._skills_warned = False
         # 「路由声明缺地址」的告警去重（按 provider 名）
         self._route_warned: set[str] = set()
@@ -449,10 +472,9 @@ class DshRuntime:
             self._pool_lock = asyncio.Lock()
         return self._pool_lock
 
-    def _start_lock_ensure(self) -> asyncio.Lock:
-        if self._start_lock is None:
-            self._start_lock = asyncio.Lock()
-        return self._start_lock
+    def _start_lock_for_home(self) -> asyncio.Lock:
+        """DSH_HOME 级启动锁（跨 runtime 共享，见模块级 `_HOME_START_LOCKS`）。"""
+        return _home_start_lock(self._session_home())
 
     async def _acquire(
         self,
@@ -540,8 +562,8 @@ class DshRuntime:
         async with slot.lock:
             if slot.harness is not None:
                 return
-            # 共享 DSH_HOME → 启动串行（见 __init__ 的说明）
-            async with self._start_lock_ensure():
+            # 共享 DSH_HOME → 启动串行（见 __init__ 的说明；按 home 跨 runtime 共享）
+            async with self._start_lock_for_home():
                 # 双重检查：等锁期间可能已被别的协程启动
                 if slot.harness is not None:
                     return
@@ -1288,6 +1310,49 @@ class DshSession:
             raise
         yield {"type": "done", "text": str(result or "")}
 
+    def stream_events(
+        self,
+        prompt: str,
+        *,
+        timeout: float | None = None,
+        skills: Any = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """统一事件协议（v1）流式追问 —— 见 :mod:`agent_harness.events`。
+
+        与 ``stream()`` 同源（旧流逐字不变），把 delta / tool / done 归一成
+        ``AgentEvent``。dsh 的 done 块不带 usage，经 ``usage_provider`` 取本轮
+        ``last_record``（ask 收尾已落账）补成 ``usage.updated``。
+        """
+        session_id = str(getattr(self, "thread_id", "") or "")
+        turn = int(getattr(self, "_events_turn", 0)) + 1
+        self._events_turn = turn
+        turn_id = f"{session_id}:turn-{turn}" if session_id else f"turn-{turn}"
+        return iter_agent_events(
+            self.stream(prompt, timeout=timeout, skills=skills, yield_items=True),
+            backend="dsh",
+            session_id=session_id,
+            turn_id=turn_id,
+            usage_provider=lambda: getattr(self, "last_record", None),
+        )
+
+    async def enforce_skill_selection(
+        self,
+        roots: Any = (),
+        *,
+        keep_system_skills: bool = False,
+    ) -> dict[str, Any]:
+        """dsh 不支持逐轮收敛技能开关：技能根是启动期 ``customSkillDirs``。
+
+        与 codex 同名方法保持同一返回形状，业务侧无需 ``if agent == "codex"``；
+        ``supported=False`` 时调用方回落 ``apply_skills`` 的报告。
+        """
+        return {
+            "supported": False,
+            "enabled": [],
+            "changed": 0,
+            "reason": "dsh 的技能由会话启动期技能根决定，不支持逐轮开关收敛",
+        }
+
     def _run_blocking(
         self,
         harness: Any,
@@ -1998,6 +2063,11 @@ def _merge_endpoint_config(base: dict[str, Any], endpoint: dict[str, Any]) -> di
         merged[MCP_ENV_KEY] = dict(endpoint.get(MCP_ENV_KEY) or {})
 
     return merged
+
+
+# 公开别名（0.4.0）：容器侧 executor_server/agent_dsh.py 曾直接 import 私有名
+# _merge_endpoint_config；从此走公开名，旧名保留为同对象别名不破坏既有引用。
+merge_endpoint_config = _merge_endpoint_config
 
 
 def build_dsh_agent(

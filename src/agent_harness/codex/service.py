@@ -113,6 +113,9 @@ except ImportError:  # pragma: no cover
 # 文本工具（路径压缩 / 截断）与 dsh 侧**共用同一份实现** —— 各写一份已经漂移过一次
 # （dsh 压了路径、codex 只截断，界面风格不一致）。core.text 是纯函数模块、无框架依赖，
 # 对本层的「不反向依赖 core.agent」原则没有影响。
+from ..errors import HarnessError
+from ..events import AgentEvent, iter_agent_events
+from ..skills import enforce_skill_selection as _enforce_skill_selection
 from ..text import (  # noqa: E402  （放在 SDK import 之后，保持既有排版）
     shorten_paths as _shorten_paths,
     short_path as _short_path,
@@ -123,12 +126,14 @@ from ..text import (  # noqa: E402  （放在 SDK import 之后，保持既有�
 # ---------------------------------------------------------------------------
 # 异常体系：调用方可以精确捕获不同阶段的失败
 # ---------------------------------------------------------------------------
-class CodexServiceError(Exception):
-    """本服务所有异常的基类。"""
+class CodexServiceError(HarnessError):
+    """本服务所有异常的基类（继承 HarnessError，配件统一错误分类）。"""
 
 
 class CodexNotStartedError(CodexServiceError):
     """未通过 async with / start() 启动客户端就发起调用，或客户端已被关闭。"""
+
+    kind = "not_started"
 
 
 class CodexCallError(CodexServiceError):
@@ -137,6 +142,8 @@ class CodexCallError(CodexServiceError):
 
 class CodexStructuredOutputError(CodexServiceError):
     """模型返回内容无法解析为符合 schema 的 JSON。"""
+
+    kind = "parse"
 
 
 # ---------------------------------------------------------------------------
@@ -1638,6 +1645,80 @@ class CodexSession:
             self.turn_count += 1
             self._current_handle = None
             self.last_record = record
+
+    def stream_events(
+        self,
+        prompt: str,
+        *,
+        effort: ReasoningEffort | None = None,
+        timeout: float | None = None,
+        skills: Sequence[Any] | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """统一事件协议（v1）流式追问 —— 见 :mod:`agent_harness.events`。
+
+        与 ``stream(yield_items=True)`` 同源（复用同一套 ``_stream_iter``，旧流
+        逐字不变），只是把 delta / item / done 块归一成可 ``to_wire()`` 的
+        ``AgentEvent``。新增旁路，供业务按消费者逐步迁移（双轨运行）。
+        """
+        session_id = str(self.thread_id or "")
+        turn_id = (
+            f"{session_id}:turn-{self.turn_count + 1}"
+            if session_id else f"turn-{self.turn_count + 1}"
+        )
+        return iter_agent_events(
+            self.stream(
+                prompt,
+                effort=effort,
+                timeout=timeout,
+                skills=skills,
+                yield_items=True,
+            ),
+            backend="codex",
+            session_id=session_id,
+            turn_id=turn_id,
+        )
+
+    async def enforce_skill_selection(
+        self,
+        roots: Any = (),
+        *,
+        keep_system_skills: bool = False,
+    ) -> dict[str, Any]:
+        """按 ``roots`` 收敛技能开关：本轮注入根之内 = 启用，其余 = 禁用（仅 codex）。
+
+        为什么 ``apply_skills`` 不够：``skills/extraRoots/set`` 只能追加根，排不掉
+        codex 自带系统技能（``CODEX_HOME/skills/.system``）的默认发现 —— 不勾也
+        照样「全部能用」。本方法经 SDK 的 ``skills/config/write`` 逐轮收敛；空
+        ``roots`` 也会把非系统技能关掉。``keep_system_skills=True`` 保留系统技能。
+
+        ⚠️ SDK 未为这两个 RPC 生成封装，只能走 ``_client()._client`` 的私有路径；
+        整段收进包内，SDK 升级改名时只在这里降级为 ``supported=False``，不再
+        扩散到业务代码。
+        """
+        try:
+            wrapper = self._agent._client()._client
+            call = wrapper._call_sync
+            raw = wrapper._sync._request_raw
+        except Exception as exc:  # noqa: BLE001 - 基座未起 / SDK 改动都降级
+            return {
+                "supported": False, "enabled": [], "changed": 0,
+                "reason": f"SDK 未暴露技能 RPC: {type(exc).__name__}: {exc}",
+            }
+        cwd = str(self._cwd or "")
+
+        async def _list(cwds: list[str]) -> Any:
+            return await call(raw, "skills/list", {"forceReload": True, "cwds": cwds})
+
+        async def _write(path: str, enabled: bool) -> Any:
+            return await call(raw, "skills/config/write", {"enabled": enabled, "path": path})
+
+        return await _enforce_skill_selection(
+            list_skills=_list,
+            write_skill=_write,
+            roots=roots,
+            cwd=cwd,
+            keep_system_skills=keep_system_skills,
+        )
 
 
 # ---------------------------------------------------------------------------

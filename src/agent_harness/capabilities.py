@@ -48,6 +48,13 @@ class HarnessCapabilities:
     apply_skills: bool = False
     stream_items: bool = False
     structured_output: bool = False
+    # ---- 0.4.0：事件通道与技能生效方式（能力协商，而非按厂商 if）----
+    # event_stream: 是否原生支持统一事件协议 stream_events()。False 的第三方
+    #   适配器仍可经 iter_session_events() 从旧 stream() 归一化，不会不可用。
+    event_stream: bool = False
+    # skills_at_session_start: 技能根是否必须在创建/恢复会话时就确定
+    #   （dsh=True：进程级启动参数；codex=False：会话内逐轮 apply_skills）。
+    skills_at_session_start: bool = False
     # ---- 会话恢复能力（P0，2026-12-07）----
     # 默认全 False：第三方未声明 = 不支持恢复，SessionManager 走新会话路径。
     resume: bool = False

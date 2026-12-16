@@ -12,6 +12,7 @@ import logging
 import os as _os
 from typing import Any
 
+from .config import config_fingerprint
 from .contracts import AgentBackend
 from .registry import HarnessRegistry, create_default_registry
 
@@ -133,6 +134,9 @@ class TaskAgentScope:
         # key 用字符串：内置是 "codex"/"dsh"，第三方是其注册名
         self._agents: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        # 每个基座构建时的配置指纹（0.4.0）：get() 收到**不同的显式 config**
+        # 时重建实例 —— 修复「config 只在首次构建生效」的静默忽略问题。
+        self._config_fps: dict[str, str] = {}
 
     async def __aenter__(self) -> "TaskAgentScope":
         return self
@@ -159,16 +163,34 @@ class TaskAgentScope:
             Any: 已启动的 agent（满足 AgentRuntime 契约）。
         """
         target = _resolve_target(backend)
-        agent = self._agents.get(target)
-        if agent is not None:
-            return agent
         lock = self._locks.get(target)
         if lock is None:
             # 判断与赋值之间无 await，单线程事件循环里天然原子
             lock = asyncio.Lock()
             self._locks[target] = lock
         async with lock:
-            if target not in self._agents:            # 双检：等锁期间可能已被启动
+            current = self._agents.get(target)
+            fp = config_fingerprint(config)
+            if current is not None:
+                old_fp = self._config_fps.get(target, "")
+                # 两边都有显式配置且不同 → 重建；config=None / 初次无配置 →
+                # 沿用已有实例（不让不传 config 的调用把已建实例顶掉）。
+                if not (fp and old_fp and fp != old_fp):
+                    return current
+                self._agents.pop(target, None)
+                self._config_fps.pop(target, None)
+                try:
+                    await asyncio.wait_for(current.close(), timeout=CLOSE_TIMEOUT)
+                    logger.info("agent 基座配置变更，已重建: backend=%s", target)
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "重建前关闭旧 agent 超时（%ss），子进程可能残留: backend=%s",
+                        CLOSE_TIMEOUT, target,
+                    )
+                except Exception:  # noqa: BLE001 - 关闭失败不阻断重建
+                    logger.exception("重建前关闭旧 agent 失败: backend=%s", target)
+                current = None
+            if current is None:
                 instance = build_agent(
                     target,
                     config=config,
@@ -178,6 +200,8 @@ class TaskAgentScope:
                 )
                 await instance.start()
                 self._agents[target] = instance
+                if fp:
+                    self._config_fps[target] = fp
                 logger.info("agent 基座已启动: backend=%s", target)
         return self._agents[target]
 
@@ -205,3 +229,4 @@ class TaskAgentScope:
             except Exception:  # noqa: BLE001
                 logger.exception("关闭 agent 基座失败: backend=%s", target)
         self._locks.clear()
+        self._config_fps.clear()

@@ -1,0 +1,299 @@
+{
+  "protocol_version": 1,
+  "cases": [
+    {
+      "name": "codex_text_command_done",
+      "backend": "codex",
+      "session_id": "thr_abc",
+      "turn_id": "thr_abc:turn-1",
+      "chunks": [
+        {
+          "type": "delta",
+          "text": "我先看一下。"
+        },
+        {
+          "type": "item",
+          "item": {
+            "type": "commandExecution",
+            "command": "ls -la",
+            "aggregated_output": "a.txt\nb.txt",
+            "exit_code": 0,
+            "duration_ms": 12
+          }
+        },
+        {
+          "type": "done",
+          "text": "我先看一下。",
+          "status": "completed",
+          "duration_ms": 100,
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 30,
+            "total_tokens": 150
+          }
+        }
+      ],
+      "expected": [
+        {
+          "type": "turn.started",
+          "data": {}
+        },
+        {
+          "type": "text.delta",
+          "data": {
+            "text": "我先看一下。"
+          }
+        },
+        {
+          "type": "tool.completed",
+          "data": {
+            "kind": "command",
+            "name": "command",
+            "summary": "ls -la",
+            "detail": "a.txt\nb.txt",
+            "exit_code": 0,
+            "duration_ms": 12,
+            "ok": true,
+            "title": "运行命令 · ls -la",
+            "command": "ls -la"
+          }
+        },
+        {
+          "type": "usage.updated",
+          "data": {
+            "usage": {
+              "input_tokens": 120,
+              "output_tokens": 30,
+              "total_tokens": 150
+            }
+          }
+        },
+        {
+          "type": "turn.completed",
+          "data": {
+            "text": "我先看一下。",
+            "status": "completed",
+            "duration_ms": 100,
+            "usage": {
+              "input_tokens": 120,
+              "output_tokens": 30,
+              "total_tokens": 150
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "codex_command_failed",
+      "backend": "codex",
+      "session_id": "thr_abc",
+      "turn_id": "thr_abc:turn-2",
+      "chunks": [
+        {
+          "type": "item",
+          "item": {
+            "type": "commandExecution",
+            "command": "false",
+            "exit_code": 2
+          }
+        },
+        {
+          "type": "done",
+          "text": "",
+          "status": "completed"
+        }
+      ],
+      "expected": [
+        {
+          "type": "turn.started",
+          "data": {}
+        },
+        {
+          "type": "tool.failed",
+          "data": {
+            "kind": "command",
+            "name": "command",
+            "summary": "false",
+            "exit_code": 2,
+            "ok": false,
+            "title": "运行命令 · false（退出码 2）",
+            "command": "false"
+          }
+        },
+        {
+          "type": "turn.completed",
+          "data": {
+            "text": "",
+            "status": "completed",
+            "duration_ms": null,
+            "usage": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "codex_file_change_and_skipped_items",
+      "backend": "codex",
+      "session_id": "thr_abc",
+      "turn_id": "thr_abc:turn-3",
+      "chunks": [
+        {
+          "type": "item",
+          "item": {
+            "type": "agentMessage",
+            "text": "重复正文不入事件"
+          }
+        },
+        {
+          "type": "item",
+          "item": {
+            "type": "reasoning",
+            "text": "思考也不入事件"
+          }
+        },
+        {
+          "type": "item",
+          "item": {
+            "type": "fileChange",
+            "status": "completed",
+            "changes": [
+              {
+                "path": "src/a.py"
+              },
+              {
+                "path": "src/b.py"
+              }
+            ]
+          }
+        },
+        {
+          "type": "item",
+          "item": {
+            "type": "fileChange",
+            "status": "failed",
+            "changes": [
+              {
+                "path": "x"
+              }
+            ]
+          }
+        },
+        {
+          "type": "unknown-shape",
+          "text": "忽略"
+        },
+        {
+          "type": "done",
+          "text": ""
+        }
+      ],
+      "expected": [
+        {
+          "type": "turn.started",
+          "data": {}
+        },
+        {
+          "type": "tool.completed",
+          "data": {
+            "kind": "file",
+            "name": "file_change",
+            "summary": "修改 2 个文件",
+            "detail": "src/a.py\nsrc/b.py",
+            "paths": [
+              "src/a.py",
+              "src/b.py"
+            ],
+            "ok": true,
+            "title": "修改文件 · src/a.py、src/b.py"
+          }
+        },
+        {
+          "type": "tool.failed",
+          "data": {
+            "kind": "file",
+            "summary": "修改 1 个文件",
+            "ok": false,
+            "title": "修改文件 · x"
+          }
+        },
+        {
+          "type": "turn.completed",
+          "data": {
+            "text": "",
+            "status": "completed",
+            "usage": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh_delta_tool_done_with_usage_provider",
+      "backend": "dsh",
+      "session_id": "dsh_s1",
+      "turn_id": "dsh_s1:turn-1",
+      "usage_provider": {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "total_tokens": 15
+      },
+      "chunks": [
+        {
+          "type": "delta",
+          "text": "开始执行"
+        },
+        {
+          "type": "tool",
+          "text": "bash · ls -la"
+        },
+        {
+          "type": "done",
+          "text": "开始执行"
+        }
+      ],
+      "expected": [
+        {
+          "type": "turn.started",
+          "data": {}
+        },
+        {
+          "type": "text.delta",
+          "data": {
+            "text": "开始执行"
+          }
+        },
+        {
+          "type": "tool.completed",
+          "data": {
+            "kind": "tool",
+            "name": "bash",
+            "summary": "bash · ls -la",
+            "ok": true,
+            "title": "bash · ls -la"
+          }
+        },
+        {
+          "type": "usage.updated",
+          "data": {
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 5,
+              "total_tokens": 15
+            }
+          }
+        },
+        {
+          "type": "turn.completed",
+          "data": {
+            "text": "开始执行",
+            "status": "completed",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 5,
+              "total_tokens": 15
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
