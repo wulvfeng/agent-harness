@@ -42,12 +42,19 @@ class TurnRecord:
     truncated: bool = False
 
     def summary(self, *, include_events: bool = True) -> dict[str, Any]:
+        first_seq = 0
         last_seq = 0
         for item in self.events:
             try:
-                last_seq = max(last_seq, int(item.get("sequence") or 0))
+                seq = int(item.get("sequence") or 0)
             except (TypeError, ValueError):
                 continue
+            if seq <= 0:
+                continue
+            if first_seq == 0 or seq < first_seq:
+                first_seq = seq
+            if seq > last_seq:
+                last_seq = seq
         payload: dict[str, Any] = {
             "turn_id": self.turn_id,
             "owner": self.owner,
@@ -57,6 +64,7 @@ class TurnRecord:
             "error": self.error,
             "truncated": self.truncated,
             "event_count": len(self.events),
+            "first_sequence": first_seq,
             "last_sequence": last_seq,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -174,11 +182,13 @@ class TurnJournal:
             if key and record.key != str(key):
                 return None
             summary = record.summary(include_events=False)
+            summary["reset_required"] = False
             if include_events:
                 try:
                     threshold = int(after_seq or 0)
                 except (TypeError, ValueError):
                     threshold = 0
+                threshold = max(0, threshold)
                 events = []
                 for item in record.events:
                     try:
@@ -188,6 +198,12 @@ class TurnJournal:
                     if seq > threshold:
                         events.append(dict(item))
                 summary["events"] = events
+                # 增量续传要求事件序号连续：如果客户端携带的 after_seq 之前
+                # 的记录已被截断淘汰（首条可用事件序号 > after_seq + 1），
+                # 消费方必须重新拉取完整快照，不能把残缺尾部当成全部。
+                first_available = int(summary.get("first_sequence") or 0)
+                if threshold > 0 and first_available > threshold + 1:
+                    summary["reset_required"] = True
             return summary
 
     def active_turns(self) -> list[dict[str, Any]]:

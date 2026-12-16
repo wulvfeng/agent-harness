@@ -1,0 +1,559 @@
+"""自动化故障矩阵（0.8.2）—— 运行时 / 通信 / 数据一致性 / 工作流四组。
+
+与 ``test_conversation`` / ``test_pool`` 等单元测试互补：这里按评审列出的
+故障场景集中做回归，确保后续改动不会把「取消 / 断流 / 并发 / 切换基座」
+重新弄坏。
+
+四组：
+1. 运行时：异常退出后恢复、空闲回收与新请求竞争、容量等待超时、重建过程取消。
+2. 聊天通信：原生流中途抛错补终态、连续取消幂等、完成后再取消无效、提前关闭。
+3. 数据一致性：两个增量读者序号连续且不重叠、终态后迟到操作不降级、
+   journal 并发读写、截断后要求重置。
+4. 工作流：步骤中途取消关闭上游、超时参数透传、中途切换基座、
+   失败后用新线程/新会话重试。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+import unittest
+from types import SimpleNamespace
+from typing import Any
+
+from agent_harness import (
+    AgentEvent,
+    ConversationRunner,
+    EventType,
+    HarnessCancelledError,
+    HarnessTimeoutError,
+    RuntimePool,
+    StepRequest,
+    StepRunner,
+    TurnJournal,
+    TurnRequest,
+)
+from agent_harness.errors import HarnessError
+
+
+def _ev(etype: EventType, *, sequence: int = 0, **data: Any) -> AgentEvent:
+    return AgentEvent(type=etype, backend="fake", sequence=sequence, data=data)
+
+
+class _SlowCloseManager:
+    """close_all 慢一点，用来在重建（换 config 指纹）过程中制造取消窗口。"""
+
+    _seq = 0
+
+    def __init__(self, owner: str, key: str) -> None:
+        _SlowCloseManager._seq += 1
+        self.id = _SlowCloseManager._seq
+        self.owner = owner
+        self.key = key
+        self.closed = 0
+
+    async def close_all(self) -> None:
+        await asyncio.sleep(0.25)
+        self.closed += 1
+
+
+class _FlakyChat:
+    """可控异常/阻塞的会话：模拟运行时进程异常退出与长任务。"""
+
+    thread_id = "flaky-1"
+
+    def __init__(self, script: dict[str, Any]) -> None:
+        self.script = script
+        self.prompts: list[str] = []
+        self.stream_closed = 0
+        self.closed = 0
+
+    async def stream_events(self, prompt: str, **kwargs: Any):
+        self.prompts.append(prompt)
+        try:
+            mode = self.script.get("mode", "ok")
+            if mode == "crash":
+                yield _ev(EventType.TEXT_DELTA, sequence=1, text="半截")
+                raise RuntimeError("runtime transport closed")
+            if mode == "block":
+                yield _ev(EventType.TEXT_DELTA, sequence=1, text="开始")
+                await asyncio.sleep(3600)
+            else:
+                yield _ev(EventType.TEXT_DELTA, sequence=1, text="完成")
+                yield _ev(
+                    EventType.TURN_COMPLETED, sequence=2,
+                    text="完成", status="completed",
+                    usage={"input_tokens": 1, "output_tokens": 2},
+                )
+        finally:
+            self.stream_closed += 1
+
+    async def __aexit__(self, *exc: Any) -> None:
+        self.closed += 1
+
+
+class _FlakyManager:
+    def __init__(self, script: dict[str, Any]) -> None:
+        self.script = script
+        self.chat: _FlakyChat | None = None
+        self.checkpoints = 0
+
+    async def resume_detailed(self, key: str, **kwargs: Any) -> Any:
+        self.chat = _FlakyChat(self.script)
+        return SimpleNamespace(
+            chat=self.chat, resumed=True, reason="ok",
+            previous_backend="", previous_session_id="", context="",
+            task_context={},
+        )
+
+    async def checkpoint(self, *args: Any, **kwargs: Any) -> Any:
+        self.checkpoints += 1
+        return SimpleNamespace(session_id="s-1")
+
+    async def close_all(self) -> None:
+        pass
+
+
+def _make_runner(script: dict[str, Any]) -> tuple[ConversationRunner, RuntimePool]:
+    manager = _FlakyManager(script)
+    pool = RuntimePool(lambda owner, key: manager, max_per_owner=4, max_entries=8)
+    runner = ConversationRunner(pool, handoff_chars=4000, sweep_idle=False)
+    return runner, pool
+
+
+class RuntimeFaultMatrixTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unexpected_runtime_exit_fails_turn_then_next_turn_recovers(self) -> None:
+        script: dict[str, Any] = {"mode": "crash"}
+        runner, pool = _make_runner(script)
+        seen: list[EventType] = []
+        with self.assertRaises(RuntimeError):
+            async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-runtime", request=TurnRequest(prompt="跑", turn_id="fault-crash-1"),
+            ):
+                seen.append(ev.type)
+        # 中途异常必须先补发 turn.failed 终态再上抛
+        self.assertEqual(seen[-1], EventType.TURN_FAILED)
+        info = runner.turn_events("fault-crash-1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "failed")
+        self.assertTrue(any(e["type"] == "turn.failed" for e in info["events"]))
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_failed"], 1)
+
+        script["mode"] = "ok"
+        events = [
+            ev async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-runtime", request=TurnRequest(prompt="再来", turn_id="fault-crash-2"),
+            )
+        ]
+        self.assertEqual(events[-1].type, EventType.TURN_COMPLETED)
+        self.assertEqual(runner.metrics.snapshot()["turns_completed"], 1)
+        await pool.close_all()
+
+    async def test_idle_release_racing_with_new_request(self) -> None:
+        managers: list[_SlowCloseManager] = []
+
+        def factory(owner: str, key: str) -> _SlowCloseManager:
+            mgr = _SlowCloseManager(owner, key)
+            managers.append(mgr)
+            return mgr
+
+        pool = RuntimePool(factory, max_per_owner=4, max_entries=8, idle_timeout=0.02)
+        async with pool.session(owner="u1", key="s1"):
+            pass
+        await asyncio.sleep(0.03)
+
+        async def use() -> None:
+            async with pool.session(owner="u1", key="s1"):
+                await asyncio.sleep(0.01)
+
+        await asyncio.gather(pool.release_idle(), use())
+        stats = pool.stats()
+        self.assertEqual(stats["busy"], 0)
+        self.assertGreaterEqual(len(managers), 1)
+        # 池仍可正常复用
+        async with pool.session(owner="u1", key="s1"):
+            pass
+        self.assertEqual(pool.stats()["busy"], 0)
+        await pool.close_all()
+
+    async def test_acquire_timeout_when_pool_saturated(self) -> None:
+        managers: list[_SlowCloseManager] = []
+
+        def factory(owner: str, key: str) -> _SlowCloseManager:
+            mgr = _SlowCloseManager(owner, key)
+            managers.append(mgr)
+            return mgr
+
+        pool = RuntimePool(factory, max_per_owner=1, max_entries=8)
+        hold = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def holder() -> None:
+            async with pool.session(owner="u1", key="s1"):
+                entered.set()
+                await hold.wait()
+
+        task = asyncio.create_task(holder())
+        await entered.wait()
+        with self.assertRaises(HarnessTimeoutError):
+            async with pool.session(owner="u1", key="s2", timeout=0.02):
+                pass
+        self.assertEqual(pool.stats()["waiting"], 0)
+        self.assertEqual(pool.stats()["metrics"]["acquire_timeouts"], 1)
+        hold.set()
+        await task
+        async with pool.session(owner="u1", key="s2", timeout=1.0):
+            pass
+        await pool.close_all()
+
+    async def test_cancel_during_rebuild_does_not_leak_slot(self) -> None:
+        managers: list[_SlowCloseManager] = []
+
+        def factory(owner: str, key: str) -> _SlowCloseManager:
+            mgr = _SlowCloseManager(owner, key)
+            managers.append(mgr)
+            return mgr
+
+        pool = RuntimePool(factory, max_per_owner=4, max_entries=8)
+        async with pool.session(owner="u1", key="s1", config_fp="fp-a"):
+            pass
+        self.assertEqual(len(managers), 1)
+
+        async def rebuild() -> None:
+            async with pool.session(owner="u1", key="s1", config_fp="fp-b"):
+                pass
+
+        task = asyncio.create_task(rebuild())
+        await asyncio.sleep(0.05)  # 卡在 close 旧 manager（0.25s）
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        # 取消后槽位不得残留 busy；下一次请求能正常重建
+        await asyncio.wait_for(
+            self._acquire_once(pool, "u1", "s1", "fp-b"), timeout=2.0,
+        )
+        self.assertEqual(pool.stats()["busy"], 0)
+        await pool.close_all()
+
+    @staticmethod
+    async def _acquire_once(pool: RuntimePool, owner: str, key: str, fp: str) -> None:
+        async with pool.session(owner=owner, key=key, config_fp=fp):
+            pass
+
+
+class ChatCommunicationFaultTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rapid_repeated_cancel_is_idempotent(self) -> None:
+        script: dict[str, Any] = {"mode": "block"}
+        runner, pool = _make_runner(script)
+        seen: list[EventType] = []
+        got_cancel = asyncio.Event()
+
+        async def consume() -> None:
+            try:
+                async for ev in runner.stream(
+                    owner="u1", key="k", backend="codex", config={},
+                    cwd="/tmp/fault-cancel", request=TurnRequest(prompt="长任务", turn_id="fault-cancel-1"),
+                ):
+                    seen.append(ev.type)
+            finally:
+                got_cancel.set()
+
+        task = asyncio.create_task(consume())
+        for _ in range(50):
+            if runner.active_turns():
+                break
+            await asyncio.sleep(0.005)
+        results = [runner.cancel("fault-cancel-1", owner="u1") for _ in range(5)]
+        self.assertTrue(results[0])
+        await asyncio.wait_for(got_cancel.wait(), timeout=1.0)
+        with self.assertRaises(HarnessCancelledError):
+            await task
+        cancelled_events = [e for e in seen if e is EventType.TURN_CANCELLED]
+        self.assertEqual(len(cancelled_events), 1)
+        info = runner.turn_events("fault-cancel-1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "cancelled")
+        # 结束后再取消必须返回 False，且不改变终态
+        self.assertFalse(runner.cancel("fault-cancel-1", owner="u1"))
+        await pool.close_all()
+
+    async def test_cancel_after_completion_keeps_completed_journal(self) -> None:
+        script: dict[str, Any] = {"mode": "ok"}
+        runner, pool = _make_runner(script)
+        events = [
+            ev async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-late-cancel", request=TurnRequest(prompt="hi", turn_id="fault-late-1"),
+            )
+        ]
+        self.assertEqual(events[-1].type, EventType.TURN_COMPLETED)
+        self.assertFalse(runner.cancel("fault-late-1", owner="u1"))
+        info = runner.turn_events("fault-late-1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "completed")
+        self.assertEqual(runner.metrics.snapshot()["turns_cancelled"], 0)
+        await pool.close_all()
+
+    async def test_consumer_closing_after_done_keeps_success(self) -> None:
+        script: dict[str, Any] = {"mode": "ok"}
+        runner, pool = _make_runner(script)
+        agen = runner.stream(
+            owner="u1", key="k", backend="codex", config={},
+            cwd="/tmp/fault-close-done", request=TurnRequest(prompt="hi", turn_id="fault-close-1"),
+        )
+        seen: list[EventType] = []
+        async for ev in agen:
+            seen.append(ev.type)
+            if ev.type is EventType.TURN_COMPLETED:
+                break
+        await agen.aclose()  # type: ignore[attr-defined]
+        info = runner.turn_events("fault-close-1", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "completed")
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_completed"], 1)
+        self.assertEqual(snap["turns_failed"], 0)
+        await pool.close_all()
+
+
+class DataConsistencyFaultTests(unittest.IsolatedAsyncioTestCase):
+    async def test_two_incremental_readers_get_disjoint_contiguous_sequences(self) -> None:
+        journal = TurnJournal()
+        journal.start("t1", owner="u1", key="k1")
+        for seq in range(1, 7):
+            journal.append(
+                "t1", "u1", "k1", _ev(EventType.TEXT_DELTA, sequence=seq, text=str(seq)),
+            )
+        journal.finish("t1", "completed", result={"reply": "123456"})
+
+        first = journal.get("t1", owner="u1", after_seq=0)
+        assert first is not None
+        self.assertEqual([e["sequence"] for e in first["events"]], [1, 2, 3, 4, 5, 6])
+        self.assertFalse(first["reset_required"])
+
+        reader_a = []
+        cursor = 0
+        for _ in range(3):
+            part = journal.get("t1", owner="u1", after_seq=cursor)
+            assert part is not None
+            self.assertFalse(part["reset_required"])
+            reader_a.extend(int(e["sequence"]) for e in part["events"])
+            cursor = int(part["last_sequence"])
+        self.assertEqual(reader_a, [1, 2, 3, 4, 5, 6])
+
+        reader_b = journal.get("t1", owner="u1", after_seq=5)
+        assert reader_b is not None
+        self.assertEqual([e["sequence"] for e in reader_b["events"]], [6])
+        self.assertEqual(reader_b["last_sequence"], 6)
+        await asyncio.sleep(0)
+
+    async def test_truncated_journal_requires_reset_for_stale_cursor(self) -> None:
+        journal = TurnJournal(max_events_per_turn=10)
+        journal.start("t1")
+        for seq in range(1, 21):
+            journal.append("t1", "", "", _ev(EventType.TEXT_DELTA, sequence=seq, text="x"))
+        info = journal.get("t1", after_seq=0)
+        assert info is not None
+        self.assertTrue(info["truncated"])
+        self.assertEqual(info["first_sequence"], 11)
+        stale = journal.get("t1", after_seq=3)
+        assert stale is not None
+        self.assertTrue(stale["reset_required"])
+        fresh = journal.get("t1", after_seq=11)
+        assert fresh is not None
+        self.assertFalse(fresh["reset_required"])
+
+    def test_journal_concurrent_append_and_read_thread_safe(self) -> None:
+        journal = TurnJournal(max_turns=16, max_events_per_turn=500)
+        errors: list[BaseException] = []
+
+        def writer(turn: str) -> None:
+            try:
+                journal.start(turn, owner="u", key="k")
+                for seq in range(1, 51):
+                    journal.append(
+                        turn, "u", "k",
+                        _ev(EventType.TEXT_DELTA, sequence=seq, text="x"),
+                    )
+                journal.finish(turn, "completed")
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        def reader() -> None:
+            try:
+                for _ in range(200):
+                    for idx in range(4):
+                        journal.get(f"turn-{idx}", after_seq=10)
+                    journal.stats()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=writer, args=(f"turn-{i}",)) for i in range(4)
+        ] + [threading.Thread(target=reader) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+        self.assertEqual(errors, [])
+        for i in range(4):
+            info = journal.get(f"turn-{i}", after_seq=0)
+            assert info is not None
+            self.assertEqual(info["status"], "completed")
+            self.assertEqual(len(info["events"]), 50)
+
+
+class WorkflowFaultMatrixTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_mid_step_closes_upstream_stream(self) -> None:
+        class BlockingChat:
+            thread_id = "step-block"
+
+            def __init__(self) -> None:
+                self.stream_closed = 0
+                self.started = asyncio.Event()
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                try:
+                    yield _ev(EventType.TEXT_DELTA, sequence=1, text="开始")
+                    self.started.set()
+                    await asyncio.sleep(3600)
+                finally:
+                    self.stream_closed += 1
+
+        chat = BlockingChat()
+        task = asyncio.create_task(
+            StepRunner.run_chat(chat, StepRequest(prompt="workflow step")),
+        )
+        await asyncio.wait_for(chat.started.wait(), timeout=1.0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(chat.stream_closed, 1)
+
+    async def test_step_timeout_is_forwarded_to_session_stream(self) -> None:
+        seen_kwargs: dict[str, Any] = {}
+
+        class CaptureChat:
+            thread_id = "step-capture"
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                seen_kwargs.update(kwargs)
+                yield _ev(EventType.TURN_COMPLETED, text="ok", status="completed")
+
+        outcome = await StepRunner.run_chat(
+            CaptureChat(), StepRequest(prompt="hi", timeout=12.5),
+        )
+        self.assertEqual(outcome.reply, "ok")
+        self.assertEqual(seen_kwargs.get("timeout"), 12.5)
+
+    async def test_switch_backend_mid_workflow_uses_new_agent_and_model(self) -> None:
+        class StepChat:
+            def __init__(self, thread: str) -> None:
+                self.thread_id = thread
+                self.prompts: list[str] = []
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                self.prompts.append(prompt)
+                yield _ev(EventType.TEXT_DELTA, text="ok")
+                yield _ev(EventType.TURN_COMPLETED, text="ok", status="completed")
+
+        class Agent:
+            def __init__(self, thread: str) -> None:
+                self.chat = StepChat(thread)
+                self.session_kwargs: dict[str, Any] = {}
+
+            def session(self, **kwargs: Any):
+                self.session_kwargs = dict(kwargs)
+
+                class _Ctx:
+                    def __init__(self_inner, chat: StepChat) -> None:
+                        self_inner.chat = chat
+
+                    async def __aenter__(self_inner) -> StepChat:
+                        return self_inner.chat
+
+                    async def __aexit__(self_inner, *exc: Any) -> None:
+                        return None
+
+                return _Ctx(self.chat)
+
+        class Scope:
+            def __init__(self) -> None:
+                self.agents = {"codex": Agent("cx-1"), "dsh": Agent("dsh-1")}
+                self.calls: list[tuple[str, dict[str, Any] | None]] = []
+
+            async def get(self, backend: str, config: dict[str, Any] | None = None):
+                self.calls.append((backend, config))
+                return self.agents[backend]
+
+        scope = Scope()
+        runner = StepRunner(scope)  # type: ignore[arg-type]
+        first = await runner.run(
+            StepRequest(prompt="第一步", backend="codex", model="gpt-5", cwd="/tmp/w1"),
+            config={"model": "gpt-5"},
+        )
+        # 中途切换基座 + 换模型：不能沿用旧线程 / 旧会话
+        second = await runner.run(
+            StepRequest(
+                prompt="第二步", backend="dsh", model="dsh-chat",
+                cwd="/tmp/w2", thread_id="",
+            ),
+            config={"model": "dsh-chat"},
+        )
+        self.assertEqual(first.reply, "ok")
+        self.assertEqual(second.reply, "ok")
+        self.assertEqual(scope.calls, [("codex", {"model": "gpt-5"}), ("dsh", {"model": "dsh-chat"})])
+        self.assertEqual(scope.agents["codex"].session_kwargs.get("thread_id"), None)
+        self.assertEqual(scope.agents["dsh"].session_kwargs.get("thread_id"), None)
+        self.assertEqual(scope.agents["dsh"].session_kwargs.get("model"), "dsh-chat")
+
+    async def test_retry_with_fresh_thread_after_native_failure(self) -> None:
+        class FailOnceChat:
+            thread_id = "fail-th"
+
+            def __init__(self, fail: bool) -> None:
+                self.fail = fail
+                self.prompts: list[str] = []
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                self.prompts.append(prompt)
+                yield _ev(EventType.TEXT_DELTA, text="半截")
+                if self.fail:
+                    raise RuntimeError("native thread broken")
+                yield _ev(EventType.TURN_COMPLETED, text="重试完成", status="completed")
+
+        failed = FailOnceChat(True)
+        with self.assertRaises(RuntimeError):
+            await StepRunner.run_chat(
+                failed, StepRequest(prompt="重试", thread_id="old-thread"),
+            )
+        # 重试时调用方丢弃不可恢复的旧线程（thread_id=""），换新会话即可成功
+        retried = FailOnceChat(False)
+        outcome = await StepRunner.run_chat(
+            retried, StepRequest(prompt="重试", thread_id=""),
+        )
+        self.assertEqual(outcome.reply, "重试完成")
+        self.assertEqual(outcome.status, "completed")
+
+    async def test_success_without_artifacts_is_reported_as_completed_step(self) -> None:
+        # StepRunner 只负责执行契约；「声明了产物却一个文件没产出」由平台侧
+        # 产物守卫（_persist_success）判定失败。这里验证空回复 + completed
+        # 不会被 StepRunner 误判为异常，平台才能拿到结果做产物校验。
+        class EmptyChat:
+            thread_id = "empty"
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                yield _ev(EventType.TURN_COMPLETED, text="", status="completed")
+
+        outcome = await StepRunner.run_chat(EmptyChat(), StepRequest(prompt="生成文件"))
+        self.assertEqual(outcome.status, "completed")
+        self.assertEqual(outcome.reply, "")
+        self.assertEqual(outcome.tool_events, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

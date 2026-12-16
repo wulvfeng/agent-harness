@@ -31,6 +31,9 @@ class TurnJournalTests(unittest.TestCase):
         filtered = journal.get("t1", after_seq=1)
         assert filtered is not None
         self.assertEqual([e["sequence"] for e in filtered["events"]], [2])
+        self.assertEqual(filtered["first_sequence"], 1)
+        self.assertEqual(filtered["last_sequence"], 2)
+        self.assertFalse(filtered["reset_required"])
         self.assertIsNone(journal.get("t1", owner="u2"))
         self.assertIsNone(journal.get("t1", key="other"))
         self.assertIsNone(journal.get("missing"))
@@ -50,7 +53,22 @@ class TurnJournalTests(unittest.TestCase):
         self.assertTrue(info["truncated"])
         self.assertEqual(len(info["events"]), 10)
         self.assertEqual(info["events"][0]["sequence"], 6)
+        self.assertEqual(info["first_sequence"], 6)
         self.assertEqual(info["last_sequence"], 15)
+        # 客户端已经拿到 1..4：5 已被截断，必须重置为完整快照
+        stale = journal.get("t1", after_seq=4)
+        assert stale is not None
+        self.assertTrue(stale["reset_required"])
+        self.assertEqual(stale["events"][0]["sequence"], 6)
+        # 客户端已经拿到 1..6：后续增量仍连续，不需要重置
+        fresh = journal.get("t1", after_seq=6)
+        assert fresh is not None
+        self.assertFalse(fresh["reset_required"])
+        self.assertEqual(fresh["events"][0]["sequence"], 7)
+        # 首次完整快照即使截断也不要求 reset（由调用方按 truncated 处理）
+        full = journal.get("t1", after_seq=0)
+        assert full is not None
+        self.assertFalse(full["reset_required"])
 
     def test_turn_eviction_keeps_running_turns(self) -> None:
         journal = TurnJournal(max_turns=2)
