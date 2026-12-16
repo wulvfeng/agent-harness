@@ -266,34 +266,47 @@ class RuntimePool:
             assert entry is not None
             if rebuilt:
                 old_manager = entry.manager
-                await self._safe_close_all([old_manager])
+                new_manager: SessionManager | None = None
+                installed = False
                 try:
+                    await self._safe_close_all([old_manager])
                     new_manager = self._factory(owner, key)
-                except BaseException:
+                    leaked: SessionManager | None = None
                     async with cond:
-                        if self._entries.get((owner, key)) is entry:
+                        if self._closed:
+                            # 关闭旧基座 / 建新 manager 期间池被 close_all()：
+                            # 槽位已被摘除，新 manager 不在池里，必须自己关掉防泄漏
+                            entry.busy = False
+                            leaked = new_manager
+                        else:
+                            entry.manager = new_manager
+                            entry.config_fp = config_fp
+                            entry.last_active = time.monotonic()
+                            installed = True
+                    if leaked is not None:
+                        new_manager = None  # 交给 leaked 分支关闭，except 不再重复关
+                        await self._safe_close_all([leaked])
+                        raise HarnessError("RuntimePool 已关闭")
+                    return SessionLease(
+                        owner=owner, key=key, manager=new_manager,
+                        config_fp=config_fp, rebuilt=True, _entry=entry,
+                    )
+                except BaseException:
+                    # ⚠️ 重建期间任何失败 / 取消（**包括 await close 旧 runtime
+                    # 时被 cancel**）：槽位绝不能停在 busy=True，也不能继续
+                    # 引用已关闭的旧 manager —— 否则等待者永远醒不来、该会话
+                    # 永久卡死（idle 回收也跳过 busy 槽位）。
+                    # 摘除槽位（下次请求重建）+ 复位 busy + 唤醒等待者。
+                    async with cond:
+                        current = self._entries.get((owner, key))
+                        if current is entry and not installed:
                             self._entries.pop((owner, key), None)
-                        entry.busy = False
+                        if current is entry:
+                            entry.busy = False
                         cond.notify_all()
+                    if new_manager is not None and not installed:
+                        await self._safe_close_all([new_manager])
                     raise
-                leaked: SessionManager | None = None
-                async with cond:
-                    if self._closed:
-                        # 关闭旧基座 / 建新 manager 期间池被 close_all()：
-                        # 槽位已被摘除，新 manager 不在池里，必须自己关掉防泄漏
-                        entry.busy = False
-                        leaked = new_manager
-                    else:
-                        entry.manager = new_manager
-                        entry.config_fp = config_fp
-                        entry.last_active = time.monotonic()
-                if leaked is not None:
-                    await self._safe_close_all([leaked])
-                    raise HarnessError("RuntimePool 已关闭")
-                return SessionLease(
-                    owner=owner, key=key, manager=new_manager,
-                    config_fp=config_fp, rebuilt=True, _entry=entry,
-                )
             return SessionLease(
                 owner=owner, key=key, manager=entry.manager,
                 config_fp=entry.config_fp, rebuilt=False, _entry=entry,

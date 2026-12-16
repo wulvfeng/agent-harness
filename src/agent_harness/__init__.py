@@ -41,8 +41,10 @@ from .errors import (
     HarnessCancelledError,
     HarnessConfigError,
     HarnessError,
+    HarnessIncompleteTurnError,
     HarnessNotStartedError,
     HarnessTimeoutError,
+    HarnessTurnFailedError,
     classify_error,
 )
 from .events import (
@@ -120,6 +122,8 @@ __all__ = [
     "HarnessNotStartedError",
     "HarnessTimeoutError",
     "HarnessCancelledError",
+    "HarnessTurnFailedError",
+    "HarnessIncompleteTurnError",
     "classify_error",
     "FINGERPRINT_FIELDS",
     "config_fingerprint",

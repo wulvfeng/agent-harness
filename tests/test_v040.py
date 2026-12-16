@@ -38,6 +38,10 @@ class TestIterSessionEvents(unittest.IsolatedAsyncioTestCase):
                     type=EventType.TEXT_DELTA, session_id="t-native",
                     backend="x", data={"text": prompt},
                 )
+                yield AgentEvent(
+                    type=EventType.TURN_COMPLETED, session_id="t-native",
+                    backend="x", data={"text": prompt},
+                )
 
             async def stream(self, *_a, **_k):
                 raise AssertionError("不应回落到旧 stream")
@@ -46,7 +50,10 @@ class TestIterSessionEvents(unittest.IsolatedAsyncioTestCase):
         events = [
             ev async for ev in iter_session_events(Chat(), "hi", timeout=5, skills=("s",))
         ]
-        self.assertEqual([e.type for e in events], [EventType.TEXT_DELTA])
+        self.assertEqual(
+            [e.type for e in events],
+            [EventType.TEXT_DELTA, EventType.TURN_COMPLETED],
+        )
         self.assertEqual(seen, {"prompt": "hi", "kwargs": {"timeout": 5, "skills": ("s",)}})
 
     async def test_legacy_stream_fallback(self) -> None:

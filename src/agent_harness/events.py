@@ -38,6 +38,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, AsyncIterator, Callable
 
+from .errors import (
+    HarnessCancelledError,
+    HarnessError,
+    HarnessIncompleteTurnError,
+    HarnessTurnFailedError,
+)
 from .text import short_path as _short_path
 from .text import shorten_paths as _shorten_paths
 from .text import truncate_line as _truncate_line
@@ -488,6 +494,31 @@ def _events_for_chunk(
     return []
 
 
+_TERMINAL_EVENTS = (
+    EventType.TURN_COMPLETED,
+    EventType.TURN_FAILED,
+    EventType.TURN_CANCELLED,
+)
+
+
+def _terminal_exception(
+    terminal: EventType | None,
+    data: dict[str, Any],
+) -> HarnessError | None:
+    """根据终态事件给出应抛的异常；成功终态/非严格模式返回 None。"""
+    if terminal is EventType.TURN_FAILED:
+        error = str(data.get("error") or data.get("error_type") or "turn failed")
+        return HarnessTurnFailedError(
+            error,
+            error=error,
+            error_type=str(data.get("error_type") or ""),
+        )
+    if terminal is EventType.TURN_CANCELLED:
+        reason = str(data.get("reason") or "cancelled")
+        return HarnessCancelledError(f"turn cancelled: {reason}")
+    return None
+
+
 async def iter_agent_events(
     chunks: AsyncIterator[Any],
     *,
@@ -497,6 +528,7 @@ async def iter_agent_events(
     usage_provider: Callable[[], Any] | None = None,
     start_sequence: int = 0,
     emit_turn_started: bool = True,
+    strict: bool = True,
 ) -> AsyncIterator[AgentEvent]:
     """把 legacy 块流归一成 :class:`AgentEvent` 流（统一事件协议 v1）。
 
@@ -509,11 +541,19 @@ async def iter_agent_events(
         start_sequence: 续传起点（默认 0 → 首条事件 sequence=1）。
         emit_turn_started: 首条是否补 ``turn.started``（默认 True）。
 
-    Raises:
-        原样向上抛 ``chunks`` 的异常与 ``CancelledError``（先补发
-        ``turn.failed`` / ``turn.cancelled`` 事件，便于消费方落过程记录）。
+    ``strict=True``（默认）时的终态契约（消费方只需 try/except）：
+    - 收到 ``turn.failed`` → 事件先下发，迭代结束后抛 ``HarnessTurnFailedError``；
+    - 收到 ``turn.cancelled`` → 先下发事件，结束后抛 ``HarnessCancelledError``；
+    - 流结束却**没有任何终态事件** → 补发一条 ``turn.failed``（error_type=
+      ``HarnessIncompleteTurnError``）并抛 ``HarnessIncompleteTurnError``。
+      只有 ``turn.completed`` 才算成功，避免半截执行被当成成功落库。
+    ``strict=False`` 仅用于观测/兼容旧行为，业务链路不应使用。
+    ``strict=True`` 时不改写原异常：输入流自身抛错仍原样上抛（先补发
+    ``turn.failed`` / ``turn.cancelled``）。
     """
     seq = start_sequence
+    terminal: EventType | None = None
+    terminal_data: dict[str, Any] = {}
 
     def _make(etype: EventType, data: dict[str, Any], raw: Any = None) -> AgentEvent:
         nonlocal seq
@@ -555,6 +595,9 @@ async def iter_agent_events(
             except Exception:  # noqa: BLE001 - 单个畸形块不该打断整轮
                 events = []
             for etype, data, raw in events:
+                if etype in _TERMINAL_EVENTS:
+                    terminal = etype
+                    terminal_data = data
                 yield _make(etype, data, raw)
     finally:
         # 消费方提前 break / aclose：把上游流一起关掉（codex 的 GeneratorExit
@@ -566,12 +609,29 @@ async def iter_agent_events(
             except BaseException:  # noqa: BLE001 - 收尾路径不覆盖原异常
                 pass
 
+    if not strict:
+        return
+    if terminal is None:
+        msg = (
+            "事件流结束但未收到终态事件（turn.completed / turn.failed / "
+            "turn.cancelled），按执行中断处理"
+        )
+        yield _make(
+            EventType.TURN_FAILED,
+            {"error": msg, "error_type": "HarnessIncompleteTurnError"},
+        )
+        raise HarnessIncompleteTurnError(msg)
+    exc = _terminal_exception(terminal, terminal_data)
+    if exc is not None:
+        raise exc
+
 
 async def iter_session_events(
     chat: Any,
     prompt: str,
     *,
     backend: str = "",
+    strict: bool = True,
     **stream_kwargs: Any,
 ) -> AsyncIterator[AgentEvent]:
     """会话级事件入口（业务层唯一需要调用的流式接口）。
@@ -580,13 +640,34 @@ async def iter_session_events(
     - 第三方适配器只实现了旧 ``stream()``（``StreamChunkSpec`` 口径）也能用：
       自动用 :func:`iter_agent_events` 归一化，业务代码零改动。
 
+    ``strict=True``（默认）对**所有**基座统一终态契约：只有 ``turn.completed``
+    算成功；``turn.failed`` / ``turn.cancelled`` / 缺失终态都会抛
+    :class:`HarnessError` 子类（详见 :func:`iter_agent_events`）。
+
     ``stream_kwargs`` 透传给会话（``timeout`` / ``skills`` / ``effort``），
     与旧 ``chat.stream(...)`` 的同名关键字一致。
     """
     method = getattr(chat, "stream_events", None)
     if callable(method):
+        terminal: EventType | None = None
+        terminal_data: dict[str, Any] = {}
         async for event in method(prompt, **stream_kwargs):
+            etype = getattr(event, "type", None)
+            if etype in _TERMINAL_EVENTS:
+                terminal = etype
+                data = getattr(event, "data", None)
+                terminal_data = data if isinstance(data, dict) else {}
             yield event
+        if not strict:
+            return
+        if terminal is None:
+            raise HarnessIncompleteTurnError(
+                "事件流结束但未收到终态事件（turn.completed / turn.failed / "
+                "turn.cancelled），按执行中断处理"
+            )
+        exc = _terminal_exception(terminal, terminal_data)
+        if exc is not None:
+            raise exc
         return
 
     kwargs = {k: v for k, v in stream_kwargs.items() if k != "yield_items"}
@@ -596,5 +677,6 @@ async def iter_session_events(
         chat.stream(prompt, **kwargs),
         backend=backend or type(chat).__name__.lower(),
         session_id=session_id,
+        strict=strict,
     ):
         yield event

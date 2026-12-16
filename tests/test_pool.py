@@ -406,5 +406,53 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(managers[0].closed)
 
 
+    async def test_cancel_during_rebuild_does_not_leak_busy_slot(self) -> None:
+        """配置变更重建期间取消（关旧 runtime 时被 cancel）不得让槽位永久 busy。"""
+        started = asyncio.Event()
+        never = asyncio.Event()
+
+        class BlockingCloseManager(FakeManager):
+            async def close_all(self) -> None:
+                started.set()
+                await never.wait()
+                await super().close_all()
+
+        managers: list[FakeManager] = []
+
+        def factory(owner: str, key: str) -> FakeManager:
+            # 只让首个 manager 关闭时阻塞（模拟重建期关旧基座）；其余正常关闭
+            mgr = BlockingCloseManager(owner, key) if not managers else FakeManager(owner, key)
+            managers.append(mgr)
+            return mgr
+
+        pool = RuntimePool(factory, max_per_owner=4, max_entries=8)
+        async with pool.session(owner="u", key="s", config_fp="fp1") as lease:
+            self.assertIs(lease.manager, managers[0])
+
+        async def rebuild() -> None:
+            async with pool.session(owner="u", key="s", config_fp="fp2"):
+                pass
+
+        task = asyncio.create_task(rebuild())
+        await asyncio.wait_for(started.wait(), 1.0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        stats = pool.stats()
+        self.assertEqual(stats["busy"], 0)
+        self.assertEqual(stats["entries"], 0)
+
+        async def reacquire() -> object:
+            async with pool.session(owner="u", key="s", config_fp="fp3") as lease:
+                return lease.manager
+
+        got = await asyncio.wait_for(reacquire(), 1.0)
+        self.assertIsNot(got, managers[0])
+        self.assertEqual(pool.stats()["entries"], 1)
+        self.assertEqual(pool.stats()["busy"], 0)
+        await pool.close_all()
+
+
 if __name__ == "__main__":
     unittest.main()

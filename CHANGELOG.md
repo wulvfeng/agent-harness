@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.2 (2026-12-16)
+
+### 修复（可靠性 · P0/P1）
+
+- `pool.RuntimePool`：**修复重建期间取消导致槽位永久 busy 的卡死**。重建流程
+  （含关闭旧 manager、建新 manager、写回槽位）整体纳入异常清理：任何失败/取消
+  都复位 `busy`、摘除指向旧 manager 的槽位并唤醒等待者；新建未交付的 manager
+  一并关闭，不再泄漏。
+- `events`：统一**终态契约**（`iter_agent_events` / `iter_session_events` 默认
+  `strict=True`）：只有 `turn.completed` 算成功；`turn.failed` /
+  `turn.cancelled` 在事件下发后抛 `HarnessTurnFailedError` /
+  `HarnessCancelledError`；流结束却没有任何终态事件时补发 `turn.failed` 并抛
+  `HarnessIncompleteTurnError`。第三方/原生 `stream_events` 同样受约束。
+- `errors`：新增 `HarnessTurnFailedError`（kind=failed）与
+  `HarnessIncompleteTurnError`（kind=incomplete），导出到包顶层与
+  `classify_error`。
+- 测试：149 → 160 单测全过（新增重建取消卡死回归、失败/取消终态抛错、缺失终态、
+  strict=False 兼容、原生 stream_events 终态校验，以及 `tests/test_contract.py` 契约测试）。
+
 ## 0.6.1 (2026-12-16)
 
 ### 修复（0.5.0 / 0.6.0 复查）

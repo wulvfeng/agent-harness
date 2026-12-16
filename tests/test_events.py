@@ -18,7 +18,11 @@ from agent_harness import (
     EVENT_PROTOCOL_VERSION,
     AgentEvent,
     EventType,
+    HarnessCancelledError,
+    HarnessIncompleteTurnError,
+    HarnessTurnFailedError,
     iter_agent_events,
+    iter_session_events,
     item_to_dict,
     normalize_usage,
 )
@@ -259,12 +263,71 @@ class TestFailureAndCancel(unittest.IsolatedAsyncioTestCase):
 
     async def test_done_with_failure_status_maps_to_turn_failed(self) -> None:
         seen: list[EventType] = []
+        with self.assertRaises(HarnessTurnFailedError) as ctx:
+            async for ev in iter_agent_events(
+                _aiter([{"type": "done", "text": "", "status": "failed", "error": "nope"}]),
+                backend="codex",
+            ):
+                seen.append(ev.type)
+        self.assertEqual(seen, [EventType.TURN_STARTED, EventType.TURN_FAILED])
+        self.assertEqual(ctx.exception.kind, "failed")
+        self.assertIn("nope", str(ctx.exception))
+
+    async def test_done_with_cancelled_status_raises_cancelled(self) -> None:
+        seen: list[EventType] = []
+        with self.assertRaises(HarnessCancelledError) as ctx:
+            async for ev in iter_agent_events(
+                _aiter([{"type": "done", "text": "", "status": "cancelled"}]),
+                backend="dsh",
+            ):
+                seen.append(ev.type)
+        self.assertEqual(seen, [EventType.TURN_STARTED, EventType.TURN_CANCELLED])
+        self.assertEqual(ctx.exception.kind, "cancelled")
+
+    async def test_stream_without_terminal_event_is_failure(self) -> None:
+        """只有 turn.completed 算成功；没有终态 = 中断失败（补发 turn.failed 并抛）。"""
+        seen: list[EventType] = []
+        with self.assertRaises(HarnessIncompleteTurnError) as ctx:
+            async for ev in iter_agent_events(
+                _aiter([{"type": "delta", "text": "半截"}]),
+                backend="dsh",
+            ):
+                seen.append(ev.type)
+        self.assertEqual(
+            seen, [EventType.TURN_STARTED, EventType.TEXT_DELTA, EventType.TURN_FAILED],
+        )
+        self.assertEqual(ctx.exception.kind, "incomplete")
+
+    async def test_strict_false_keeps_old_observational_behavior(self) -> None:
+        seen: list[EventType] = []
         async for ev in iter_agent_events(
-            _aiter([{"type": "done", "text": "", "status": "failed", "error": "nope"}]),
+            _aiter([{"type": "done", "text": "", "status": "failed"}]),
             backend="codex",
+            strict=False,
         ):
             seen.append(ev.type)
         self.assertEqual(seen, [EventType.TURN_STARTED, EventType.TURN_FAILED])
+
+    async def test_iter_session_events_enforces_terminal_for_native_stream(self) -> None:
+        class IncompleteChat:
+            thread_id = "t-1"
+
+            async def stream_events(self, prompt, **kwargs):
+                yield AgentEvent(type=EventType.TEXT_DELTA, backend="x", data={"text": "hi"})
+
+        with self.assertRaises(HarnessIncompleteTurnError):
+            async for _ev in iter_session_events(IncompleteChat(), "p"):
+                pass
+
+        class FailedChat:
+            thread_id = "t-2"
+
+            async def stream_events(self, prompt, **kwargs):
+                yield AgentEvent(type=EventType.TURN_FAILED, backend="x", data={"error": "x"})
+
+        with self.assertRaises(HarnessTurnFailedError):
+            async for _ev in iter_session_events(FailedChat(), "p"):
+                pass
 
     async def test_early_break_closes_upstream(self) -> None:
         closed = {"flag": False}
@@ -292,6 +355,7 @@ class TestProtocolExtras(unittest.IsolatedAsyncioTestCase):
             backend="dsh",
             start_sequence=41,
             emit_turn_started=False,
+            strict=False,
         ):
             events.append(ev)
         self.assertEqual(len(events), 1)

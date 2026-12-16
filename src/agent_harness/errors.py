@@ -21,6 +21,8 @@ __all__ = [
     "HarnessNotStartedError",
     "HarnessTimeoutError",
     "HarnessCancelledError",
+    "HarnessTurnFailedError",
+    "HarnessIncompleteTurnError",
     "classify_error",
 ]
 
@@ -53,6 +55,32 @@ class HarnessCancelledError(HarnessError):
     """调用被取消。"""
 
     kind = "cancelled"
+
+
+class HarnessTurnFailedError(HarnessError):
+    """本轮以失败终态收尾（收到 ``turn.failed`` 后才抛出）。
+
+    与"流中途异常"区分：底层正常结束了事件流，但终态是失败。``error`` /
+    ``error_type`` 保留原事件里的错误信息，便于消费方落库与告警。
+    """
+
+    kind = "failed"
+
+    def __init__(
+        self, message: str = "", *, error: str = "", error_type: str = "",
+    ) -> None:
+        self.error = error or message
+        self.error_type = error_type
+        super().__init__(message or error or "turn failed")
+
+
+class HarnessIncompleteTurnError(HarnessError):
+    """事件流结束时没有收到任何终态事件（completed / failed / cancelled）。
+
+    「没有终态」不等于成功：按中断处理，避免业务层把半截执行当成成功落库。
+    """
+
+    kind = "incomplete"
 
 
 def classify_error(exc: BaseException) -> str:
