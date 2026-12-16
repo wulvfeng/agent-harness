@@ -596,6 +596,8 @@ class DshRuntime:
             model=model,
             display_name=cfg.get("provider_name") or provider,
             model_catalog=cfg.get("model_catalog") or [],
+            model_context_window=cfg.get("model_context_window"),
+            model_max_output_tokens=cfg.get("model_max_output_tokens"),
         )
 
         digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
@@ -1406,6 +1408,8 @@ def _render_route_patch(
     model: str,
     display_name: str | None = None,
     model_catalog: Any = None,
+    model_context_window: Any = None,
+    model_max_output_tokens: Any = None,
 ) -> str:
     """渲染 llm-pi-ai 的路由声明覆盖文件（YAML 顶层数组）。
 
@@ -1413,7 +1417,8 @@ def _render_route_patch(
     同名，用户改一处两处都变），wire = 协议对应的 api，地址 = 接入点 base_url。
 
     `contextWindow` / `maxTokens` 从平台侧模型目录（`model_catalog`）取，取不到就
-    不写（让运行时的默认值兜底）—— 不猜数字：编错了会影响压缩时机。
+    回落配置顶层键（远端容器模式下目录不下发，平台改为顶层透传）；都没有就不写
+    （让运行时的默认值兜底）—— 不猜数字：编错了会影响压缩时机。
     """
     entry = _catalog_entry(model_catalog, model)
     lines = [
@@ -1435,9 +1440,13 @@ def _render_route_patch(
     lines.append(f"          - id: {_yaml_scalar(model)}")
     lines.append(f"            name: {_yaml_scalar((entry or {}).get('name') or model)}")
     context_window = _positive_int((entry or {}).get("context_window"))
+    if context_window is None:
+        context_window = _positive_int(model_context_window)
     if context_window is not None:
         lines.append(f"            contextWindow: {context_window}")
     max_tokens = _positive_int((entry or {}).get("max_output_tokens"))
+    if max_tokens is None:
+        max_tokens = _positive_int(model_max_output_tokens)
     if max_tokens is not None:
         lines.append(f"            maxTokens: {max_tokens}")
     return "\n".join(lines) + "\n"
@@ -1912,6 +1921,12 @@ def _merge_endpoint_config(base: dict[str, Any], endpoint: dict[str, Any]) -> di
         # 模型目录只用于把声明写得更完整（上下文窗口/输出上限），拿不到就省略
         catalog = endpoint.get("model_catalog")
         merged["model_catalog"] = catalog if isinstance(catalog, list) else []
+        # 远端容器模式下平台不下发模型目录，改为顶层键透传窗口/输出上限
+        # （与 codex 侧的 model_context_window / model_max_output_tokens 同名同语义）
+        for key in ("model_context_window", "model_max_output_tokens"):
+            value = _positive_int(endpoint.get(key))
+            if value is not None:
+                merged[key] = value
         # 声明式路由**不能**继承系统默认 base_url（GEN_DSH_BASE_URL 通常指向
         # DeepSeek 官方）：用户没填地址时清掉，让该路由用自己的默认地址
         # （目录内路由 = preset 的 baseURL；目录外路由则必须在平台上填全地址）。

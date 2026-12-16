@@ -107,6 +107,19 @@ def _full_access_sandbox() -> Any:
     return Sandbox.full_access
 
 
+def _positive_int(raw: Any) -> int | None:
+    """数值字段归一成正整数；非法值一律当没填。"""
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def _config_overrides(config: dict[str, Any] | None) -> tuple[str, ...]:
     """把供应商配置翻译成 codex config_overrides。
 
@@ -157,6 +170,18 @@ def _config_overrides(config: dict[str, Any] | None) -> tuple[str, ...]:
         overrides.append(f"model_providers.{provider_id}.base_url={base_url}")
     if provider_id and api_key:
         overrides.append(f"model_providers.{provider_id}.env_key={CODEX_USER_API_KEY_ENV}")
+
+    # ---- 模型窗口 / 输出上限（2026-12-16）----
+    # 平台模型目录里填的 context_window / max_output_tokens 经配置顶层键透传
+    # （远端容器模式下模型目录本身不下发）。codex CLI 对目录外的自定义模型
+    # 会用内置元数据自报窗口（tokenUsage.model_context_window），导致平台填的
+    # 窗口不生效；这里显式覆盖成 config.toml 的规范键，与平台配置保持一致。
+    context_window = _positive_int(config.get("model_context_window"))
+    if context_window:
+        overrides.append(f"model_context_window={context_window}")
+    max_output_tokens = _positive_int(config.get("model_max_output_tokens"))
+    if max_output_tokens:
+        overrides.append(f"model_max_output_tokens={max_output_tokens}")
 
     # ---- 内置 MCP（2026-11-14）----
     # 只有调用方**显式带上** mcp_servers 键才启用管控：config=None / 冒烟 /

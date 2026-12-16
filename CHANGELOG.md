@@ -1,3 +1,13 @@
+# Changelog
+
+## 0.2.1 (2026-12-16)
+
+- codex：`_config_overrides` 支持从配置顶层键透传 `model_context_window` /
+  `model_max_output_tokens`（映射为 codex config.toml 的同名键）——修复平台
+  模型目录里填的上下文窗口对 codex 基座不生效的问题（SDK 按内置元数据自报）。
+- dsh：`_merge_endpoint_config` 支持顶层键透传；`_render_route_patch` 在模型
+  目录缺失（远端容器模式）时回落顶层键填写 `contextWindow` / `maxTokens`。
+
 # 变更记录
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循语义化版本。
