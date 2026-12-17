@@ -1017,8 +1017,12 @@ class ConversationRunner:
             return False
         if key and active.get("key") != str(key):
             return False
+        # 1.1.3：已请求取消的轮次不再接受任何审批/回答（即使取消尚未被事件
+        # 循环处理完，迟到的回答也必须拒绝，避免「显示已取消但 SDK 收到允许」）。
+        if active["event"].is_set():
+            return False
         bridge = self._ui_by_turn.get(tid)
-        if bridge is None:
+        if bridge is None or bridge.aborted:
             return False
         return bridge.answer(
             rid, approved=approved, answer=answer, answers=answers,
@@ -1033,13 +1037,20 @@ class ConversationRunner:
 
     def cancel(self, turn_id: str, *, owner: str = "", key: str = "") -> bool:
         """请求取消正在执行的轮次（线程安全）；返回到达活跃轮次返回 True。"""
-        active = self._active.get(str(turn_id or "").strip())
+        tid = str(turn_id or "").strip()
+        active = self._active.get(tid)
         if active is None:
             return False
         if owner and active.get("owner") != str(owner):
             return False
         if key and active.get("key") != str(key):
             return False
+        # 1.1.3：接受取消时立即中止本轮输入桥（先于置取消事件）：取消返回后
+        # 任何迟到回答都会被 answer_user_input / bridge.answer 拒绝，SDK 侧
+        # 阻塞的审批线程也会立刻被唤醒并拿到「取消/拒绝」。
+        bridge = self._ui_by_turn.get(tid)
+        if bridge is not None:
+            bridge.abort()
         event: asyncio.Event = active["event"]
         loop = active.get("loop")
         try:

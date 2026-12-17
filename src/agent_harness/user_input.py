@@ -134,6 +134,11 @@ class UserInputBridge:
         if approved is not None and not isinstance(approved, bool):
             raise ValueError("approved 必须是 bool 或 None")
         with self._lock:
+            # 1.1.3：已中止（取消 / 轮次结束）的桥绝不再接受回答 —— 与 abort()
+            # 共用同一把锁确定先后：取消先拿到锁则这里一律拒绝，回答先拿到锁
+            # 则视为取消前已提交（无法事后撤销）。
+            if self._aborted.is_set():
+                return False
             pending = self._pending.get(rid)
             if pending is None or pending.event.is_set():
                 return False
@@ -152,7 +157,11 @@ class UserInputBridge:
         return True
 
     def abort(self) -> None:
-        """中止本轮全部等待中的请求（轮次结束 / 被取消时调用）。"""
+        """中止本轮全部等待中的请求（轮次结束 / 被取消时调用）。
+
+        幂等且线程安全；``_aborted`` 在锁外先置位（让并发 ``answer()`` 在锁内
+        立刻看到），再在锁内唤醒所有阻塞的 SDK 线程。
+        """
         self._aborted.set()
         with self._lock:
             for pending in self._pending.values():

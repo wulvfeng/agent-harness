@@ -322,6 +322,9 @@ class _Slot:
     harness: Any = None              # DeepSeekHarness | None
     lock: asyncio.Lock | None = None  # 惰性建：Lock 绑事件循环，构造时可能还没有
     inflight: int = 0                # 正在跑的会话数；>0 时不允许被淘汰
+    # 配置已过期（1.1.3）：处理器变更时正在跑的槽位不打断，标记 stale；
+    # 释放后（inflight 归零）立即关闭，绝不再分配给新会话
+    stale: bool = False
     last_used: float = field(default_factory=time.monotonic)
 
 
@@ -358,6 +361,8 @@ class DshRuntime:
         # 回调签名：Callable[[UserQuestionRequest, threading.Event], UserQuestionAnswer | dict]
         # ⚠️ 回调在 SDK 的独立线程里执行（不在 reader 线程），可以安全阻塞。
         self._user_input_handler = config.get("user_input_handler")
+        # 已从池中摘除、正在后台关闭的槽位任务（1.1.3；close() 时一并等待）
+        self._closing_slots: set[asyncio.Task[Any]] = set()
 
     # ---- 契约：start / close -------------------------------------------
 
@@ -386,6 +391,9 @@ class DshRuntime:
             self._slots.clear()
         for slot in slots:
             await self._close_slot(slot)
+        pending_close = list(self._closing_slots)
+        if pending_close:
+            await asyncio.gather(*pending_close, return_exceptions=True)
         if slots:
             self.log.info("dsh 运行时池已关闭（%d 个）", len(slots))
 
@@ -394,17 +402,25 @@ class DshRuntime:
 
         问答 / 审批能力是 dsh 子进程**启动握手**时的参数（``on_user_question``
         与 ``approvalRequests``），子进程启动时会把回调方法引用绑定进去。
-        因此只要处理器身份发生变化（启用 / 关闭 / 换对象），就关闭空闲
-        槽位的子进程，让下次会话按新处理器重新 spawn（运行中的槽位不打断，
-        等它自然释放）。正常对话里同一 SessionManager 跨轮次传的是同一个
-        Router，本方法早退，不会触发重建。
+        因此只要处理器身份发生变化（启用 / 关闭 / 换对象），空闲槽位立刻
+        摘除并关闭；正在跑的槽位不打断，但标记 ``stale``，释放后立即关闭，
+        且不会再被新会话复用（1.1.3）。正常对话里同一 SessionManager 跨轮次
+        传的是同一个 Router，本方法早退，不会触发重建。
         """
         old = self._user_input_handler
         if old is handler:
             return
         self._user_input_handler = handler
+        idle: list[_Slot] = []
         async with self._pool_lock_ensure():
-            idle = [slot for slot in self._slots.values() if slot.inflight == 0]
+            for key, slot in list(self._slots.items()):
+                if slot.inflight == 0:
+                    self._slots.pop(key, None)
+                    idle.append(slot)
+                else:
+                    # 忙槽位留在池中仅用于「释放时识别并关闭」：_acquire 遇到
+                    # stale 槽位不会复用，而是另建新槽位（见 _acquire）
+                    slot.stale = True
         for slot in idle:
             await self._close_slot(slot)
 
@@ -583,6 +599,11 @@ class DshRuntime:
                 # 无读取点，这个语义等于不存在。
                 raise DshError("dsh 运行时已关闭（任务已结束），不能再创建会话")
             slot = self._slots.get(key)
+            if slot is not None and slot.stale:
+                # 1.1.3：已失效的槽位绝不复用（即使它仍被旧会话占用）。摘除后
+                # 另建新槽位；旧槽位由 _release 在最后一个会话释放时关闭。
+                self._slots.pop(key, None)
+                slot = None
             if slot is None:
                 slot = _Slot(
                     cwd=key[0], model=model, skill_roots=key[2],
@@ -604,9 +625,20 @@ class DshRuntime:
         return slot
 
     async def _release(self, slot: _Slot) -> None:
+        close_after = False
         async with self._pool_lock_ensure():
             slot.inflight = max(0, slot.inflight - 1)
             slot.last_used = time.monotonic()
+            if slot.inflight == 0 and slot.stale:
+                # 1.1.3：过期槽位的最后一个会话已结束 → 从池中摘除并异步关闭。
+                # 按身份摘除（不按 key）：同 key 可能已经建了新槽位。
+                for key, current in list(self._slots.items()):
+                    if current is slot:
+                        self._slots.pop(key, None)
+                        break
+                close_after = True
+        if close_after:
+            self._schedule_close(slot)
 
     async def _evict_locked(self, *, keep: "tuple[str, str, tuple[str, ...], str]") -> None:
         """超出池上限时，按 LRU 淘汰**空闲**槽位。
@@ -891,6 +923,16 @@ class DshRuntime:
             self._start_approval_pump(harness, ui_handler)
         return harness
 
+
+    def _schedule_close(self, slot: _Slot) -> None:
+        """后台关闭已从池中摘除的过期槽位（1.1.3；不阻塞会话释放）。"""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._close_slot(slot))
+        self._closing_slots.add(task)
+        task.add_done_callback(self._closing_slots.discard)
 
     async def _close_slot(self, slot: _Slot) -> None:
         harness, slot.harness = slot.harness, None
