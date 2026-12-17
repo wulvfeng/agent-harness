@@ -42,6 +42,7 @@ import time
 import uuid
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -63,6 +64,7 @@ __all__ = [
     "ConversationMetrics",
     "ConversationRunner",
     "DuplicateTurnError",
+    "ExecutionPhase",
     "TurnRequest",
     "SUMMARY_PREFIX",
     "SUMMARY_SUFFIX",
@@ -75,8 +77,63 @@ SUMMARY_PREFIX = (
 SUMMARY_SUFFIX = "\n【上下文摘要结束，下面是用户的新消息】"
 
 
+class ExecutionPhase(str, Enum):
+    """轮次执行阶段（0.8.4）。
+
+    写进失败 / 取消终态事件的 ``data["phase"]``，让消费方能区分
+    「模型本身执行失败」与「模型已生成完但状态保存失败」等不同阶段的问题。
+    """
+
+    ACQUIRE = "acquire"
+    STARTUP = "startup"
+    RESUME = "resume"
+    SKILLS = "skills"
+    STREAMING = "streaming"
+    CHECKPOINT = "checkpoint"
+    CLEANUP = "cleanup"
+
+
 class _UserCancelled(Exception):
     """内部信号：``ConversationRunner.cancel(turn_id)`` 要求中止当前轮。"""
+
+
+#: 终态事件交付后，把上游流走完以取回原始异常的最长宽限（秒）。
+#: 正常上游在终态后立刻抛异常；行为异常的 SDK 若在终态后阻塞，超时后按已交付
+#: 的终态事件兜底构造异常，绝不让本轮无限期挂住。
+TERMINAL_DRAIN_GRACE = 5.0
+
+
+async def _drain_stream(
+    stream_iter: Any, *, grace: float = TERMINAL_DRAIN_GRACE,
+) -> BaseException | None:
+    """把上游事件流走完（丢弃事件），返回它自己抛出的终态异常。
+
+    终态事件已由 Runner 记录并交付，这里**不再接受**任何增量 / 工具 / 重复
+    终态事件，只为取回上游的原始异常——保留它的类型与异常链，避免调用方
+    想 ``except TimeoutError`` / ``except HarnessIncompleteTurnError`` 时拿到
+    一个被统一重构成 ``HarnessTurnFailedError`` 的壳。
+
+    超过 ``grace`` 仍未结束则放弃（返回 ``None``），由调用方按已交付的终态
+    事件兜底构造异常；上游流随后由 ``finally`` 统一关闭。
+    """
+    async def _run() -> BaseException | None:
+        while True:
+            try:
+                await stream_iter.__anext__()
+            except StopAsyncIteration:
+                return None
+            except asyncio.CancelledError:
+                # 必须放行：wait_for 超时取消 / 外部任务取消都靠它感知，
+                # 吞掉会把「超时」误当成上游抛出的终态异常。
+                raise
+            except BaseException as exc:  # noqa: BLE001 - 交给调用方决定如何抛出
+                return exc
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=grace)
+    except (asyncio.TimeoutError, TimeoutError):
+        logger.warning("终态后等待上游异常超时（%.1fs），按已交付终态兜底", grace)
+        return None
 
 
 async def _next_cancellable(stream_iter: Any, cancel_event: asyncio.Event) -> Any:
@@ -132,6 +189,7 @@ class ConversationMetrics:
     turns_completed: int = 0
     turns_failed: int = 0
     turns_cancelled: int = 0
+    turns_interrupted: int = 0
     resumed: int = 0
     fresh: int = 0
     handoff_injected: int = 0
@@ -153,6 +211,7 @@ class ConversationMetrics:
             "turns_completed": self.turns_completed,
             "turns_failed": self.turns_failed,
             "turns_cancelled": self.turns_cancelled,
+            "turns_interrupted": self.turns_interrupted,
             "resumed": self.resumed,
             "fresh": self.fresh,
             "resume_rate": round(self.resumed / resumes_total, 4) if resumes_total else None,
@@ -255,6 +314,7 @@ class ConversationRunner:
         acquire_timeout: float | None = None,
         sweep_idle: bool = True,
         journal: TurnJournal | None = None,
+        terminal_drain_grace: float | None = None,
     ) -> None:
         self._pool = pool
         self.handoff_chars = int(handoff_chars or 0)
@@ -263,6 +323,12 @@ class ConversationRunner:
         self.sweep_idle = bool(sweep_idle)
         self.metrics = ConversationMetrics()
         self.journal = journal if journal is not None else TurnJournal()
+        # 终态事件交付后等待上游抛出原始异常的最长宽限（秒）；超时按已交付的
+        # 终态事件兜底构造，避免行为异常的 SDK 在终态后阻塞把本轮挂死。
+        self.terminal_drain_grace = (
+            float(terminal_drain_grace)
+            if terminal_drain_grace is not None else TERMINAL_DRAIN_GRACE
+        )
         # 活跃轮次：turn_id -> {"owner","key","event","loop","created_at"}
         self._active: dict[str, dict[str, Any]] = {}
 
@@ -312,6 +378,9 @@ class ConversationRunner:
         # 后续消费方关闭/异常不得再改写终态，也不允许再被 cancel 命中。
         terminal_recorded = False
         seq_counter = 0
+        # 当前执行阶段（0.8.4）：写进补发的终态事件 data["phase"]，让消费方能
+        # 区分「模型执行失败」与「模型已生成完但状态保存失败」。
+        phase = ExecutionPhase.STARTUP
         cancel_event = asyncio.Event()
         loop = asyncio.get_running_loop()
         self._active[turn_id] = {
@@ -355,6 +424,50 @@ class ConversationRunner:
             self.journal.finish(turn_id, "failed", error=error_text)
             detach_active()
 
+        def account_interrupted(error_text: str) -> None:
+            nonlocal terminal_recorded
+            if terminal_recorded:
+                return
+            terminal_recorded = True
+            self.metrics.turns_interrupted += 1
+            self.journal.finish(turn_id, "interrupted", error=error_text)
+            detach_active()
+
+        def terminal_event_for(exc: BaseException) -> AgentEvent:
+            """按异常构造补发的终态事件（流外阶段失败 / 取消用）。
+
+            事件层统一：模型执行失败、底层缺失终态、checkpoint 写入失败都产出
+            终态事件，``data["phase"]`` 标明失败发生在哪个阶段；原始异常随后
+            原样抛出，不在这里被改写成别的类型。
+            """
+            if isinstance(exc, HarnessCancelledError):
+                return AgentEvent(
+                    type=EventType.TURN_CANCELLED,
+                    session_id="",
+                    turn_id=turn_id,
+                    sequence=next_seq(),
+                    timestamp=time.time(),
+                    backend=backend,
+                    data={
+                        "reason": str(exc) or "cancelled",
+                        "turn_id": turn_id,
+                        "phase": phase.value,
+                    },
+                )
+            return AgentEvent(
+                type=EventType.TURN_FAILED,
+                turn_id=turn_id,
+                sequence=next_seq(),
+                timestamp=time.time(),
+                backend=backend,
+                data={
+                    "error": str(exc) or type(exc).__name__,
+                    "error_type": type(exc).__name__,
+                    "turn_id": turn_id,
+                    "phase": phase.value,
+                },
+            )
+
         try:
             fp = config_fp or config_fingerprint(config or {})
             if self.sweep_idle:
@@ -365,6 +478,7 @@ class ConversationRunner:
             Path(cwd).mkdir(parents=True, exist_ok=True)
 
             async with AsyncExitStack() as stack:
+                phase = ExecutionPhase.ACQUIRE
                 lease = await _acquire_session(
                     stack, self._pool, owner=owner_s, key=key_s,
                     config_fp=fp, timeout=self.acquire_timeout,
@@ -372,6 +486,7 @@ class ConversationRunner:
                 )
                 manager = lease.manager
                 roots = tuple(str(s) for s in (request.skills or ()) if str(s).strip())
+                phase = ExecutionPhase.RESUME
                 result = await manager.resume_detailed(
                     key,
                     backend=backend,
@@ -393,6 +508,7 @@ class ConversationRunner:
                     reason = str(getattr(result, "reason", "") or "")
                     self._record_resume(resumed, reason)
 
+                    phase = ExecutionPhase.SKILLS
                     skills_report = await self._apply_skills(chat, roots)
 
                     merged_task = TaskContext.coerce(getattr(result, "task_context", None))
@@ -419,6 +535,7 @@ class ConversationRunner:
                     if request.timeout is not None:
                         stream_kwargs["timeout"] = request.timeout
 
+                    phase = ExecutionPhase.STREAMING
                     stream_iter = iter_session_events(
                         chat, effective_prompt, backend=backend, **stream_kwargs,
                     )
@@ -429,6 +546,14 @@ class ConversationRunner:
                             break
                         if raw_ev.session_id:
                             stream_session_id = str(raw_ev.session_id)
+                        if raw_ev.type is EventType.TURN_COMPLETED:
+                            # 收到成功终态：扣住（checkpoint 成功后才作为最终成功
+                            # 事件交出），并且**从此不再接受任何后续事件**——行为
+                            # 异常的 SDK 在 done 之后补发的 delta / 工具 / 重复终态
+                            # 一律丢弃，避免污染最终正文与 Journal。此处不分配序号，
+                            # checkpointed 要先占下一个连续序号。
+                            terminal_event = replace(raw_ev, turn_id=turn_id)
+                            break
                         if raw_ev.type is EventType.TEXT_DELTA:
                             text = str(raw_ev.data.get("text") or "")
                             delta_chars += len(text)
@@ -436,11 +561,6 @@ class ConversationRunner:
                                 delta_parts.append(text)
                             if first_token_ms is None:
                                 first_token_ms = (time.monotonic() - started) * 1000.0
-                        if raw_ev.type is EventType.TURN_COMPLETED:
-                            # 先扣住：checkpoint 成功后才作为最终成功事件交出；
-                            # 此处不分配序号，checkpointed 要先占下一个连续序号。
-                            terminal_event = replace(raw_ev, turn_id=turn_id)
-                            continue
                         # 对外事件统一使用请求 turn_id 与连续序号（忽略底层 SDK
                         # 自带的 turn_id / 不连续 sequence，保证 Journal 可回放）。
                         ev = replace(
@@ -471,6 +591,16 @@ class ConversationRunner:
                             break
 
                     if underlying_terminal is not None:
+                        # 终态事件已记录并交付：不再接受任何后续事件，只把上游流
+                        # 走完以取回它自己的终态异常——保留原始类型与异常链，
+                        # 避免调用方 except TimeoutError / HarnessIncompleteTurnError
+                        # 时拿到一个被统一重构成 HarnessTurnFailedError 的壳。
+                        upstream_exc = await _drain_stream(
+                            stream_iter, grace=self.terminal_drain_grace,
+                        )
+                        if upstream_exc is not None:
+                            raise upstream_exc
+                        # 上游没有抛（行为异常的 SDK）：按已交付的终态事件兜底构造。
                         if underlying_terminal.type is EventType.TURN_CANCELLED:
                             reason = str(
                                 underlying_terminal.data.get("reason") or "cancelled"
@@ -531,6 +661,7 @@ class ConversationRunner:
                             {} if merged_task.is_empty() else merged_task.to_dict()
                         )
 
+                    phase = ExecutionPhase.CHECKPOINT
                     try:
                         state = await manager.checkpoint(
                             key, chat, context=new_context,
@@ -614,14 +745,19 @@ class ConversationRunner:
                         sequence=next_seq(),
                         timestamp=time.time(),
                         backend=backend,
-                        data={"reason": "user", "turn_id": turn_id},
+                        data={
+                            "reason": "user", "turn_id": turn_id,
+                            "phase": phase.value,
+                        },
                     )
                     record(cancelled)
                     account_cancelled("用户主动取消")
                     yield cancelled
                     raise HarnessCancelledError("轮次已被用户取消") from None
                 finally:
-                    # 先关事件流（让基座流/后台轮次走 finally 取消），再关会话
+                    # 先关事件流（让基座流/后台轮次走 finally 取消），再关会话。
+                    # 注意：这里**不能**改写 phase —— 否则 checkpoint 阶段抛出的
+                    # 异常会被误标成 cleanup。清理自身的异常只记日志、不外抛。
                     try:
                         if stream_iter is not None:
                             close = getattr(stream_iter, "aclose", None)
@@ -644,7 +780,10 @@ class ConversationRunner:
                     sequence=next_seq(),
                     timestamp=time.time(),
                     backend=backend,
-                    data={"reason": "user", "turn_id": turn_id},
+                    data={
+                        "reason": "user", "turn_id": turn_id,
+                        "phase": phase.value,
+                    },
                 )
                 record(cancelled)
                 account_cancelled("用户主动取消")
@@ -652,18 +791,22 @@ class ConversationRunner:
                 raise HarnessCancelledError("轮次已被用户取消") from None
             if not terminal_recorded:
                 if isinstance(exc, GeneratorExit):
-                    current = self.journal.get(
-                        turn_id, include_events=False,
-                    ) or {}
-                    if current.get("status") in (None, "", "running"):
-                        self.journal.finish(
-                            turn_id, "interrupted", error="消费方提前关闭",
-                        )
-                    detach_active()
-                elif isinstance(exc, (asyncio.CancelledError, HarnessCancelledError)):
+                    # 消费方提前关闭：只记 Journal 与指标，不向已关闭的消费方发事件
+                    account_interrupted("消费方提前关闭")
+                elif isinstance(exc, asyncio.CancelledError):
+                    # 外部任务取消：此时再 yield 有风险，只记账
                     account_cancelled(str(exc) or "cancelled")
                 else:
-                    account_failed(f"{type(exc).__name__}: {exc}")
+                    # 流外阶段失败（acquire / resume / skills / checkpoint …）或
+                    # 流内未产出终态的异常：统一补发终态事件，让「不同阶段的失败」
+                    # 在事件层表现一致；data["phase"] 标明阶段；原始异常随后原样抛出。
+                    ev = terminal_event_for(exc)
+                    record(ev)
+                    if ev.type is EventType.TURN_CANCELLED:
+                        account_cancelled(str(exc) or "cancelled")
+                    else:
+                        account_failed(f"{type(exc).__name__}: {exc}")
+                    yield ev
             raise
         finally:
             detach_active()
@@ -724,11 +867,17 @@ class ConversationRunner:
         )
 
     def stats(self) -> dict[str, Any]:
-        """汇总池、对话与轮次日志指标（快照；不含 owner 明细）。"""
+        """汇总池、对话与轮次日志指标（快照；不含 owner 明细）。
+
+        轮次计数守恒（0.8.4）：
+        ``turns_started == turns_completed + turns_failed + turns_cancelled
+        + turns_interrupted + turns_running``。
+        """
         return {
             "metrics": self.metrics.snapshot(),
             "pool": self._pool.stats(include_owners=False),
             "journal": self.journal.stats(),
+            "turns_running": len(self._active),
             "active_turns": [
                 {"turn_id": item["turn_id"], "age_ms": item["age_ms"]}
                 for item in self.active_turns()

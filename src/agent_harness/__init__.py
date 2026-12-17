@@ -61,6 +61,7 @@ from .events import (
 from .conversation import (
     ConversationMetrics,
     ConversationRunner,
+    ExecutionPhase,
     TurnRequest,
 )
 from .journal import TurnJournal
@@ -139,6 +140,7 @@ __all__ = [
     "HarnessTurnFailedError",
     "HarnessIncompleteTurnError",
     "DuplicateTurnError",
+    "ExecutionPhase",
     "classify_error",
     "FINGERPRINT_FIELDS",
     "config_fingerprint",

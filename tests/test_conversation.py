@@ -379,14 +379,23 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
         runner, manager, pool = self.make_runner(script)
-        seen: list[EventType] = []
+        seen: list[AgentEvent] = []
+        # 原始异常原样抛出（不被改写成 HarnessTurnFailedError）
         with self.assertRaises(RuntimeError):
             async for ev in runner.stream(
                 owner="u1", key="k", backend="codex", config={},
                 cwd="/tmp/conv-test-cwd4", request=TurnRequest(prompt="hi"),
             ):
-                seen.append(ev.type)
-        self.assertEqual(seen, [EventType.TEXT_DELTA])
+                seen.append(ev)
+        # 0.8.4：checkpoint 失败也补发 turn.failed（事件层表现统一），
+        # 但绝不能出现 session.checkpointed / turn.completed。
+        self.assertEqual(
+            [e.type for e in seen],
+            [EventType.TEXT_DELTA, EventType.TURN_FAILED],
+        )
+        failed = seen[-1]
+        self.assertEqual(failed.data["phase"], "checkpoint")
+        self.assertEqual(failed.data["error_type"], "RuntimeError")
         snap = runner.metrics.snapshot()
         self.assertEqual(snap["checkpoint_failures"], 1)
         self.assertEqual(snap["turns_failed"], 1)

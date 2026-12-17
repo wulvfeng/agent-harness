@@ -53,6 +53,12 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
   取消终态即停止消费后续事件（终态唯一）；`TurnJournal` 深拷贝快照隔离（不可
   拷贝字段退化为浅拷贝，旁路日志不打断主流程）、识别序号缺口与游标超前
   （`reset_required`）、淘汰后 `finish()` 不抛错
+- **终态策略与异常分类**（0.8.4）：收到任一终态即停止消费后续事件（首个终态
+  生效，成功/失败/取消策略统一）；终态后取回上游原始异常原样抛出（`TimeoutError`
+  / `HarnessIncompleteTurnError` 不再被重构成 `HarnessTurnFailedError`），上游阻塞
+  有 `terminal_drain_grace` 兜底不挂死；新增 `ExecutionPhase`，流外阶段
+  （acquire / resume / skills / checkpoint）失败也补发带 `phase` 的终态事件；
+  新增 `turns_interrupted` 与 `stats().turns_running`，轮次计数守恒
 
 ## 安装
 

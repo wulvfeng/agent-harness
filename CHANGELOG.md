@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.4 (2026-12-17)
+
+### 修复（0.8.3 独立包评审：终态策略 / 异常分类 / 阶段化失败 / 指标守恒）
+
+- `ConversationRunner`：
+  - **终态后不再接受事件**：收到 `turn.completed` 即停止消费底层流，行为异常的
+    SDK 在 done 之后补发的 `text.delta` / 工具事件 / 重复终态一律丢弃，不再污染
+    最终正文与 Journal（此前 `hellolate` 式的正文污染）。成功、失败、取消三条
+    终态路径策略统一：首个终态生效。
+  - **保留原始异常类型**：终态事件交付后把上游流走完（丢弃事件）以取回它自己的
+    终态异常并原样抛出，调用方 `except TimeoutError` /
+    `except HarnessIncompleteTurnError` 不再拿到被统一重构成的
+    `HarnessTurnFailedError` 壳。新增 `TERMINAL_DRAIN_GRACE`（默认 5s）与
+    `terminal_drain_grace` 构造参数：上游在终态后阻塞时超时兜底，绝不挂死本轮。
+  - **阶段化失败事件**：新增 `ExecutionPhase`（acquire / startup / resume /
+    skills / streaming / checkpoint / cleanup）。流外阶段（acquire / resume /
+    skills / checkpoint 等）失败现在也补发 `turn.failed` / `turn.cancelled`
+    终态事件，`data["phase"]` 标明阶段、`data["error_type"]` 标明原始异常类型，
+    原始异常随后原样抛出。此前 checkpoint 写入失败只有 Journal 状态、没有事件。
+  - **中断计入指标**：新增 `turns_interrupted`（消费方提前关闭生成器时计入），
+    `stats()` 新增 `turns_running`，满足
+    `turns_started == completed + failed + cancelled + interrupted + running`。
+- **测试**：237 → 247 全过（新增 completed 后 delta / 重复 completed /
+  completed 后 failed / 保留 TimeoutError / 保留 IncompleteTurnError /
+  checkpoint 失败带 phase / interrupted 指标 / 指标守恒 / 终态后会话清理 /
+  终态后上游阻塞不挂死）；`DoubleTerminalChat` / `LateEventChat` 补齐
+  `__aexit__`，消除「关闭会话失败」日志噪音。
+
 ## 0.8.3 (2026-12-16)
 
 ### 修复（0.8.2 复查：轮次内部状态一致性）
