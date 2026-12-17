@@ -1179,6 +1179,91 @@ class DshSpawnLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await runtime.close()
         self.assertTrue(spawned[0].closed)
 
+    async def _cancel_blocked_spawn(self, runtime, started):
+        task = asyncio.create_task(runtime._acquire("/w"))
+        self.assertTrue(await asyncio.to_thread(started.wait, 2))
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 1)
+
+    async def test_close_after_cancelled_spawn_is_bounded(self) -> None:
+        runtime, started, release, spawned = self._runtime_with_gate()
+        runtime._config["spawn_close_wait"] = 0.03
+        try:
+            await self._cancel_blocked_spawn(runtime, started)
+            await asyncio.wait_for(runtime.close(), 1)
+            self.assertFalse(spawned)
+            self.assertTrue(runtime._spawn_tasks)
+        finally:
+            release.set()
+        await asyncio.wait_for(runtime.close(), 2)
+        self.assertEqual([h.closed for h in spawned], [True])
+
+    async def test_cancel_close_preserves_late_spawn_cleanup(self) -> None:
+        runtime, started, release, spawned = self._runtime_with_gate()
+        try:
+            await self._cancel_blocked_spawn(runtime, started)
+            close = asyncio.create_task(runtime.close())
+            await asyncio.sleep(0)
+            self.assertTrue(runtime._closed)
+            close.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await close
+        finally:
+            release.set()
+        await asyncio.wait_for(runtime.close(), 2)
+        self.assertEqual([h.closed for h in spawned], [True])
+        self.assertFalse(runtime._spawn_tasks)
+
+    async def test_retry_after_cancel_preserves_home_lock(self) -> None:
+        runtime, started, release, spawned = self._runtime_with_gate()
+        try:
+            await self._cancel_blocked_spawn(runtime, started)
+            started.clear()
+            retry = asyncio.create_task(runtime._acquire("/w"))
+            self.assertFalse(await asyncio.to_thread(started.wait, 0.1))
+        finally:
+            release.set()
+        slot = await asyncio.wait_for(retry, 2)
+        self.assertEqual([h.closed for h in spawned], [True, False])
+        self.assertIs(slot.harness, spawned[1])
+        await runtime._release(slot)
+        await runtime.close()
+        self.assertTrue(all(h.closed for h in spawned))
+
+    async def test_cancel_preserves_home_lock_across_runtimes(self) -> None:
+        first, started, release, spawned = self._runtime_with_gate()
+        second, entered, proceed, other = self._runtime_with_gate()
+        proceed.set()
+        try:
+            await self._cancel_blocked_spawn(first, started)
+            retry = asyncio.create_task(second._acquire("/other"))
+            self.assertFalse(await asyncio.to_thread(entered.wait, 0.1))
+        finally:
+            release.set()
+        slot = await asyncio.wait_for(retry, 2)
+        self.assertEqual([h.closed for h in spawned], [True])
+        self.assertIs(slot.harness, other[0])
+        await second._release(slot)
+        await asyncio.gather(first.close(), second.close())
+        self.assertTrue(other[0].closed)
+
+    async def test_cancel_queued_spawns_does_not_launch_more_processes(self) -> None:
+        runtime, started, release, spawned = self._runtime_with_gate()
+        try:
+            await self._cancel_blocked_spawn(runtime, started)
+            for i in range(3):
+                waiter = asyncio.create_task(runtime._acquire(f"/w{i}"))
+                await asyncio.sleep(0)
+                waiter.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await waiter
+        finally:
+            release.set()
+        await asyncio.wait_for(runtime.close(), 2)
+        self.assertEqual([h.closed for h in spawned], [True])
+        self.assertFalse(runtime._spawn_tasks)
+
     async def test_handler_change_during_spawn(self) -> None:
         from agent_harness.backends.dsh import DshError
 
