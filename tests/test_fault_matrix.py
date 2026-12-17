@@ -31,6 +31,7 @@ from agent_harness import (
     HarnessCancelledError,
     HarnessIncompleteTurnError,
     HarnessTimeoutError,
+    HarnessTurnFailedError,
     RuntimePool,
     StepRequest,
     StepRunner,
@@ -998,6 +999,124 @@ class ChatCommunicationFaultTests(unittest.IsolatedAsyncioTestCase):
         assert info is not None
         self.assertEqual(info["status"], "completed")
         await pool.close_all()
+
+    # ---- 0.9.0：终态策略统一（TerminalPolicy）-----------------------------
+
+    async def test_failed_then_cancelled_exception_consistency(self) -> None:
+        """已提交 failed、上游却抛取消：异常类型必须与 Journal 终态一致。"""
+
+        class FailedThenCancelledChat:
+            thread_id = "tid-f-then-c"
+            closed = 0
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                yield _ev(EventType.TURN_FAILED, sequence=1, error="boom")
+                yield _ev(EventType.TURN_CANCELLED, sequence=2, reason="sdk")
+
+            async def __aexit__(self, *exc: Any) -> None:
+                type(self).closed += 1
+
+        runner, pool = _runner_for_chat(FailedThenCancelledChat())
+        runner.terminal_drain_grace = 0.5
+        seen: list[EventType] = []
+        with self.assertRaises(HarnessTurnFailedError) as ctx:
+            async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-f-then-c",
+                request=TurnRequest(prompt="hi", turn_id="failed-then-cancelled"),
+            ):
+                seen.append(ev.type)
+        # 对外只交付首个终态
+        self.assertEqual(seen, [EventType.TURN_FAILED])
+        # 异常类型与 Journal 终态一致（都是 failed）
+        info = runner.turn_events("failed-then-cancelled", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "failed")
+        # 原始诊断信息通过异常链保留
+        self.assertIsInstance(ctx.exception.__cause__, HarnessCancelledError)
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_failed"], 1)
+        self.assertEqual(snap["turns_cancelled"], 0)
+        await pool.close_all()
+
+    async def test_cancelled_then_failed_exception_consistency(self) -> None:
+        """已提交 cancelled、上游却抛失败：异常类型必须与 Journal 终态一致。"""
+
+        class CancelledThenFailedChat:
+            thread_id = "tid-c-then-f"
+            closed = 0
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                yield _ev(EventType.TURN_CANCELLED, sequence=1, reason="sdk")
+                yield _ev(EventType.TURN_FAILED, sequence=2, error="boom")
+
+            async def __aexit__(self, *exc: Any) -> None:
+                type(self).closed += 1
+
+        runner, pool = _runner_for_chat(CancelledThenFailedChat())
+        runner.terminal_drain_grace = 0.5
+        seen: list[EventType] = []
+        with self.assertRaises(HarnessCancelledError) as ctx:
+            async for ev in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-c-then-f",
+                request=TurnRequest(prompt="hi", turn_id="cancelled-then-failed"),
+            ):
+                seen.append(ev.type)
+        self.assertEqual(seen, [EventType.TURN_CANCELLED])
+        info = runner.turn_events("cancelled-then-failed", owner="u1")
+        assert info is not None
+        self.assertEqual(info["status"], "cancelled")
+        self.assertIsInstance(ctx.exception.__cause__, HarnessTurnFailedError)
+        snap = runner.metrics.snapshot()
+        self.assertEqual(snap["turns_cancelled"], 1)
+        self.assertEqual(snap["turns_failed"], 0)
+        await pool.close_all()
+
+    async def test_terminal_policy_shared_by_runners(self) -> None:
+        """两个 Runner 必须遵循同一套终态规则（防规则漂移）。"""
+        from agent_harness import StepRequest, StepRunner
+
+        class DoubleTerminalChat:
+            thread_id = "tid-shared"
+            closed = 0
+
+            def __init__(self) -> None:
+                self.stream_closed = False
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                try:
+                    yield _ev(EventType.TURN_FAILED, sequence=1, error="boom")
+                    yield _ev(
+                        EventType.TURN_COMPLETED, sequence=2,
+                        text="late", status="completed",
+                    )
+                finally:
+                    self.stream_closed = True
+
+            async def __aexit__(self, *exc: Any) -> None:
+                type(self).closed += 1
+
+        # ConversationRunner：失败终态，抛失败异常
+        runner, pool = _runner_for_chat(DoubleTerminalChat())
+        runner.terminal_drain_grace = 0.3
+        with self.assertRaises(HarnessTurnFailedError):
+            async for _ev1 in runner.stream(
+                owner="u1", key="k", backend="codex", config={},
+                cwd="/tmp/fault-shared-conv",
+                request=TurnRequest(prompt="hi", turn_id="shared-conv"),
+            ):
+                pass
+        await pool.close_all()
+
+        # StepRunner：同样判定为失败，不返回 outcome
+        chat = DoubleTerminalChat()
+        with self.assertRaises(HarnessTurnFailedError):
+            await StepRunner.run_chat(
+                chat, StepRequest(backend="codex", prompt="hi"), drain_timeout=0.3,
+            )
+        # 两者都在收尾时显式关闭了上游流
+        self.assertTrue(chat.stream_closed)
 
     async def test_terminal_then_blocking_upstream_does_not_hang(self) -> None:
         """终态后上游阻塞：宽限超时后按已交付终态兜底，不得无限期挂住。"""

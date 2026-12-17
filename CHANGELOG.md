@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.9.0 (2026-12-17)
+
+### 终态策略统一（TerminalPolicy）
+
+0.8.x 时终态处理分散在 `events.py`（以**最后一个**终态为准）、`conversation.py`
+（首个终态 + 异常恢复）、`steps.py`（结果提取 + 成功截断）三处，改一处另一处
+就漏。本版把规则收进新模块 `terminal.py`，两个 Runner 共用同一套实现。
+
+新增 `agent_harness.terminal`：
+
+- `TerminalPolicy`——终态策略核心：首个终态生效 / 事件过滤 / 一致异常 /
+  缺失终态 / 限时 drain / 显式关闭。需要自定义取数方式（如可取消取数）的
+  消费方直接用它。
+- `TerminalStream`——即用封装：`async with TerminalStream(source) as events`，
+  `async for` 只产出首个终态及其之前的事件，退出时完成 drain + 一致异常 +
+  显式关闭。
+- `TERMINAL_EVENT_TYPES` / `DEFAULT_DRAIN_TIMEOUT`（有测试防与事件层漂移）。
+
+### 修复（0.8.4 独立包评审的三个问题）
+
+- **StepRunner 不再把失败执行当成功返回**：底层先 `turn.failed` /
+  `turn.cancelled` 又补发 `turn.completed` 时，此前 `iter_session_events` 以最后
+  一个终态为准不抛异常，`run_chat` 又在 `completed` 处 `break`，于是失败执行
+  返回了成功 outcome。现在失败 / 取消终态一定抛异常，不返回 outcome。
+- **异常类型与已提交终态一致**：`failed → cancelled` / `cancelled → failed`
+  这类矛盾终态下，抛出的异常类型必须与 Journal / 指标一致（此前 Journal 记
+  `failed` 却抛 `HarnessCancelledError`）。类型一致时**原样抛出**上游异常
+  （保留 `TimeoutError` / `HarnessIncompleteTurnError` 等原始分类），冲突时抛
+  「与终态一致的异常」并用 `raise ... from` 异常链保留原始诊断信息。
+- **返回前显式关闭上游流**：不再依赖 GC 时机，`run_chat` 返回时上游生成器的
+  `finally` 已执行完（释放锁 / 后台任务 / SDK 资源），避免下一次调用撞上未
+  完成的清理。
+- **失败后上游阻塞及时失败**：`StepRunner.run_chat` 新增 `drain_timeout`
+  参数，终态后阻塞按宽限超时兜底，不再无限期等待。
+
+### 测试
+
+248 → 270 全过。新增 `tests/test_terminal.py`（15 项策略单测）+ 两个 Runner 的
+接入回归（StepRunner 失败/取消后补 completed、失败后阻塞、返回前关闭流；
+ConversationRunner 两种矛盾终态的异常一致性；两个 Runner 规则一致性防漂移）。
+
 ## 0.8.4 (2026-12-17)
 
 ### 修复（0.8.3 独立包评审：终态策略 / 异常分类 / 阶段化失败 / 指标守恒）

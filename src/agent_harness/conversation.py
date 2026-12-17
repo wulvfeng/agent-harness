@@ -57,6 +57,7 @@ from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext, append_turn
 from .journal import TurnJournal
 from .pool import RuntimePool
+from .terminal import DEFAULT_DRAIN_TIMEOUT, TerminalPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -95,45 +96,6 @@ class ExecutionPhase(str, Enum):
 
 class _UserCancelled(Exception):
     """内部信号：``ConversationRunner.cancel(turn_id)`` 要求中止当前轮。"""
-
-
-#: 终态事件交付后，把上游流走完以取回原始异常的最长宽限（秒）。
-#: 正常上游在终态后立刻抛异常；行为异常的 SDK 若在终态后阻塞，超时后按已交付
-#: 的终态事件兜底构造异常，绝不让本轮无限期挂住。
-TERMINAL_DRAIN_GRACE = 5.0
-
-
-async def _drain_stream(
-    stream_iter: Any, *, grace: float = TERMINAL_DRAIN_GRACE,
-) -> BaseException | None:
-    """把上游事件流走完（丢弃事件），返回它自己抛出的终态异常。
-
-    终态事件已由 Runner 记录并交付，这里**不再接受**任何增量 / 工具 / 重复
-    终态事件，只为取回上游的原始异常——保留它的类型与异常链，避免调用方
-    想 ``except TimeoutError`` / ``except HarnessIncompleteTurnError`` 时拿到
-    一个被统一重构成 ``HarnessTurnFailedError`` 的壳。
-
-    超过 ``grace`` 仍未结束则放弃（返回 ``None``），由调用方按已交付的终态
-    事件兜底构造异常；上游流随后由 ``finally`` 统一关闭。
-    """
-    async def _run() -> BaseException | None:
-        while True:
-            try:
-                await stream_iter.__anext__()
-            except StopAsyncIteration:
-                return None
-            except asyncio.CancelledError:
-                # 必须放行：wait_for 超时取消 / 外部任务取消都靠它感知，
-                # 吞掉会把「超时」误当成上游抛出的终态异常。
-                raise
-            except BaseException as exc:  # noqa: BLE001 - 交给调用方决定如何抛出
-                return exc
-
-    try:
-        return await asyncio.wait_for(_run(), timeout=grace)
-    except (asyncio.TimeoutError, TimeoutError):
-        logger.warning("终态后等待上游异常超时（%.1fs），按已交付终态兜底", grace)
-        return None
 
 
 async def _next_cancellable(stream_iter: Any, cancel_event: asyncio.Event) -> Any:
@@ -327,7 +289,7 @@ class ConversationRunner:
         # 终态事件兜底构造，避免行为异常的 SDK 在终态后阻塞把本轮挂死。
         self.terminal_drain_grace = (
             float(terminal_drain_grace)
-            if terminal_drain_grace is not None else TERMINAL_DRAIN_GRACE
+            if terminal_drain_grace is not None else DEFAULT_DRAIN_TIMEOUT
         )
         # 活跃轮次：turn_id -> {"owner","key","event","loop","created_at"}
         self._active: dict[str, dict[str, Any]] = {}
@@ -527,7 +489,6 @@ class ConversationRunner:
                         self.metrics.task_context_injected += 1
 
                     terminal_event: AgentEvent | None = None
-                    underlying_terminal: AgentEvent | None = None
                     delta_chars = 0
                     delta_parts: list[str] = []
                     first_token_ms: float | None = None
@@ -536,16 +497,25 @@ class ConversationRunner:
                         stream_kwargs["timeout"] = request.timeout
 
                     phase = ExecutionPhase.STREAMING
+                    # 终态规则统一交给 TerminalPolicy（0.9.0）：首个终态生效 +
+                    # 事件过滤 + 一致异常 + 限时 drain + 显式关闭。这里保留
+                    # _next_cancellable 取数，是因为本 Runner 需要可取消取数。
+                    policy = TerminalPolicy(
+                        drain_timeout=self.terminal_drain_grace,
+                    )
                     stream_iter = iter_session_events(
                         chat, effective_prompt, backend=backend, **stream_kwargs,
                     )
-                    while True:
+                    while not policy.settled:
                         try:
                             raw_ev = await _next_cancellable(stream_iter, cancel_event)
                         except StopAsyncIteration:
                             break
                         if raw_ev.session_id:
                             stream_session_id = str(raw_ev.session_id)
+                        if not policy.accept(raw_ev):
+                            # 终态已定案：后续事件一律拒收（不再 record / yield）。
+                            break
                         if raw_ev.type is EventType.TURN_COMPLETED:
                             # 收到成功终态：扣住（checkpoint 成功后才作为最终成功
                             # 事件交出），并且**从此不再接受任何后续事件**——行为
@@ -570,54 +540,27 @@ class ConversationRunner:
                         )
                         record(ev)
                         if ev.type is EventType.TURN_FAILED:
-                            err = str(
-                                ev.data.get("error")
-                                or ev.data.get("error_type")
-                                or "turn failed"
+                            account_failed(
+                                str(
+                                    ev.data.get("error")
+                                    or ev.data.get("error_type")
+                                    or "turn failed"
+                                )
                             )
-                            account_failed(err)
-                            underlying_terminal = ev
                         elif ev.type is EventType.TURN_CANCELLED:
                             account_cancelled(
                                 str(ev.data.get("reason") or "cancelled")
                             )
-                            underlying_terminal = ev
                         yield ev
-                        if underlying_terminal is not None:
-                            # 底层已给出失败/取消终态：本轮到此为止，不再消费后续
-                            # 事件，也绝不允许再进成功路径——否则一轮会被计两次
-                            # （failed + completed），Journal 终态被静默改写成
-                            # completed，失败轮次的上下文还会照常 checkpoint 落盘。
-                            break
 
-                    if underlying_terminal is not None:
-                        # 终态事件已记录并交付：不再接受任何后续事件，只把上游流
-                        # 走完以取回它自己的终态异常——保留原始类型与异常链，
-                        # 避免调用方 except TimeoutError / HarnessIncompleteTurnError
-                        # 时拿到一个被统一重构成 HarnessTurnFailedError 的壳。
-                        upstream_exc = await _drain_stream(
-                            stream_iter, grace=self.terminal_drain_grace,
-                        )
-                        if upstream_exc is not None:
-                            raise upstream_exc
-                        # 上游没有抛（行为异常的 SDK）：按已交付的终态事件兜底构造。
-                        if underlying_terminal.type is EventType.TURN_CANCELLED:
-                            reason = str(
-                                underlying_terminal.data.get("reason") or "cancelled"
-                            )
-                            raise HarnessCancelledError(f"turn cancelled: {reason}")
-                        err = str(
-                            underlying_terminal.data.get("error")
-                            or underlying_terminal.data.get("error_type")
-                            or "turn failed"
-                        )
-                        raise HarnessTurnFailedError(
-                            err,
-                            error=err,
-                            error_type=str(
-                                underlying_terminal.data.get("error_type") or ""
-                            ),
-                        )
+                    if policy.settled and not policy.succeeded:
+                        # 失败 / 取消终态已记录并交付：不再接受任何后续事件，由
+                        # 策略 drain 取回上游原始异常并保证「异常类型与已提交终态
+                        # 一致」——冲突时抛与终态一致的异常并用异常链保留原始诊断，
+                        # 避免调用方按异常类型判断结果时与 Journal / 指标矛盾。
+                        err = await policy.resolve(stream_iter)
+                        if err is not None:
+                            raise err
 
                     if terminal_event is None:
                         # strict=True 下不应到达；保守兜底避免把半截执行当成功

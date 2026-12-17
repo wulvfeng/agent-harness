@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable
 
 from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext
+from .terminal import DEFAULT_DRAIN_TIMEOUT, TerminalStream
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +89,15 @@ class StepRunner:
         on_event: OnEvent | None = None,
         apply_skills: bool = False,
         keep_system_skills: bool = False,
+        drain_timeout: float = DEFAULT_DRAIN_TIMEOUT,
     ) -> StepOutcome:
-        """消费已打开 chat 的一轮事件，返回统一 StepOutcome。"""
+        """消费已打开 chat 的一轮事件，返回统一 StepOutcome。
+
+        终态规则由 :class:`~agent_harness.terminal.TerminalPolicy` 统一保证
+        （0.9.0）：首个终态生效，其后事件一律拒收；失败 / 取消终态一定抛异常
+        而**不会**返回 outcome（修复「失败后补发 completed 被当成成功」）；
+        返回前显式关闭上游流，不依赖 GC 时机。
+        """
         roots = tuple(str(s) for s in (request.skills or ()) if str(s).strip())
         if apply_skills:
             applier = getattr(chat, "apply_skills", None)
@@ -124,30 +132,27 @@ class StepRunner:
             thread_id=str(getattr(chat, "thread_id", "") or request.thread_id or ""),
         )
         deltas: list[str] = []
-        async for ev in iter_session_events(
-            chat, prompt, backend=request.backend, **kwargs,
-        ):
-            await cls._emit(on_event, ev)
-            if ev.type is EventType.TEXT_DELTA:
-                text = str(ev.data.get("text") or "")
-                if text:
-                    deltas.append(text)
-                    outcome.text_chars += len(text)
-            elif ev.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED):
-                item = {"type": ev.type.value}
-                item.update(dict(ev.data))
-                outcome.tool_events.append(item)
-            elif ev.type is EventType.TURN_COMPLETED:
-                outcome.status = str(ev.data.get("status") or "")
-                usage = ev.data.get("usage")
-                outcome.usage = dict(usage) if isinstance(usage, dict) else {}
-                outcome.reply = str(ev.data.get("text") or "")
-                # 终态策略与 ConversationRunner 统一（0.8.4）：首个终态生效。
-                # 行为异常的 SDK 在 done 之后补发的 delta / 工具事件 / 重复终态
-                # 一律不再接受，避免污染 outcome.content / reply / usage。
-                # 失败 / 取消终态由 iter_session_events(strict) 随后抛异常，
-                # outcome 会被丢弃，无需在此拦截。
-                break
+        # 终态策略统一交给 TerminalStream：首个终态生效 + 一致异常 + 显式关闭。
+        async with TerminalStream(
+            iter_session_events(chat, prompt, backend=request.backend, **kwargs),
+            drain_timeout=drain_timeout,
+        ) as events:
+            async for ev in events:
+                await cls._emit(on_event, ev)
+                if ev.type is EventType.TEXT_DELTA:
+                    text = str(ev.data.get("text") or "")
+                    if text:
+                        deltas.append(text)
+                        outcome.text_chars += len(text)
+                elif ev.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED):
+                    item = {"type": ev.type.value}
+                    item.update(dict(ev.data))
+                    outcome.tool_events.append(item)
+                elif ev.type is EventType.TURN_COMPLETED:
+                    outcome.status = str(ev.data.get("status") or "")
+                    usage = ev.data.get("usage")
+                    outcome.usage = dict(usage) if isinstance(usage, dict) else {}
+                    outcome.reply = str(ev.data.get("text") or "")
 
         outcome.content = "".join(deltas)
         if not outcome.reply and outcome.content:

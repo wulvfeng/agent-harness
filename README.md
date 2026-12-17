@@ -59,6 +59,11 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
   有 `terminal_drain_grace` 兜底不挂死；新增 `ExecutionPhase`，流外阶段
   （acquire / resume / skills / checkpoint）失败也补发带 `phase` 的终态事件；
   新增 `turns_interrupted` 与 `stats().turns_running`，轮次计数守恒
+- **终态策略统一**（0.9.0）：新增 `agent_harness.terminal`——`TerminalPolicy`
+  （首个终态生效 / 事件过滤 / 一致异常 / 缺失终态 / 限时 drain / 显式关闭）与
+  即用封装 `TerminalStream`，`ConversationRunner` 与 `StepRunner` 共用同一套
+  实现。失败 / 取消终态一定抛异常且**异常类型与 Journal 终态一致**（冲突时用
+  异常链保留原始诊断），返回前显式关闭上游流，不再依赖 GC 时机
 
 ## 安装
 

@@ -65,6 +65,12 @@ from .conversation import (
     TurnRequest,
 )
 from .journal import TurnJournal
+from .terminal import (
+    DEFAULT_DRAIN_TIMEOUT,
+    TERMINAL_EVENT_TYPES,
+    TerminalPolicy,
+    TerminalStream,
+)
 from .steps import StepOutcome, StepRequest, StepRunner
 from .handoff import (
     CONTEXT_DEFAULT_MAX_CHARS,
@@ -141,6 +147,10 @@ __all__ = [
     "HarnessIncompleteTurnError",
     "DuplicateTurnError",
     "ExecutionPhase",
+    "TerminalPolicy",
+    "TerminalStream",
+    "TERMINAL_EVENT_TYPES",
+    "DEFAULT_DRAIN_TIMEOUT",
     "classify_error",
     "FINGERPRINT_FIELDS",
     "config_fingerprint",

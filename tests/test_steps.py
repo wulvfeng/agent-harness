@@ -10,6 +10,7 @@ from typing import Any
 from agent_harness import (
     AgentEvent,
     EventType,
+    HarnessCancelledError,
     HarnessIncompleteTurnError,
     HarnessTurnFailedError,
     StepRequest,
@@ -195,6 +196,74 @@ class StepRunnerTests(unittest.IsolatedAsyncioTestCase):
             [EventType.TURN_STARTED, EventType.TEXT_DELTA,
              EventType.TURN_COMPLETED],
         )
+
+    async def test_step_failed_then_completed_raises(self) -> None:
+        """0.9.0：失败后补发 completed —— 绝不能把失败执行当成功返回。"""
+        chat = FakeChat([
+            _ev(EventType.TURN_FAILED, error="boom", error_type="RuntimeError"),
+            _ev(EventType.TURN_COMPLETED, text="late", status="completed"),
+        ])
+        with self.assertRaises(HarnessTurnFailedError):
+            await StepRunner.run_chat(
+                chat, StepRequest(backend="codex", prompt="做一步"),
+                drain_timeout=0.2,
+            )
+
+    async def test_step_cancelled_then_completed_raises(self) -> None:
+        """0.9.0：取消后补发 completed —— 必须按取消收尾。"""
+        chat = FakeChat([
+            _ev(EventType.TURN_CANCELLED, reason="sdk"),
+            _ev(EventType.TURN_COMPLETED, text="late", status="completed"),
+        ])
+        with self.assertRaises(HarnessCancelledError):
+            await StepRunner.run_chat(
+                chat, StepRequest(backend="codex", prompt="做一步"),
+                drain_timeout=0.2,
+            )
+
+    async def test_step_failed_then_blocking_fails_fast(self) -> None:
+        """0.9.0：失败后上游阻塞 —— 按宽限超时及时失败，不无限期等待。"""
+
+        class BlockingAfterFailedChat(FakeChat):
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                self.prompts.append(prompt)
+                yield _ev(EventType.TURN_FAILED, error="boom")
+                await asyncio.sleep(3600)
+
+        chat = BlockingAfterFailedChat([])
+        with self.assertRaises(HarnessTurnFailedError):
+            await asyncio.wait_for(
+                StepRunner.run_chat(
+                    chat, StepRequest(backend="codex", prompt="做一步"),
+                    drain_timeout=0.05,
+                ),
+                timeout=3.0,
+            )
+
+    async def test_step_closes_stream_before_return(self) -> None:
+        """0.9.0：返回前必须显式关闭上游流，不依赖 GC 时机。"""
+
+        class TrackingChat(FakeChat):
+            def __init__(self, events: list[AgentEvent]) -> None:
+                super().__init__(events)
+                self.stream_closed = False
+
+            async def stream_events(self, prompt: str, **kwargs: Any):
+                try:
+                    for ev in self.events:
+                        yield ev
+                finally:
+                    self.stream_closed = True
+
+        chat = TrackingChat([
+            _ev(EventType.TEXT_DELTA, text="你好"),
+            _ev(EventType.TURN_COMPLETED, text="你好", status="completed"),
+        ])
+        outcome = await StepRunner.run_chat(
+            chat, StepRequest(backend="codex", prompt="做一步"),
+        )
+        self.assertEqual(outcome.reply, "你好")
+        self.assertTrue(chat.stream_closed)
 
 
 if __name__ == "__main__":
