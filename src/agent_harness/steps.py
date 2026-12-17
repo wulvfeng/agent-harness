@@ -22,7 +22,7 @@ from typing import Any, Awaitable, Callable
 
 from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext
-from .terminal import DEFAULT_DRAIN_TIMEOUT, TerminalStream
+from .terminal import DEFAULT_CLOSE_TIMEOUT, DEFAULT_DRAIN_TIMEOUT, TerminalStream
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,7 @@ class StepRunner:
         apply_skills: bool = False,
         keep_system_skills: bool = False,
         drain_timeout: float = DEFAULT_DRAIN_TIMEOUT,
+        close_timeout: float = DEFAULT_CLOSE_TIMEOUT,
     ) -> StepOutcome:
         """消费已打开 chat 的一轮事件，返回统一 StepOutcome。
 
@@ -135,7 +136,7 @@ class StepRunner:
         # 终态策略统一交给 TerminalStream：首个终态生效 + 一致异常 + 显式关闭。
         async with TerminalStream(
             iter_session_events(chat, prompt, backend=request.backend, **kwargs),
-            drain_timeout=drain_timeout,
+            drain_timeout=drain_timeout, close_timeout=close_timeout,
         ) as events:
             async for ev in events:
                 await cls._emit(on_event, ev)

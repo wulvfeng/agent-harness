@@ -460,3 +460,9 @@ python -m unittest discover -s tests -t . -v  # -t . 不可省，见下方说明
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。
+
+### 异步收尾与测试超时
+
+- `ConversationRunner`、`StepRunner.run_chat`、`TerminalStream` 和 `TerminalPolicy` 接受 `close_timeout`（默认 5 秒）。流和会话分别计时。已确认的终态保持不变，聊天会话清理失败时淘汰本轮池实例。
+- 失败或取消终态后，为保留 SDK 的原始异常，最多再读取 256 个事件，受 `drain_timeout`（聊天层为 `terminal_drain_grace`）限制。
+- `BackendContract.raw_stream_timeout`（默认 30 秒）分别限制启动、会话进入、流读取、ask、取消和清理。以上时限依赖后端配合 asyncio 取消，不能强制中断同步阻塞或拒绝取消的代码。

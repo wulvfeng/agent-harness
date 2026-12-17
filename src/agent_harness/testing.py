@@ -69,7 +69,7 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         prompt: 契约测试用的提示词。**要求后端能对它正常完成一轮**，
             不需要特定输出内容——契约只校验协议，不校验模型输出。
         session_kwargs: 传给 ``backend.session(**session_kwargs)`` 的参数。
-        raw_stream_timeout: 直读原始事件流的超时（秒）。终态后阻塞的后端会让
+        raw_stream_timeout: 各阶段调用与事件流读取的超时（秒）。终态后阻塞的后端会让
             契约测试**快速失败**而不是挂死。
         check_ask: 是否额外校验 ``AgentSession.ask()``（会多一次真实调用，
             默认关闭）。
@@ -93,27 +93,21 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
 
     async def _open_session(self) -> Any:
         backend = self.create_backend()
-        await backend.start()
+        await self._with_raw_timeout(backend.start(), "启动基座")
         self.addAsyncCleanup(self._close_backend, backend)
         return await self._enter_session(backend)
 
     async def _enter_session(self, backend: Any) -> Any:
         chat = backend.session(**self.session_kwargs)
-        entered = await chat.__aenter__()
+        entered = await self._with_raw_timeout(chat.__aenter__(), "进入会话")
         self.addAsyncCleanup(self._exit_session, chat)
         return entered if entered is not None else chat
 
     async def _close_backend(self, backend: Any) -> None:
-        try:
-            await backend.close()
-        except Exception:  # noqa: BLE001 - 清理失败不影响断言结果
-            pass
+        await self._with_raw_timeout(backend.close(), "关闭基座")
 
     async def _exit_session(self, chat: Any) -> None:
-        try:
-            await chat.__aexit__(None, None, None)
-        except Exception:  # noqa: BLE001
-            pass
+        await self._with_raw_timeout(chat.__aexit__(None, None, None), "退出会话")
 
     def _raw_stream(self, chat: Any) -> Any:
         """取后端的原始事件流（优先 ``stream_events``，否则归一化旧 ``stream``）。"""
@@ -122,22 +116,24 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
             return method(self.prompt)
         return iter_session_events(chat, self.prompt, backend=self.backend_name)
 
-    async def _with_raw_timeout(self, coro: Any, what: str) -> None:
-        """给直读原始流加超时：终态后阻塞的后端应**快速失败**而不是挂死。"""
+    async def _with_raw_timeout(self, coro: Any, what: str) -> Any:
+        deadline = asyncio.timeout(self.raw_stream_timeout)
         try:
-            await asyncio.wait_for(coro, timeout=self.raw_stream_timeout)
-        except asyncio.TimeoutError:
-            self.fail(
-                f"{what}超过 {self.raw_stream_timeout}s 未结束——"
-                "后端可能在终态事件之后阻塞（应显式结束或关闭流）"
-            )
+            async with deadline:
+                result = await coro
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+        if deadline.expired():
+            self.fail(f"{what}超过 {self.raw_stream_timeout}s 未结束")
+        return result
 
     # ---- 运行时 --------------------------------------------------------
 
     async def test_runtime_starts_and_closes(self) -> None:
         backend = self.create_backend()
-        await backend.start()
-        await backend.close()
+        await self._with_raw_timeout(backend.start(), "启动基座")
+        await self._close_backend(backend)
 
     async def test_session_is_async_context_manager(self) -> None:
         chat = await self._open_session()
@@ -220,9 +216,13 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         chat = await self._open_session()
         stream = self._raw_stream(chat)
         seen: list[AgentEvent] = []
-        async with TerminalStream(stream, drain_timeout=1.0) as events:
-            async for ev in events:
-                seen.append(ev)
+
+        async def _read() -> None:
+            async with TerminalStream(stream, drain_timeout=1.0) as events:
+                async for ev in events:
+                    seen.append(ev)
+
+        await self._with_raw_timeout(_read(), "读取终态策略事件流")
         self.assertGreater(len(seen), 0, "事件流不能为空")
         terminals = [e for e in seen if e.type in TERMINAL_EVENT_TYPES]
         self.assertLessEqual(len(terminals), 1, "策略只应交付首个终态")
@@ -235,9 +235,13 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         """消费方提前退出后，上游流必须被**显式**关闭（不依赖 GC 时机）。"""
         chat = await self._open_session()
         stream = self._raw_stream(chat)
-        async with TerminalStream(stream, drain_timeout=1.0) as events:
-            async for _event in events:
-                break
+
+        async def _read() -> None:
+            async with TerminalStream(stream, drain_timeout=1.0) as events:
+                async for _event in events:
+                    break
+
+        await self._with_raw_timeout(_read(), "读取终态策略事件流")
         # 异步生成器被 aclose() 后 ag_frame 变 None；未被关闭则仍持有栈帧。
         if inspect.isasyncgen(stream):
             self.assertIsNone(
@@ -251,12 +255,17 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         """成功终态的 usage 必须能被 normalize_usage 解析成扁平正整数 dict。"""
         chat = await self._open_session()
         usage_raw: Any = None
-        async with TerminalStream(
-            self._raw_stream(chat), drain_timeout=1.0,
-        ) as events:
-            async for ev in events:
-                if ev.type is EventType.TURN_COMPLETED:
-                    usage_raw = ev.data.get("usage")
+
+        async def _read() -> None:
+            nonlocal usage_raw
+            async with TerminalStream(
+                self._raw_stream(chat), drain_timeout=1.0,
+            ) as events:
+                async for ev in events:
+                    if ev.type is EventType.TURN_COMPLETED:
+                        usage_raw = ev.data.get("usage")
+
+        await self._with_raw_timeout(_read(), "读取终态策略事件流")
         if usage_raw is None:
             self.skipTest("本轮未产出 usage（部分基座不提供）")
         flat = normalize_usage(usage_raw)
@@ -280,12 +289,16 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         """工具事件结构合法（无工具事件时自动跳过）。"""
         chat = await self._open_session()
         tool_events: list[AgentEvent] = []
-        async with TerminalStream(
-            self._raw_stream(chat), drain_timeout=1.0,
-        ) as events:
-            async for ev in events:
-                if ev.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED):
-                    tool_events.append(ev)
+
+        async def _read() -> None:
+            async with TerminalStream(
+                self._raw_stream(chat), drain_timeout=1.0,
+            ) as events:
+                async for ev in events:
+                    if ev.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED):
+                        tool_events.append(ev)
+
+        await self._with_raw_timeout(_read(), "读取终态策略事件流")
         if not tool_events:
             self.skipTest("本轮未产出工具事件")
         for ev in tool_events:
@@ -308,7 +321,7 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
             callable(cancel),
             "AgentSession 必须实现 cancel(reason=...)（可用 hasattr 兜底）",
         )
-        await cancel(reason="contract-test")
+        await self._with_raw_timeout(cancel(reason="contract-test"), "取消轮次")
 
     async def test_ask_returns_result(self) -> None:
         """``ask()`` 可用（默认关闭：会多一次真实调用）。"""
@@ -317,5 +330,5 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         chat = await self._open_session()
         ask = getattr(chat, "ask", None)
         self.assertTrue(callable(ask), "AgentSession 必须实现 ask()")
-        result = await ask(self.prompt)
+        result = await self._with_raw_timeout(ask(self.prompt), "调用 ask")
         self.assertIsNotNone(result, "ask() 不应返回 None")

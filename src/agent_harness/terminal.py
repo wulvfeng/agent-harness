@@ -75,6 +75,8 @@ __all__ = [
 
 #: 终态后等待上游抛出原始异常的最长宽限（秒）。
 DEFAULT_DRAIN_TIMEOUT = 5.0
+DEFAULT_CLOSE_TIMEOUT = 5.0
+_MAX_DRAIN_EVENTS = 256
 
 #: 三种终态事件类型。与 ``events._TERMINAL_EVENTS`` 保持一致（有测试防漂移）。
 TERMINAL_EVENT_TYPES = frozenset({
@@ -111,8 +113,13 @@ class TerminalPolicy:
             raise err
     """
 
-    def __init__(self, *, drain_timeout: float = DEFAULT_DRAIN_TIMEOUT) -> None:
+    def __init__(
+        self, *, drain_timeout: float = DEFAULT_DRAIN_TIMEOUT,
+        close_timeout: float = DEFAULT_CLOSE_TIMEOUT,
+    ) -> None:
         self.drain_timeout = float(drain_timeout)
+        self.close_timeout = float(close_timeout)
+        self.close_failed = False
         self.terminal: AgentEvent | None = None
 
     # ---- 状态 ----------------------------------------------------------
@@ -232,7 +239,15 @@ class TerminalPolicy:
         """
 
         async def _run() -> BaseException | None:
-            while True:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.drain_timeout
+            # Immediately ready events can starve the wait_for timer.
+            for count in range(_MAX_DRAIN_EVENTS):
+                if count and count % 32 == 0:
+                    await asyncio.sleep(0)
+                if loop.time() >= deadline:
+                    logger.warning("终态后等待上游异常超时")
+                    return None
                 try:
                     await stream_iter.__anext__()
                 except StopAsyncIteration:
@@ -243,6 +258,9 @@ class TerminalPolicy:
                     raise
                 except BaseException as exc:  # noqa: BLE001 - 交给调用方决定
                     return exc
+
+            logger.warning("终态后丢弃事件达到上限 %d", _MAX_DRAIN_EVENTS)
+            return None
 
         try:
             return await asyncio.wait_for(_run(), timeout=self.drain_timeout)
@@ -263,8 +281,20 @@ class TerminalPolicy:
         if not callable(aclose):
             return
         try:
-            await aclose()
+            async with asyncio.timeout(self.close_timeout) as deadline:
+                await aclose()
+            # Some adapters suppress cancellation in their own finally blocks.
+            if deadline.expired():
+                self.close_failed = True
+                logger.warning("关闭上游事件流超时")
+        except asyncio.CancelledError:
+            self.close_failed = True
+            raise
+        except TimeoutError:
+            self.close_failed = True
+            logger.warning("关闭上游事件流超时")
         except Exception:  # noqa: BLE001 - 收尾失败不覆盖主流程
+            self.close_failed = True
             logger.warning("关闭上游事件流失败", exc_info=True)
 
 
@@ -287,9 +317,10 @@ class TerminalStream:
         source: Any,
         *,
         drain_timeout: float = DEFAULT_DRAIN_TIMEOUT,
+        close_timeout: float = DEFAULT_CLOSE_TIMEOUT,
     ) -> None:
         self._source = source
-        self._policy = TerminalPolicy(drain_timeout=drain_timeout)
+        self._policy = TerminalPolicy(drain_timeout=drain_timeout, close_timeout=close_timeout)
         self._it: Any = None
         self._exhausted = False
 

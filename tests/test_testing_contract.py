@@ -165,6 +165,41 @@ def _problems(result: unittest.TestResult) -> list[str]:
 
 
 class BackendContractSelfTests(unittest.TestCase):
+
+    def test_no_first_event_respects_timeout_in_all_policy_tests(self) -> None:
+        class Silent(_CompliantSession):
+            async def stream_events(self, *args, **kwargs):
+                await asyncio.sleep(1)
+                yield _ev(EventType.TURN_COMPLETED, 1, text="late")
+
+        case = _make_contract(Silent, name="silent", raw_stream_timeout=0.03)
+        for method in (
+            "test_terminal_policy_stops_at_first_terminal",
+            "test_early_exit_closes_upstream",
+            "test_usage_is_parseable",
+            "test_tool_events_are_well_formed",
+        ):
+            with self.subTest(method=method):
+                result = unittest.TestResult()
+                case(method).run(result)
+                self.assertEqual(len(result.failures), 1, _problems(result))
+                self.assertIn("未结束", result.failures[0][1])
+
+    def test_contract_bounds_ask_and_cleanup(self) -> None:
+        class Slow(_CompliantSession):
+            async def ask(self, *args, **kwargs):
+                await asyncio.sleep(1)
+
+            async def __aexit__(self, *args):
+                await asyncio.sleep(1)
+
+        case = _make_contract(Slow, name="slow", raw_stream_timeout=0.03, check_ask=True)
+        result = unittest.TestResult()
+        case("test_ask_returns_result").run(result)
+        failures = " ".join(_problems(result))
+        self.assertIn("调用 ask超过", failures)
+        self.assertIn("退出会话超过", failures)
+
     """验证契约工具本身：合规后端全绿，违规后端被对应用例抓出。"""
 
     def test_compliant_backend_passes_all(self) -> None:

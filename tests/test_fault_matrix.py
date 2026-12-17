@@ -299,6 +299,66 @@ class RuntimeFaultMatrixTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ChatCommunicationFaultTests(unittest.IsolatedAsyncioTestCase):
+
+    async def test_drain_bounds_immediately_ready_events(self) -> None:
+        from agent_harness import StepRequest, StepRunner, HarnessTurnFailedError
+
+        class Burst:
+            count = 0
+
+            async def stream_events(self, *args, **kwargs):
+                yield AgentEvent(type=EventType.TURN_FAILED, data={"error": "boom"})
+                for _ in range(2000):
+                    self.count += 1
+                    yield AgentEvent(type=EventType.TEXT_DELTA)
+
+        chat = Burst()
+        with self.assertRaises(HarnessTurnFailedError):
+            await StepRunner.run_chat(chat, StepRequest(prompt="hi"))
+        self.assertGreater(chat.count, 0)
+        self.assertLessEqual(chat.count, 256)
+
+    async def test_step_close_timeout_preserves_completed_reply(self) -> None:
+        from agent_harness import StepRequest, StepRunner
+
+        class Chat:
+            async def stream_events(self, *args, **kwargs):
+                try:
+                    yield AgentEvent(type=EventType.TURN_COMPLETED, data={"text": "ok"})
+                finally:
+                    await asyncio.sleep(5)
+
+        async with asyncio.timeout(1):
+            outcome = await StepRunner.run_chat(
+                Chat(), StepRequest(prompt="hi"), close_timeout=0.03,
+            )
+        self.assertEqual(outcome.reply, "ok")
+
+    async def test_close_timeout_evicts_lease(self) -> None:
+        class Chat:
+            async def stream_events(self, *args, **kwargs):
+                try:
+                    yield AgentEvent(type=EventType.TURN_COMPLETED, data={"text": "ok"})
+                finally:
+                    if block_stream:
+                        await asyncio.sleep(5)
+
+            async def __aexit__(self, *args):
+                if not block_stream:
+                    await asyncio.sleep(5)
+
+        for block_stream in (True, False):
+            runner, pool = _runner_for_chat(Chat())
+            runner.close_timeout = 0.03
+            async with asyncio.timeout(1):
+                events = [ev async for ev in runner.stream(
+                    owner="o", key="k", backend="codex", config={}, cwd=".",
+                    request=TurnRequest(prompt="hi"),
+                )]
+            self.assertEqual(events[-1].type, EventType.TURN_COMPLETED)
+            self.assertEqual(pool.stats()["entries"], 0)
+            await pool.close_all()
+
     async def test_rapid_repeated_cancel_is_idempotent(self) -> None:
         script: dict[str, Any] = {"mode": "block"}
         runner, pool = _make_runner(script)

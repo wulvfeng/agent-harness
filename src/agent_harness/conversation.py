@@ -56,7 +56,7 @@ from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext, append_turn
 from .journal import TurnJournal
 from .pool import RuntimePool
-from .terminal import DEFAULT_DRAIN_TIMEOUT, TerminalPolicy
+from .terminal import DEFAULT_CLOSE_TIMEOUT, DEFAULT_DRAIN_TIMEOUT, TerminalPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -276,7 +276,9 @@ class ConversationRunner:
         sweep_idle: bool = True,
         journal: TurnJournal | None = None,
         terminal_drain_grace: float | None = None,
+        close_timeout: float = DEFAULT_CLOSE_TIMEOUT,
     ) -> None:
+        self.close_timeout = float(close_timeout)
         self._pool = pool
         self.handoff_chars = int(handoff_chars or 0)
         self.keep_system_skills = bool(keep_system_skills)
@@ -458,6 +460,9 @@ class ConversationRunner:
                     skills=roots,
                 )
                 chat = result.chat
+                policy = TerminalPolicy(
+                    drain_timeout=self.terminal_drain_grace, close_timeout=self.close_timeout,
+                )
                 stream_iter: Any = None
                 stream_session_id = str(
                     getattr(chat, "thread_id", "") or ""
@@ -499,9 +504,6 @@ class ConversationRunner:
                     # 终态规则统一交给 TerminalPolicy（0.9.0）：首个终态生效 +
                     # 事件过滤 + 一致异常 + 限时 drain + 显式关闭。这里保留
                     # _next_cancellable 取数，是因为本 Runner 需要可取消取数。
-                    policy = TerminalPolicy(
-                        drain_timeout=self.terminal_drain_grace,
-                    )
                     stream_iter = iter_session_events(
                         chat, effective_prompt, backend=backend, **stream_kwargs,
                     )
@@ -700,19 +702,20 @@ class ConversationRunner:
                     # 先关事件流（让基座流/后台轮次走 finally 取消），再关会话。
                     # 注意：这里**不能**改写 phase —— 否则 checkpoint 阶段抛出的
                     # 异常会被误标成 cleanup。清理自身的异常只记日志、不外抛。
+                    cleanup_ok = False
                     try:
-                        if stream_iter is not None:
-                            close = getattr(stream_iter, "aclose", None)
-                            if callable(close):
-                                try:
-                                    await close()
-                                except Exception:  # noqa: BLE001
-                                    logger.warning("关闭事件流失败", exc_info=True)
-                    finally:
                         try:
-                            await chat.__aexit__(None, None, None)
-                        except Exception:  # noqa: BLE001 - 关闭会话失败不覆盖主异常
-                            logger.warning("关闭会话失败", exc_info=True)
+                            if stream_iter is not None and not policy.close_failed:
+                                await policy.close(stream_iter)
+                        finally:
+                            async with asyncio.timeout(self.close_timeout) as deadline:
+                                await chat.__aexit__(None, None, None)
+                        cleanup_ok = not deadline.expired() and not policy.close_failed
+                    except Exception:
+                        logger.warning("关闭会话失败", exc_info=True)
+                    finally:
+                        if not cleanup_ok:
+                            await self._pool.invalidate(owner_s, key_s)
         except BaseException as exc:
             if isinstance(exc, _UserCancelled):
                 # 排队 / 获取租约阶段被用户取消：补发取消终态事件再抛取消异常
