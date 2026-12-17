@@ -1,0 +1,492 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:b9912295409be50f6f3cdb8efa60f755a11a61d17be31a4bb9506fd5af4d3d3e",
+  "claims": [
+    {
+      "id": "claim_939fa6458e064393a0a7da2af26d394b",
+      "statement": "ConversationRunner.stream() 执行一轮对话的固定顺序是：计算配置指纹与空闲回收 → 取池租约 → manager.resume_detailed() → 技能注入 → 提示词拼装 → iter_session_events(strict) 消费事件 → 成功终态扣住后 manager.checkpoint() 落盘 → 交出 session.checkpointed → 最后交出 turn.completed；业务层只负责 TurnRequest 字段来源与 wire 事件转换。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L1-L33",
+          "version": "repo-lines-v1:sha256:a46087bf2bd522f9576759cab2896112fd12a6a626164c6235239461ee20dde4:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJkZWE2OTVlYTRkYWQ5NWNlMDMyYTU0NTM5ZDQzMmNiYjQ3Y2I2ZTk5MzBmYmNjMTE4NzI4NDE3YmNiMzcxZjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ3ZTcwYzY2Zjk0MDM5YWE1NzQzMTc4NDNlZTZhZDY3NDRlZTUwNWMwMjU3MzYxYzdiMjI0NGYxNTQ3ZjIxYzgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNmMjI4MGYwNTcyYmMxZWVhYmRkOTg5ZTdlMDRhMTFiZjA0ZTYzMWI5MjIxNzA3NTdhZWJiYjM5ZTg5MGM1M2IifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L434-L660",
+          "version": "repo-lines-v1:sha256:b0cfad226e0a6f3d8bc8be8905f6a8cf091e705c0b06daae48ee360e186e9aec:eyJzZWxlY3RlZExpbmVDb3VudCI6MjI3LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiNTY5Y2IwOTI4MGVlMDc4MTk0NWU0OGQ0MDQxYmQyZGZhYWU2OTFhZDJlYWJmNWQzY2JhMDg0NmM3MjE2Y2FhIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiIwNTg2MzJkNmQ0OTJjNTg1NTBjNTU1NDY5NTBkNDk1YzQ5YTBlYjVkNDk1NjMzY2Q4ZTdhNTE5MTUzOTVhMTAzIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI3MmFhNDYxNjhhMGZhNmY3OThhYjAwYTRjZGUxNjg3NTBjMGI1MmMyYzdkNzc5MzNkN2I1ZDU1YThmZDFlMTc1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIxMWEzM2IzZDcxYmE3MDJlNjRmMDNlM2I5YjcwZWQzZjNlMWJmOWEzNDk3MDMxODc3YWIwNjA2ZWM3MTE1MGM4In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_60376148c94d40468eb32303445af72f",
+      "statement": "session.checkpointed 事件只在 manager.checkpoint() 成功后构造与发出，且排在最终 turn.completed 之前；成功终态被「扣住」暂存不分配序号，checkpoint 成功后才把连续序号依次分给 session.checkpointed 与 turn.completed。checkpoint 失败时调用方看到的是带 phase 的 turn.failed，绝不会出现 session.checkpointed / turn.completed。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L497-L505",
+          "version": "repo-lines-v1:sha256:8c67ddbc7a636e5d6dbb08ff34ed07f79b15173d9dffb47d42268f34430377c0:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjNjMDU2M2FhZTg5ZmQ2OGRkNTczMWMzMzM5MzlhMmEwYjI2ZTZiNzlhNWI0YWQyNDg3YTQxNzlhODM2NDY3ZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGNmNGY5ZWMyNmJiOWI1Yjc0YzVjMTA0MzAzNGRkOTI1ODFjMGEzMTExNTBlMjE1NDNkZTEwZDUxM2MzNzlkOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMmQ0NTcwMmMyODZhZTJiMTgxZGM5NWFkMGIyMDdlMTg2NDA3MDdhZDJjZDMwY2Q4YzVjMWRlYThmZmQ1YWNiNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTI1Mjc1NjNkODUwYTMwZmQyODYzOTI1MGFlYWE5OWIyNWI4NTNmODdhNmQ1M2NhMzkxNzZmZjVlMGU3Njk3NSJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L607-L665",
+          "version": "repo-lines-v1:sha256:7180b0bcab4c78b0e375105355734210ae0e5ccf85ff260972639efc15c807d4:eyJzZWxlY3RlZExpbmVDb3VudCI6NTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU3ZGYzMTNiZWRkNzdlODNkZWQ0YzhiNzc4ZGE1ZWJjNTI3ODZmMmUwYjFkZWFmOTczODI2NjkyNGUxYzdmZjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjViYTQxMmU0MjhkODFkMDZkYjIxNjM5ZDIxMzlmMzUzNTNlN2FlYThlMGYzN2E3YWEzMzlmMTZiN2RkY2RlMWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAwOTA4NmY3ZTc2NGNkNWY0MWY0MmJiOGIwNGRiYTRhN2YzMGUzOTFkNDk3NDc4MjM1MTlmODQ1MWY1OTg4YTEifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L373-L404",
+          "version": "repo-lines-v1:sha256:0d561d882ea47f6ba54737355245dad230f6418bcc5f1769455041f26f021b21:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxM2Q1Mzk1NmUyZDI3NGVjZTNhZTIzYzU4MTU4MmU2MWUyYWJhNjRkZmU0OTdkYzM3YTdlOWU4NTEwNGZmYzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwZDVhZDk0YWIwMDFiYTJjYzNjYzQzYmE5NWMyNTMwNzMwNDRiOWQ2NmZkYmIxZGJlNzJjMzRhNGU3N2NmMGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM3ODU2OGI2MTk1NDEwYWE2MDQ3MWNkZTVjMGQ2MWRlYzgyZGRmZWY3MDM2NzE5ZmE1MjFlNDUyZmE1MWE4OTgifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L893-L954",
+          "version": "repo-lines-v1:sha256:728ad053f1e4f229e929b0431b3d94b35d175ef5ffb2f606499057bbf09eec44:eyJzZWxlY3RlZExpbmVDb3VudCI6NjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhMjc2ODBlMDlhNmQ3MTJjMDkxYTYyNmEyNTFlN2M1YjE1OGIzYWYxNDMzMTQ0Y2VkYmUxMmQwYWVjNDBhYWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU0MTIyZjk3ZTFmNmJmZWYzOWVjNzU3MGVlODhlODA3OGRhNTEzNzEwYWI1MTFhMGY4YmY1NDEwNjZlMDdhMzgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM4MWU5MjQ2YTllMzI1MDJlZWMxNTVmMGFkYzRiYzNjMmEzNzIyYTExMGEyOGE2MjAwNmIwNmJkYTQ5ZTIxMGYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_1280eeb03d48490ba21664dc5b94e856",
+      "statement": "TurnRequest 是结构化输入：prompt 是用户原文、history 是独立参数，包内自己拼提示词，不再依赖「用户提示词里是否含某段中文标记」来推断是否有历史回放；其余字段 skills / timeout / task_context / turn_id 各有独立语义，timeout 仅在非 None 时透传给会话流式接口。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L120-L137",
+          "version": "repo-lines-v1:sha256:d384a7eb944fa65a034dcca6a044647b6ccc3ab3f3c4d1be79199a89e47e48f7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImViMjk4Nzc2NTNlOWMzYzUxMDdkZTAyZGUxYjM3MDcwODNjYjMzNWZjNzNlNjc0NTQ0ODRkMWI2NTNiMTJlMWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFmZTI1YjZkZTc2YzQ2NGFjNWZjMWZhN2VmOWYzMmJhNzFlODJlMGZhNTE0YTIxNjliNmU3YmFiMGM4MjU3ZDgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVkYjA0Y2UyMzZiZTM2MDQyNWFiOGU1MzBjZjJiYzEwNTlhOGNmNjIyYzU4ZDYzYWZjZTAwNDlhMGU2ZjhlNDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZkMzVmNDk0ZWMyNTA0NzhjMTQwYzRkMWZlNDZiMWZlNzE4Mzg1NGRjMzAzOGEzMjRmNzI3OWZiNDNiMTA5M2YifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L465-L472",
+          "version": "repo-lines-v1:sha256:3a0b4caa0c65d9162c78967a31e600912f44422635aa2f3ef8d7598522fe04ab:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTEwMzQ4MWM1N2QwZjBkYzBmNzZjZDJjYzhiMzYwNGM0ZTgyOTZkYTQxMjJhZGQxOWU4MTc0NWRjN2UzMzFhNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTZhZTE3MjRmMmYzY2QwOTlhMjExZDY1YjRkMjQzMzM0Yzg2NGE4NjZjYjI2ZTVhNzhkNzBkNzI1NjMwZjdiOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMmNjNjFiNzVlZDAwNzJhMmUwZTVlMmU0MmEyN2VlNDBiOTYxYjY0Zjg2OTZmNWI3NjRmMmYxOGU4NWE0MmQzZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjNmNGVhMmQ0ODNiZjFiMmE3NTM5ZmYwNmNmZDBlNzFmZTI0YjEyN2E0YTliMzVhMjI3MWQxZTZiZTNjNTRlNSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_3563d20f3d99424ea0431ef82979bdfc",
+      "statement": "终态唯一由 TerminalPolicy 保证：accept() 对第一个 turn.completed / turn.failed / turn.cancelled 定案，其后的事件一律拒收（不再外发、不再记账、不进 Journal），因此行为异常 SDK 在 done 之后补发的 delta / 工具事件 / 重复终态不会污染最终正文与 Journal。ConversationRunner 因为需要「取下一事件同时监听取消」而不能用 TerminalStream 封装，改为自己持有 TerminalPolicy 配合 _next_cancellable 控制取数节奏。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L475-L556",
+          "version": "repo-lines-v1:sha256:a5d7fd385b5054924dd0651ef332cb23599d71f813996d89b5a6ef6c15352d20:eyJzZWxlY3RlZExpbmVDb3VudCI6ODIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2MGI1NDZkMDBmZmEwZmYwZjg1OTc4ZGUzZjliNDBhOTkwZTY1MDEzYmYxMDE0Mzg3MDZlZjVjNDBlNmU1MDciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFmYTZkMGI5YmZkZDVhZjY5NzczODBhNWQ1NDlkMDMxNDM1MWE1NGFiMGIxNmUyZjFkNzU5NTAyOGQ2OGNmODkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyYzA4ZTJiZTViNjA3NjcwMTk3NGVhZDlkMjc3NmQ4NGM3ZDRkNmY2MzY3NTYyZGNmYzEwYTZkMmE5MjExY2EifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/terminal.py#L146-L165",
+          "version": "repo-lines-v1:sha256:0130cc1475de7c1ac3dca379af45a4b7c85a750cf3ca02b8832dd6f888b70cf7:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFkZDJkNmVlY2FhNDg4NGNlNmE1ZWFlYWUxNzAyZDhjYzZmMTQ1ZGQyNDQ2ZDUyZDA1MzI1YzljMzNkOTIzNTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVkZmIzM2FkYjYxOThlMjg1ODAwOGY4NTllYWVmNDU5ZTQxMjY0ZDM3MGIxNDFiNTFiNDRhZmRlY2M4MGUxYWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImMyOWU4YjEyNmZiYWM3OGUxODUxYjVjNWYzYTI5OTYxZDU4Nzc3ZjQ1NTY4OWM2ZGNlNjZjN2RiZGU5Y2UyYjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVhMWE0MWNmMmNjNDdmN2IyZDJlOTc1MmI1ZWZiMjc5ZWJjZDFmNmZkMmJlZTM5ZmI0ODkzOTYwOThiOThjY2YifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L711-L795",
+          "version": "repo-lines-v1:sha256:d04e041a91c44bfbea2730a52a51dcbd79aa4bef0e71419bf72832434d7ec7a2:eyJzZWxlY3RlZExpbmVDb3VudCI6ODUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc1ZGUwZjJkN2UxNDY5OWUyYTJmMWU0NTEwN2QzZmI4NzY2NmRiZTgwMzM5Mjk4ODNkNTlhZDgxM2ZiY2NiZmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFiZmE1NDhjNjZjYjk3MGE1YmFiZjc1NmQ2YWNiNWVmNzk0Y2VmOTNiMGFiNzVlYzRmNTIwZjZhY2Y2ODljN2MiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQyZmJlMzc0ZjUxMzRhODlkMzM0YTllZGFiNDgyZGMwZWZlZjZkYWQ0ZTA4MjUwMzI4MGNkNTJkZmI1Mjg4ZGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1MWU0NTU3M2U1ODRhODVmN2I0YWIwN2YwYjViMTZhODYxYTVjZTRiMGIyN2JlNWJkNWJjNjM5NTBlMTlhNzkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8a8bea70022842f090f465d20b756eb2",
+      "statement": "对外事件统一改写为请求的 turn_id 与从 1 连续递增的 sequence（忽略底层 SDK 自带的 turn_id 与不连续 sequence），保证 TurnJournal 可按序号续传与回放。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L527-L536",
+          "version": "repo-lines-v1:sha256:5260fc7572963c098c246cf59c217047a2b70d278d14e572206dce9b02b68049:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZjMTE2MWYyNDVhNzhhNmJkZjIzYzk3YTk0YmRmMGY5OGRmZWEwYTRiOGE0NTRhMDNmZWM3OWY3YTlkODY5OTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM4YTc2ZmIxZDliNDkyYTZlOThhZWM5NzBlMzVlZGYzYjUwODFjM2RlNGUzMjY0ZGZlMTYwMDQ2ZTYwNmNhMjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjczMWM3YWM3MDg3NmY1NzE1NTlmNmVmNDliMzY4NjY4YTM4MjNlZDY4NzI2ODlkMzhlYjY5Mzc3MjBjMjExOGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2ZTAzOTdhMmU3NzBlYWNhMDJhMmI5MGE4MTdhODdkYzYzN2EzMGIxMjJkYjIxYTI0Y2EzMTI1MGFlMzgxZTMifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L414-L449",
+          "version": "repo-lines-v1:sha256:0661f934e47c226872464bde41a5420843d250661c2d7df2da27cc5656d704fc:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQwYTVkNjg2MzM1MmUxYzVlY2Q3ZmI5MDZlZDhlZDQxMTk0ZWNmNTk1NmMxYmM0NjMzMDI1ZGZkZDA5MDgxNzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZmZjllZTQ5MTgyNzRjMzk4ZGNkZDFjZmVkYjNhYTZkNTk5YjMwZjA5N2JhZTIzNjMwODczNmY0ZGU2YmFmMzAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA3NGIxNDI1N2E2NmE5ZjlmMGM1YTJlNzZlODk5MjI2NDIxOTVmZmUwZGEwY2I1MmIyMzQxZTJkMDM0YmY0MTcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e8909640459b44f6b9be79eec2709c2f",
+      "statement": "失败或取消终态不会进入 checkpoint：底层给出 turn.failed / turn.cancelled 时 Runner 记账并交付事件后由 policy.resolve() 收口抛异常，manager.checkpoint 不被调用。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L550-L570",
+          "version": "repo-lines-v1:sha256:c0d282e2ccacd2a2132b6672d1d4faf7c602167c1cead776b68a4eb134af9362:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzNGM1NDNhZDI3YzMzODFhNTAzMjMxOTk2Y2Y2MjIyNjVkMWQzOTMzMzUxMGEyZGEzZjFjZDBjMTBhZTdmMDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhZDZjOGVhYTg1M2RmYjcwNzIwNTFhNWY1OTYyOWJiNzZmMDJkMTMzMDQyZjY0MTQzNDNmYTAxOWFiOGU2ZDgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg2ZjExMjkwMWZmNmM5NTQ0YmQ0MWZmYTcwZGVmY2QxZDEwNWMzNmExOGQwMjgwMThlYzhkZjFlMjU2NzIwNDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcxZWY3MWFmM2M5ODNlNTMzZTZmZDhkNWVmNDZkMThlNGJlNjkxM2QxZTNmYTUyYmVlZjEzM2ViODI4Y2M1NjQifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L329-L372",
+          "version": "repo-lines-v1:sha256:aa5ba7d76552976a8931bf1ba38e3cf69712df4943c6eaebc7e29fdcbb6e6bf5:eyJzZWxlY3RlZExpbmVDb3VudCI6NDQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhiNjFiNWE3NTgxN2QzYzI3ZmYxOGFhNDdlODk4ZDYwZmQ1NzY4NGNkOThhYzYxNDVhOThhNjkzODc1ZTcwMWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEzODJjYzlkY2JkNGJjYmYxYTllOTc0NzgyOGNhOTg4YzZjNGZhN2E5NjdlNzk2NGQ0ZGY1YzE0YzU4ZjNlOGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFiYTQwNzcwNTA0MGIwYWIwNTM3NWI3NTlhYjIzZThjZjNlOTcyNzUxMWMxZjYyYmU0ODcyYjFhY2Q4MTRjOTQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c77a66a28dfa4d3bae07aad30d24a9bd",
+      "statement": "终态交付后由 TerminalPolicy.resolve() 在 drain_timeout 内把上游流走完取回原始异常：类型与已提交终态一致就原样抛出（保留 TimeoutError / HarnessIncompleteTurnError 等原始分类），冲突则抛「与终态一致的异常」并用 __cause__ 保留原始诊断，保证调用方按异常类型判断结果时与 Journal / 指标记录一致。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L557-L562",
+          "version": "repo-lines-v1:sha256:ebb5abea48ad2045393124a2560288f3e4703a0594e21bed5abb13de83ec57f6:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjM5MWE2ZDBlYzZmN2Q0MWQxMjYyNDM3MGY4MTZlZWFhOTA1MDdlNTk5MGVjZTYzY2E1YzFhN2FhMTQyYjA2NCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjY1ZWRhYjdiNGQxNWQ5ODg4ZjNiMTc5ZTNjZjZmZjRlNmU3YjczMTA2YTQ0YmZjYzA5ODEyYzc5Njc0MDM1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZjhhZmE4OWRiM2U2YWYyNDc1Mzk4NjUxMDljZjUxMDViYTcxMzdiOTRhMDQ1ODNhZDQ5YzZjNzViYjQ3YmJlMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjE2NzdiZjk5ZDI4ZjVhODQ1NzFkNjc2ZDk3ZTllNDE3YTdiMzg3YzM1Mzg5ZDdmN2FhOGU1ZTk3MGFkMzE5NyJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/terminal.py#L188-L232",
+          "version": "repo-lines-v1:sha256:abc20991ffb3d1a49be775a227fe582c9d6b19d4f110f599b3662326385ac4e5:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImExMjEwYjA3YzJhYTE5ODQyYjBmZTAwNzZhYzFjMzUwODRlNDg0YzY4MWI4M2IxMDc1ZDJiZGM0ZmM2ZTFlYjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkZGY5MmY2ODVmZjFmNzlmYjU5ZjUwNTg2YWYxZDQxZGMwYjhjZWMyMjA4NzJjZjk1ODFjNDA3YWYxMDNlZGEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE2NTgwZDUwY2Q2OGQxYzFlMzg2OTFhM2QzMzUwNzQzNTI5NzJhMzgxYmRlNjcwYzEwYjYzNjY2NmZmNWIyNDciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRlN2U0ODhjZDFlNjE5NGZiZGI1MTY5NjJkZDVhOWUxMDg5ZWEwODhiZDE5MDRjOWNkOTk4NDQxZDMxNTU1ZTcifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L1065-L1135",
+          "version": "repo-lines-v1:sha256:aaa1bd229bd97e342e199efd97339d88bda2bb7ec0933cdac9118d187817f14c:eyJzZWxlY3RlZExpbmVDb3VudCI6NzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYzODNlMDRlN2JhNjVhNTE3ZGQwMDY3NTJhMjA4ZDhmZTI0YTIwMzZkMjdjNWUzYzUyNTkzNDVkMTBlZWQyOGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjgwMTU3NWNmZTA3NzRjOGUwZjFmYzdmYjk0ZTE0MDRjZmFkZTNhMTVkODMxYzkyZTRhZmUxMDdhOTFiNzgwZDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBmMGY3ZTI5ODgyNzJiYzM3YWUzMzRmMmE1NmVmYTI2ODQ5OWMzYTRhOTgwYTdjMDI2NTM1NzY4MTJlYWQ3M2UifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L834-L892",
+          "version": "repo-lines-v1:sha256:c83342f486547b19103c8269c6e1c76767679b61fc006d0778cbaa9766059213:eyJzZWxlY3RlZExpbmVDb3VudCI6NTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUyZjY5YWI0OTk4MmJjMDlmZmY3NDIzZmU3OTQzNDNjMmQzMzQ2MTE0ZDBmZWU0ZjE1NDllMTdhNzM4M2IzZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVjNDc2ZGFkMDdiZDM4MWQwOWMwOTNmMTA0YTU4YjJkNGM0MmQ3ZjliMzQ4MGI5YzdhNTk4OWI2Zjk1OTAzZDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZiOGU1YWIxNzMxMzA3ZDQ4YjMyZTY3MmU4MzIwYmRmY2ZiM2I0NzZkN2VkYzgwMjNjZWI2MzE5MWM0ODYzNTYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f91e6ddeb10b4c78abcc73d3985c1ec1",
+      "statement": "ConversationRunner 的构造参数 terminal_drain_grace 是终态事件交付后等待上游抛出原始异常的最长宽限秒数，缺省取 DEFAULT_DRAIN_TIMEOUT=5.0；超时则放弃 drain 并按已交付的终态事件兜底构造异常，绝不让行为异常的 SDK 把本轮挂死。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L288-L293",
+          "version": "repo-lines-v1:sha256:f6f8668aadcd365b7e00ff77533cb9d03912c69da968036f7f08fd0959b01ecf:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODVjNjE1MDkxYTJmZDZjYjYwZjk3YzAzYTI1NTY3MzQwZmQ4ZTIzYWRkZWFiMWU1OGRhM2U5MzVlODZjOWQzOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTg3N2Q2ZjllYTdiNmYyNmM2NjgxM2I5MmQxNjI2MjliYjAxMmMxY2ZlYWQ1NTI4MzQxNGQxYWE2YWEyOThhZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTk3ODkwOTllZjYyYzJhMzgyZWIwZGM4YjFjOWJmNDY2NzEzZWZhNjAyZGI5MjM5ZWNkZDNiMDBkYzUwMzk0YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMGIxZmU4OWM4ZjU0ZjQzY2M3MWVhYjlmMGUyMGYxNzIzY2M5NmFiYTI3M2FmNDlmOTQyYzAwZWNhNGQ1OWRiNSJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/terminal.py#L234-L275",
+          "version": "repo-lines-v1:sha256:735b2d629280ed0bf8f3228cba5be3c3c976c0faf6215063dfd3948410388ccb:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMxNzJiNTBmZjAzZGM0NzhiNzk4YmUxMmNhNWZhMmVmZWZmMWNmMzYwMTI0MmNhODhiOGJiMGZmOGYwODVjMDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM1ODhiMjhkNjc3MDMwMjBjZDY3YjZjYmUxZmY0M2U5OTA2YTVmOTFkNzc4MDhhMzRkMTYxYWE1YmRjYThkNDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk0MDExNmRlNzNmYmIyNWQxZWE2Y2ViOTVjZGZjZjRmMWM5NmI2NWI2MDVmMTQxNzM4YWQ2ZmFjYzE1OGQxYmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM3ZGM2MjUyODBlZjgwZDczYzg1MzUzMjIyN2Y5MDcyZWVhNjQxNDBkOTg2ZTZmZjdlYjg1NzBmMjgxYTk1ZjgifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L1181-L1219",
+          "version": "repo-lines-v1:sha256:40302ad2d9acfaed82c49f316732612614e864a122f927d1cbece4a3e517cdbe:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJjZTAwYjY3MzEyM2RiNmI1MDdkM2Y5YzRjOWFhYjk3OTY5ZmRiYjMwODM0NTQ1NWVjZDgzMTE2OTYwNjkyMzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEzZjZhYzE2MThjYzg5Yjk5NzY0ZDAzMDIwZjZkNDhjNDc4NDliYTU2M2I3NmUxNjRiMjU4YWVmYjc5YmQyNjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQxYzI2ZGRhNDNkNWVlMDVhZmExN2M1NTBiNjU3MjM5M2U2NzYyZTJkMTNmNmE0ZTBkZWY3MGUyNmQ4OGM4NGEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_197cb85a83214845b3fc2364b4ebf409",
+      "statement": "ExecutionPhase 枚举（acquire / startup / resume / skills / streaming / checkpoint / cleanup）标明失败发生的阶段并写进失败/取消终态事件的 data[\"phase\"]，让消费方能区分「模型本身执行失败」与「模型已生成完但状态保存失败」；其七个取值集合由 tests/test_public_api.py 作为对外承诺锁定。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L403-L432",
+          "version": "repo-lines-v1:sha256:f51d8b4ef491c69148a27b6fd0efd1dffc02eb54ec2533fb934a990fd0b14776:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2NjRjNDcyZmZkYTE5YTFlNDU2MzAwNmIwYmFhMTVkYWU0Yzg5NjIxYTZlNTNlZWU3OTBhZjFlMDM0MTZjMmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU1MDMyZTk2NGQwOTMyMzUxZTVkMTg1MjY5MjgxYjE3MWEzYTA5YjA4YjI4NmU2NjFlYTQ3MDMyM2M4MmViNGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNmMTZiNGY2MTYyZTJiYzc2YWEwNGIxZGE1YmQ5NmEzN2Y4Yjg3ZDRkNjY4NGIyYTQ4ZjBjZDdkOTE4MWYxZmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM1NDRhOTZlNDBiNWIyZjI3NTYzZGMwMTg1YjNkNjE2NDVlZDExZDFhZWE1ZGQwOTI2YjlhNjI5OTlhZjk4NjUifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L77-L95",
+          "version": "repo-lines-v1:sha256:0f9e6cd0d761baaa07ebf63fca867c447e315d65956876b05ab7185695161fd6:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI0Yzg0NzljNzIyZWMwZmI0YmI2OTUxYWUxMzM5YjljYjg5NjUwNjFkNmIzOTY0OTg5ODM5ODkwZTc0OWQ2ZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk1YjQ5Njc0ZDJjNjIxZDJmZjA2YWI1MDlmZGVjZTYyYjQ2OGRmMDRiMzg5OGMyNGRmOGEzODI1YjgyOGViMTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhkZGY2YWFmMWU3MDE2YjBhNjMzMzgzMTU3ZTg3NTYyZjA4NDZjNmQxNTg4Y2U0N2EzYmM5NzRjNzg2ZWI3NDUifQ"
+        },
+        {
+          "resource": "repo://tests/test_public_api.py#L155-L160",
+          "version": "repo-lines-v1:sha256:2bfe23fd388e98a2518d1ee15536b47aadc15ff43e711a67ea50d79ef733ac81:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTU4MGI0YjFjYjQ1NTZiNTRmZGEwZjQzMzZkZjJmN2M0Y2JiZWFmZDg4N2EzMWZjZGE5MDgwNjdjMDE0ZjE0MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTRjZWVlM2ZkNDZiZWI2NTUwMWIyYzU3OGRiNTgwYjYyYTBlOWVkNDFiZjZmZmYyZmIzNjJiZjk2MGYwNjc4ZiJ9"
+        },
+        {
+          "resource": "repo://tests/test_public_api.py#L57-L62",
+          "version": "repo-lines-v1:sha256:b69b382653382fec589851006ea1b6258c5918e83c92f32487247aac50fc9eb7:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTk4YmE3MGU1ZmU4MzU0MzcyOTE4YTNjOWNkZDIxMmUxMzFjNzQwYjEzMmMwNDMxY2VkODg0Y2JlNDRlZmNkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDYxYjlmMjA1YTVmMWViMDAyNDNkMDQ5YmYzYzU2MTNjNjYzMmE2NzI1NDM1MWVjNzhjMDA0NGViOGYyNmVkNSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_405beccf2e7a4e5aacd339dbe6826b32",
+      "statement": "流外阶段（acquire / resume / skills / checkpoint 等）抛出的异常会被 terminal_event_for() 补发成一条带 phase 的统一 turn.failed 终态事件并记账，随后原始异常原样抛出、不改写类型，因此 checkpoint 写入失败时调用方既看到 phase=\"checkpoint\" 的失败事件也拿到原始 OSError。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L611-L620",
+          "version": "repo-lines-v1:sha256:6a8436c95d196d124142dd1b05efadc70b2ab3162b5e2793798366f5d7954ce7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZjNmVhNjdjM2E2MThkMGNmMzEzY2M3MTliNzBiMzRmOGNlMTIwYTYxZjAyNWExYzQ1YWViMTYzYWFhZGJlMGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQwMDEwNWUwYTY4NTIxYzNkMzMyNjE1MzkwZTg1OWUzOWNmMjQxMjc0YTdkNzgxZDE5NmEzYWRhMDdiMTBmZDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFkOTQ4YTI5OGM1NmZjZWQ2ZGExZTFkYTY0NWQ0ODBjMTJjYzE0YjA1OTdhNjYzNjllZTZmMThiOTYxM2QwZmYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgxN2FhNDEyYjk4MjQwZDBlNzc1NTEzY2JkZWUyYzgyYmYwNTk1OWJjZmEwNDgxYTEwMTZhNmRhMGM0Y2I2NTAifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L700-L760",
+          "version": "repo-lines-v1:sha256:500449a901feb385404b240852eb0f653da365b1bfa47898637c64f3aeee286c:eyJzZWxlY3RlZExpbmVDb3VudCI6NjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2N2JiOTFjMmRkOTJiMDk2Yjk1NmNkYjdhYzNjYjE5OGUwYmIzOGZlYjRjMTU0ZDc1MTEyMDExMzc4NjgyN2MiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUyNDllYjVmYzYyYTNmZjdjMWUxNzBjNzU3YWMwODlkOWJiMGMxNDU0NzE2OWVjM2JmMWY1ZDBjNDUyNDlhMDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg3ZTM5MjM0ZDZjYTZlNWNkYWIwNzViMTVhZjE0OWQyMGEwNTU1ZGNjMWJjNWU0MzZiNzlkNTQxYmU4ZDYxMmMifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L373-L404",
+          "version": "repo-lines-v1:sha256:0d561d882ea47f6ba54737355245dad230f6418bcc5f1769455041f26f021b21:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxM2Q1Mzk1NmUyZDI3NGVjZTNhZTIzYzU4MTU4MmU2MWUyYWJhNjRkZmU0OTdkYzM3YTdlOWU4NTEwNGZmYzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwZDVhZDk0YWIwMDFiYTJjYzNjYzQzYmE5NWMyNTMwNzMwNDRiOWQ2NmZkYmIxZGJlNzJjMzRhNGU3N2NmMGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM3ODU2OGI2MTk1NDEwYWE2MDQ3MWNkZTVjMGQ2MWRlYzgyZGRmZWY3MDM2NzE5ZmE1MjFlNDUyZmE1MWE4OTgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_bbf8d79d285544689b4199bf1e2f833c",
+      "statement": "清理块（finally）刻意不改写 ExecutionPhase，否则 checkpoint 阶段抛出的异常会被误标成 cleanup；清理顺序是先关事件流再在 close_timeout 内关会话，清理自身异常只记日志不外抛，清理不成功（超时或关流失败）则调 pool.invalidate(owner, key) 作废槽位。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L760-L780",
+          "version": "repo-lines-v1:sha256:c91b266419d2a381038a818e2c67759e664ccca433ae091e98dd8e10c93e1434:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlmMTFlYTExZWYwMWUyZTk2OWU1ZjRjNjI3MmYzZGI2NmRlNWY4ZTU0ZDFjYWFhNGFmZWYyZDIwYmJhMmVmMjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIzZjQ2ZTQ4NGExYzViNDBkNmM1YzMyYWU0MjgwMDdhYzBiMzFlODQ5MDM0ZjNiMzU5OTMwNGE5MzMyMTZkNDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMwMDRiMTVjZDliZmNhODUxMzVjZjY1MGEzY2Y3NTkxMjU2ZjAyNDVhZjk0ZGFlMzBlZTA3NjdjYWVhMzA2NGIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_5825402f681145cbaebc93ced34774d9",
+      "statement": "runner.cancel(turn_id, owner=..., key=...) 是线程安全的「信号 + 竞速取数」机制：置位该轮专属 asyncio.Event（跨事件循环时经 loop.call_soon_threadsafe），流式阶段由 _next_cancellable 并发竞速 __anext__ 与 cancel_event.wait() 且取消优先抛内部 _UserCancelled；排队等租约阶段由 _acquire_session 同样监听取消并用 _release_acquire_task 回收可能已拿到的租约，取消排队者不影响已持有租约的轮次。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L207-L264",
+          "version": "repo-lines-v1:sha256:fc7860cc02210adaa29a9bb4a3ad8eb6ebbbea3f32ebf9988bf502411cb58e5f:eyJzZWxlY3RlZExpbmVDb3VudCI6NTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ4NWMwMjMyMGI2MDRhNWRlMjAxZmZiNGRmYTViOWY4NjE5ODEzZGJkMjA3NzM2YWExNmY4MDk1MTA2NTZlOTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFkNWY5YjY3MTU4MGM1NjQ3NmQ3NmE3MTMzNjI4OTJiNmFjMTgyZmU1NDkyMjI1YzlmYWU1NTk3ZDRmZDRiZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNiODc1YTI0ZDliMDM2OTJmYjViNDNkM2JiZGQ3ODY2MTI1MzNjMDRmNWRjYTBkYWRkZjMzYWMwMGY1NGJjZGUifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L786-L815",
+          "version": "repo-lines-v1:sha256:2627d60d91b71fb40148e7c5752958217f9fb373876da46f320a3b22066a3871:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM2Yzc1OGM1NzY0ODQzNjA0YjRiZGVkZDRlMWQzNDhlMWM4NjExNTM2OTQwYThiZjNjZDQ0NmNkMjc2NDEyMjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ1OGZjYTUxNGQ2YmIwNjI0ZGYzMjVmYWJiNWEzODg4OTkzYWRiM2FkYjIwMTU3YTBhNTk1ZjE1YTFjZTc1NjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZjNzY3MjEwYzgxYmEyZGNhMjUzMTc1MzdlNmVkNWQ5ZDViMDQ2YjdjNjVmMzk2ODgzNTZmMzk4MTRlYjllYjYifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L99-L118",
+          "version": "repo-lines-v1:sha256:2ccd43b029f18e0ef05d205f0b895aa75a2ab3a5d88744bad6f8575c1116f9e8:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBmMDg2OGQ4NjJlNTk2ZTFmYTBhMGE1ODc4YjA1MGVlYWZjNmUzNGQwZTE2MmJlMzhjNmFmM2IxY2JhY2U4ZmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkZGY2YWFmMWU3MDE2YjBhNjMzMzgzMTU3ZTg3NTYyZjA4NDZjNmQxNTg4Y2U0N2EzYmM5NzRjNzg2ZWI3NDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQxNDFjMjU4MDg4ZTdhMTNjYThhM2Q3N2U2NWU4ZWUwNTUwZTM3YzRkYzlmYjg4MWUzYjhmZGNhNGRiY2NiODEifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L637-L689",
+          "version": "repo-lines-v1:sha256:af0dc2221eeb0f32da282d8dec66bebbf42903a6b4ce3d49f21b832de63fa9d2:eyJzZWxlY3RlZExpbmVDb3VudCI6NTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwY2M5ODExOTAyOTExNmE5Njc2Zjg4MmU3MDAxYzJhN2Y3NjNkYTIwZTk3YzBjNzU2YjkxOWIwODU3NGNiZGEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU1OWIxN2E3MjczMTA3MDA5ZjRjYjRkOWNiMjlhMjkwN2I4OWRjYmUwZWY2NmEyYWVjOTJiMmE0NjczZjA2YTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFjNDljMzkwOGRjZjU1ZTA5ZDQxZGUwMjU3YWJlOWQxMWQwMThlNjFjNmY1NTYzOGNkY2M4NTRmZGQwYmNmYjAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_334e79257408412d9735a6a3faad9da2",
+      "statement": "用户主动取消的对外表现固定为：先产出 turn.cancelled（data.reason=\"user\"、data.phase 标阶段），再抛 HarnessCancelledError，且不做 checkpoint；流式阶段与排队/取租约阶段走两条不同的捕获分支但收口一致。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L666-L685",
+          "version": "repo-lines-v1:sha256:01300011c4336e2db5b76df914b0f443de5e185e9f4250246d4832f2bfb51817:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhYTkxMWYxNzk0YmUxZWZhMzIwNjNjZmFkZGJhZTExOWMzM2I0Mjg2NjYwMmZiMDU3NTY4MTRiZmIwODk3NzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEyNTNhY2I2YmViN2I1MmJjYmJkZDAyNWM5ODEzZTQxODI0ZjA2ZmEyZjBmNjhhY2RkYTZjZDRiOWQ1NzY0NDQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU5NGE4ZmRhZGNhMDJjZjlhODZjY2ExMmQ0ZWUyOTA5ODI5Y2UyMTIxM2QxOGJiMDkwZTNjMjlmMDYzODJmNTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk1MDdkNGYwYzliYzk0ZmE5ODY3MTQyZmFkMzEyNGM0Nzg5YjdlYTI2YzAzNjc3ZDdlZTljZjIzNjBhNWNhZmIifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L714-L735",
+          "version": "repo-lines-v1:sha256:ae342389b090157301b08627531f5afe1daa4435cd149e4e63ec97dd98025d67:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlOGMyMzIwYTI1ZTNjNjgzNzg4ZjRlMTFiMjI3ZmJiMGVhZTdhODUzNDE3YmE4Yzk0YTdlNmE0NmUyODg1M2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU1YzBjMGJkZjI5OGUzYjc0NzdjOGJlOGU4NzBmY2RlMDhjMjMwZGI2NDg2MmNmNGEwODVjMjdiNGQ4NjkwMzQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY3MTY3YTY2NzU3MmRhYTg3YjgwNjI5MDExMzAzYjE2ZWMzYTU3ZTI0OTdmMzA2MTYxN2UxYzUzOTNjYjdiZjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNiZThkYzM3NjdiZjY0YjNkMWZhNmMwYzdmZjIyMDU5NjcxNzEzNmRhMjE4NDk2ZmY4ZmIxZTIyNWYwZjk1MjIifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L532-L575",
+          "version": "repo-lines-v1:sha256:10eb78e6865dfc648779a02f424ac75e6b9195696de525ffd71b65b51f7d4428:eyJzZWxlY3RlZExpbmVDb3VudCI6NDQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRhMjIwYTEzNGFiMDdhNjc4NWVlOGExOTcwMWEwNzJlYzVmMTNkYzViZGVlNTkxNTAxMmZkYTZhODkwZGU2M2EiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwZDVhZDk0YWIwMDFiYTJjYzNjYzQzYmE5NWMyNTMwNzMwNDRiOWQ2NmZkYmIxZGJlNzJjMzRhNGU3N2NmMGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM4MDEwZjZkMmZiNTg3N2MyMjVhMWZkMzVjZDI4OWQ4NjkwYjE5NThlOGUzNmU5NGE2ZTEwNzI0NjJkM2EyMWUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_902cf77b0f1c4237b73041c76de29784",
+      "statement": "取消的幂等与终态保护由 terminal_recorded 一次性承诺与 detach_active() 共同实现：终态一旦记账，重复 cancel 只返回 False；收到成功终态后先 detach_active() 再落盘，因此完成后的 cancel 一律 False 且不改写 Journal。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L340-L380",
+          "version": "repo-lines-v1:sha256:14e0599d335d62d12e5761ca3fd50f17f5c912650a2b33af1974389625315ad2:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM1MWEwZGM4ZGUwMmZhYzUzZTZmYzZkMzk0YzA4ZmZlMGIzMDYwN2JhNjZiZDg4NTYxOThlZDE2NWU4N2QwYjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQwZmQyYzk5Yjg1ZDk2NzhkM2YwMTgwNDhlMzk0NTUyNTljN2I5MjMzMDVjMTFhYTYxNmQ1YWU5MjhhNTYwNTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE0ODlhNDk3ZGM2M2Y3Mjg5ZWZiZWY4NmU1MjA0MDcwZDAzYzc2ZWMzYjc2YzlkYWNlZDZmYWVhMzY5NDBkZWUifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L575-L577",
+          "version": "repo-lines-v1:sha256:7afe3de48ee7e4f93cbc1f4f62a099c14a60f9720e116cc2f88d3b52b32d564c:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTliYWU4ODJhMTlkNWYwZTdhM2IzNDAzZWVhMjFjNDYxZmFhNGNiZjI1YjIyZDA2NTQzMzc2NmQxOTA2NTU1YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDdkNjI2YTExNDk5OGY1NTRkYmM4NmEzM2MyODYzN2I2NDZlZTk4NmIxNzczMTJjOWViMDU2NjI1OTIzZDk3NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTllMDI3MDM4MmFmOWE1Y2JlMDA2ODlkNTVkNGVjMGM5ZThlNjAxMzE0NGNlYmI4MDg1MjJiMDgwNjcyYTM1MyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiY2E0NjNmZTEwMjJiYzlhYzNjZDVmYmQzNjUyYjllN2FiNGE2YjZiOWFjMTllZDM2Nzg3YjZhYTRmYjBjYjJhNSJ9"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L362-L413",
+          "version": "repo-lines-v1:sha256:50d0a51b26e3c93b32d00888aab618b6375d710b55c61d25d4fac02e68213314:eyJzZWxlY3RlZExpbmVDb3VudCI6NTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJkZTc2ZjYzMmEyOWY1OGYyYjUwOGEwZGY5OGNmZGJkMzNhYWQ4MzllNGMyMzNmZGZjZDc1OGVmNWU0YmYxZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhmZjVhNzc5M2EzNTlkNzA2YmMzNTI3MDRiYzNkMzBjMjdmYTZiMTQ0NjNjNzRkODNiMmFhYWI5YzM2MTFmNzUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJmYmNiYzg2YTE0YTI3M2I3ZWVjY2U4Yzg0YmE1ZWRjM2ViMmYxNzUzZjg1M2UyNGZkOTEyOTA2MGM5MjAyMzQifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L487-L507",
+          "version": "repo-lines-v1:sha256:ce703e0c01bfe17f382acf77e47e38077148a1f5f828de2b917c8eb1449bae6c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFiMmI5NTMzZjBlOTY3NGNmOWI3NjUwZTgwYjZiNWQ5MjJiZTlmZDc3NzE1ZWIwYzY4YWY3MjExODI4YjE0MTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE5Njk5Y2VmZGRjNTYwYjQwZTgxN2Y3MDRmY2FhMjcyNDZlMGI2NzQxYmNlNjdjZDFhYzg2MjFjNGI3YTE2MjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJkODA1MzRkNDE5ZGVhNTQzNjJjODg2OTk1MzllNjM5N2ExYzFmZWFkNzM4MzVjNGNlYzUwNWE5NmI3NzE4ODkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f7ab541f56c142b795f619593a7567ce",
+      "statement": "调用方给定的 turn_id 若在活跃表 _active 或 TurnJournal 中已存在，stream() 直接抛 DuplicateTurnError（kind=\"duplicate\"，重试无意义）；未给时生成 uuid4().hex 并循环避开冲突。该检查发生在 journal.start() 之前，Journal 侧对重复 turn_id 也不覆盖已有记录。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L325-L340",
+          "version": "repo-lines-v1:sha256:9dc41278f3e3d16b9fd2bcd19e83854b73717914a33ca83dbe74c204949d47f3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFiMjJhYzc3ZTczMWJlMDNmYmQwNTA5N2M0NWE5NmEwNmNhOTA5YTU0OWRjZWI0YmE5OTgzZTlhNDlkZjhmNTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM1MWEwZGM4ZGUwMmZhYzUzZTZmYzZkMzk0YzA4ZmZlMGIzMDYwN2JhNjZiZDg4NTYxOThlZDE2NWU4N2QwYjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRhM2EwN2I1ZjZjNTNmNGZlYTQ2MWVlNjg0OTYyOGM0MDY0NWVmOTgzNzg2YzY3MTc0MWFmZDE3NjI5MDU3MWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg3NzlmMDhlMjZlZWU1YWMyNTI5MzNjYzIyNDJmZTJhYWFlMTc1N2NmNzAxY2Q1NDcyM2YwZmZkZWVhOTIzMGMifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/errors.py#L81-L85",
+          "version": "repo-lines-v1:sha256:9354ae88c30a190ad59945877dafb66d402629b8ba32604f83946889a991a159:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODA4OWVjMzBjN2ZhMGNlNjNiZGE3MzdmMDg4M2JlNjUwOTdlZGY3ZWIxYmMzZTM2NmNlNTU4NWY0ZDBhNTA0NCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDdlYmZjMzBlNWJjZTFmMDk3NGYzNzMyOWY0MTE4MjM2ZDY1NGFjOTFhYWZlOWQzYWQ5ZjY4MzgzZTAxMzVkOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjVhOWNjMzU1YzUwNThhMDdmNzg4NTIzZGNlYWIyNTUyMGUxNDdiMWEwMDk2NGUyOTY0MDY2Yjg4OGZhM2EwYSJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/journal.py#L128-L142",
+          "version": "repo-lines-v1:sha256:ad23af6c2a55ee222f34e524ba0916c8bd7abf58800516dc6d339918021357a0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMDRmNzRmNzY3MTg5NTRkNTY1ZjAyZjM2OWU2NDU1OTlhNDdmMzQ3ODU4NTI2NzI4YWZmNDA4MGI5OTExODUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZkMDAwNzg3NWRlOGY5MmQ5MmI3ODdhMDE4YzE2YzAwMDQxOGJkNWY5NDk5MjNiOTBmNGQ2M2M3ZWMxNmQ4M2EiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc2ZDZmOGQ3YzZjODA0ZjlhYzAwMjI0YzVjYTFkMGJkYTgxN2M1N2I2ODI0OTFjYmFiYjFiMzdkZjAyMzg3ZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg4NGZhMjliOGE3NGI2OWI1MGQ2M2ZkNTQ1MDY2NWRkNGZkMDE3NjdiMzNiYTZkZGNmMzJmZDI4ZmVmOWQ2ODMifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L530-L570",
+          "version": "repo-lines-v1:sha256:0874a14b0a4693d6c91acc4967ee4f5a547243e6d1ba24cb544f08dd601c6df9:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhMDExZGM0MDI3YTVmYWZhZDljNzgyYzI2ZjYyMTVhMTk2NGM4MDg1YWM4MTZjOGU1YjdlNWYzYzc5NzM0NTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZjZTJjZDlhOWU1ODA3Y2Q5YzhlNGE3ZDYzYWU4NDIzNDU1YzhmNDg3ZjNhMmI5Yjc4ZDI5ZDRkZjkxMTMyNTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNkMmVlYTA0MTQ2NTI4NDQ3Y2VkMmE5OWQ3Y2M5NTdlMTAxZjZiYWJlNjhlZDFmODc1OTg5NmQxYzE2N2M0ZjUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_06d6544e4e9f4be0a0b5f0ee93c4f3a8",
+      "statement": "_compose_prompt 按恢复判定分两条路：续接成功时直接用 prompt 原文（原生上下文已含历史）；新建会话时按「任务上下文 → 历史回放（优先）/ 滚动摘要 → 用户原文」顺序前置注入，各段用空行连接，且滚动摘要仅在无 history、result.context 非空且 handoff_chars>0 时注入。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L895-L931",
+          "version": "repo-lines-v1:sha256:e330710155e77a6394ca964385ad01329df3a3ba8a8200ef5ec73073b53268b0:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNjJlOGY1ZDk2MTkyMzkyODdlZmYyOTYwMWEyNWZlOGU2ZjY2ZWZmZGVkM2RjYjRlOWVmMGYxNjQzZWMzZjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlhZjUyZDU0NGJiODEzZmE3YjBjZWExOTBhNjAyN2ZkZGExODFmYTljN2M2YTNlY2MzYzMzZDFjOTQyZjQxZjIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE3ZmMzNDU2NjA3ZDVlMWFiMTQ4YTA5ZjA3MDJkM2I4YjhiNTQ0NDk4OGExNTFkNDExYmJhOWMzOGNmNWRjMzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f757ee4a7b294ca89d5eabd0727cf185",
+      "statement": "滚动摘要用模块级常量 SUMMARY_PREFIX / SUMMARY_SUFFIX 包裹上一会话摘要正文，前缀明确告知模型「会话已切换到新基座或原生上下文已丢失，请据此继续，回复不要重复这些内容」。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L73-L75",
+          "version": "repo-lines-v1:sha256:c0bc5369ef864b9039ba9d142f6eeccb33070934bdc3849dc534e304c16415a4:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjk2Njc2NDBmNDdjNGRjNzBlZTNjMWNmZDFmZDgxZGIxMzMyZTVlMDQ1M2RhNzYwNzI3NDUzODJhZjc4YWFkYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYWJmNTA5YTcxNGIzODMwZTliMTdjNDFhNDk0MWM5MWM4NDUzZGYzYTI1NmNmZmQyNTY0NjAzNzE1ZmRmNzk3NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGI3YWVjYjYxNjU2MDZhNzA1NzQyMDQ0YzVmZmMxODU0YTFjMTc2MzY3ODcyZTYxZGMzM2UyZWE3NjdmYzdjNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTQ0NmFkMjc1OTFkMDFkZGEyYTU0ZTc2ZGYwNjJmNDZlZDgwODcwZTAyZWIwYzhjNzZkZWY4ZDFhYTY4ZmUyYiJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L920-L930",
+          "version": "repo-lines-v1:sha256:94ea2625afd73dbe6bfdd782aaf5f58e6f9c1df28f390997a9145ff8f3137f0e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1YjcwMDhiN2ZiYmUxYzZlYzcyZjQ5YTFlOGFlY2IwODY3MzY5YjYxYmY4NGQzZWMxNGE1OGIxMTIzNGFjYTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVkNWFmZjExMGYxZmExOTI3NjhjMTg4OTBjMGI2MzI2ZGJlNzg4ZjE5NGZiYzBlMjhkNjBjMmM3ZmM1MGQ2Y2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ0M2QwOGY0YzYyZDYwMzc3OGQxYjYzMGY3ODlmMjQwZGVhNjkwMjM0YjQ1Y2ZkMzg4MDA4ODlkNmE3OWFhOTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjlhZjUyZDU0NGJiODEzZmE3YjBjZWExOTBhNjAyN2ZkZGExODFmYTljN2M2YTNlY2MzYzMzZDFjOTQyZjQxZjIifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L246-L271",
+          "version": "repo-lines-v1:sha256:e8d63c94ce1ad8f181a1eaec8ab7d0f64f8fc4623e4ab61eafc32a360c33c993:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQyYmYyZTgzMmRjYmI2MDYxMDdjNzMwZDQ5NGM2YzkzNjUwMWI3M2ZkOThhNDc0ZjIxYjY2ZmQwMTEyZDU3NTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUxZjA5NmEwM2U5ZmNhNThmYTM2MDE2MjJjNzNjYThmYWM3ZTBlODRmZTJiMjk2MTQ2MDYzYWNkODJhYzJlNzgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY4MzcxNjljNDZiYzAyNjViM2UyNTg2YzcyNDgyYjRmOGNjMjA5ZTFjMzc0OWY2ZDM1ZjAzOGI3ODU4NDdjNjcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0bb74710b92a435eac06dbf7b80fb9d8",
+      "statement": "session.checkpointed 的 history_applied 与 history_injected 是两个独立口径：history_applied = bool(request.history) 只表示本轮带了历史回放正文，history_injected 表示这份回放是否真的拼进了本轮提示词；续接成功时不重复注入但仍回报 history_applied=True，供主机据此清除本地快照，失败时主机应保留快照重试。",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L268-L272",
+          "version": "repo-lines-v1:sha256:964ee21d5d78ba33bbc4f075b4b36d6f2dc61c84c02cf3393975f5fc27b96710:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTY5ZGIyZDAwNTMyOGViZDAzZGI5MjU0ZWExMDZmY2YzYWQwMTBiZDE4MTU2MjgzYWI4OTJjMzJlYTlmZDdkZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDZmYjhhNDU4ZDI3ZDY4Zjk3NGE2OTlhYzU2MjNlY2ViMDlkZGMzOWU5OTBiNGE5MzdlOTE2ZmI1NWY5MDI2ZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmFiNDZlNTQ1MTkwNWU2YjJkYmI4ZWIyZTM3MzJjNDAxNzNlOTVkOWU4ZjQ3OGY1ZTlhZWQxYjQyZWYwNjNiYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWI3Yjc2ODFhNjU5ZjZkZTZlMDllNjA4YTIwYTBmMjZiNzAzNjY5ODIwYjE5ZjEwODMwYjk5NDRlZWFhZmY0ZCJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L625-L645",
+          "version": "repo-lines-v1:sha256:0ea4fc271fe258fbf2e3844d864755d6ebdd67046d8869f7262f4ba6dffbffef:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM2ZmJlYjBjYjgwNWY2NDlkOWRkYTIxY2M4OWExMTlmNTU2MmIxNWVkMGY1Zjk5Yzc1MGFmNzAyMzYxNzMxNjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA5MmMzZDE3ZmI4ZDhjZTYwNWNlYzkzZmE1Njc0MDQ4MzE4MWI2Y2NjNmQ5ZWM5NTVkMTE1Yzc1ZDc1OTZlZTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc0OWQ3NDk1MDViYjRjOTUyNGQ1ZTRiY2MxY2I5MWVlZWVlMDIzODA0YzE2YzUzMzMwZDA2OTQ1MDA1YzQ0MzAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE3YjlhYjFkNzVhNTVhMjRjY2U0NzJmM2YxMzMzNzE5ZTQ1NDBlODFmNDI5ODY0ZDU5MDA3ZmUzZmUyNmQyYWUifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L895-L910",
+          "version": "repo-lines-v1:sha256:51112244c071d08a093dc937dab2f92796aaf622565ee5dee3f0856bb81ae0ce:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNjJlOGY1ZDk2MTkyMzkyODdlZmYyOTYwMWEyNWZlOGU2ZjY2ZWZmZGVkM2RjYjRlOWVmMGYxNjQzZWMzZjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwZGUyNTg3MTk2MTQ5MjYwNzFjOGZiMTlmZDg2NjE1MDU1NWYxYjAxMzU0ZjhjZDE2MDNhMTA5YTdkZGFlNDAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE3ZmMzNDU2NjA3ZDVlMWFiMTQ4YTA5ZjA3MDJkM2I4YjhiNTQ0NDk4OGExNTFkNDExYmJhOWMzOGNmNWRjMzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4MTQ0MGU5ZDllZjdlNTBhYjUwNjZiNzcxYzg0MmNjYTYxNWU0YzM4YzVjYmFjZDY1NDJhZDBiZDljYjAxMGUifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L211-L245",
+          "version": "repo-lines-v1:sha256:b3fa20c79f5e71f7604edd5da81782b403f9bf3fc88e844f6b85aa72cf82f846:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhNzZjNjFlMDEyODUwZjlkYmY2YmJjNTMyM2FhOTAzODhmYjhiMDE4MTVlZjhhMTY1YjViZTIzYjYyNDgyZjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU0MGRiNjQ4NGU2Mzk2OGFjMmFmMGM3NGU2NjI1Y2RjMzZjODM3OGQ2M2YwZjg3ZjA3ZjgwZjBkZmQ1MjNkMmIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM1YjMzMDkwOTE4OGFjZjg5YTJmOGU1MTIwNGFiYzMyOWIwZjVhOGM5ZGQ5YzRkZjRhYzdkODA0ODgwZDRmNDkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_4e0a11ac736f45ae9db51968462fac82",
+      "statement": "技能注入每轮无条件执行：先调 chat.apply_skills(list(roots))（空列表也调，用于清掉上一轮残留），再调 enforce_skill_selection(roots, keep_system_skills=...) 做逐轮开关收敛；两者失败只告警并计入 skill_apply_failures 不中断整轮，返回值非 dict 时降级成 supported=False 的报告。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L845-L900",
+          "version": "repo-lines-v1:sha256:5dec943c5113e25c08c55193f88e95f4d494530b1df98d59b76c7019dd728542:eyJzZWxlY3RlZExpbmVDb3VudCI6NTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc1ZTE1NDdkYTU3N2Q1MDJmMTAwNWU0Y2Y4MmFkZGUyYjczMTVhZDgyN2NmMWE2MDg1MDUzOTdkZGZiYjJlZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ0MzFhYmZjYmYxNTJhMzlhNDViOTIzZTQ5OTY3MGNmYzdmODU5NGY2ODMzYjk3NjM0M2I2MTViM2E2ZDhhZWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA0MmY5MDQ4ZDRlODdkOWJiODcxYTA5NjE2OTZhODBkYWZhYmVmMTQzNGI4NjE5NmYyY2E2ZTBkMzJjZjRhMWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2NzhhYTQ0NzRhZGY2MjhmZTQ3MzZlNmI2YmViMWUxZGFhNmI3OGNhMDhhMjljNmZhZjUxZDBkNWI2MjA4MTMifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L432-L454",
+          "version": "repo-lines-v1:sha256:549047b86a284a2929954478dc6501c1b459a6e0fba934638f8b070b6ead32a5:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVmMGY4YzI1MTdjZjk4ZWRlY2M5NmNmZGMzYmI0Zjk3N2VlOTEwOTdkM2ExOGIwMDliZTNjY2E4YjM3NjMyZDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdjYjFhYmRhZTQ5MmFkNDA4ZTYzMDBlNGYwNDdiNTJhNWQ0ZGJiODljNTg5NjAwMjZjOTBhMDE2MjZlYzljOGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVhZTY5ZDg3NjVmOGQ1M2MyNGI0MzkwZjUxOWE4NTBjNWUxNjlhZTczYjNiNTg4OGM4MWI3YjU5ZDRjMDIyYjcifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L690-L705",
+          "version": "repo-lines-v1:sha256:61389546fc8f4eb38e086fed34d1a49e3d99152c1e7b045999d716e62adaeb1e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRkNTBkYTgyMjA5ODczOTM0NDNhMjlhMWMxMGI5YzcwZDJiNjI4MjViNDA4YzllM2E2MjU0NmY0OGJjZDhjNjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUzODIzY2YyNjE2NWU3M2QxMGU3NTdlZTU4ZjQ5MzdmOWQ1ZDcyY2I1MWEzODZhZjM5NzU2MTFkOTUxYTJjYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI3MjRjZTM1N2UwYzRiNjg1M2Y3OGQ0ZDg5ZGM5Mjc1Nzc2ZTJiNDY5ZjI5NGU4MGMzYzc3MjVjNWUxYjFmZjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxNmZmNDQ5YmRjNTczMzYwMDgzNWFlN2ZkN2EzNWRhMmI0MjgxMDJmNjYyOWYyMzI4NzVmNjkyMTNlNmVkNjMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_82a10d32074841adae2b8448c0ae1dec",
+      "statement": "技能报告在上报前会剔除口径噪音：SDK 按 <root>/<技能>/SKILL.md 归名导致注入的根目录名（如 .skills）被算进 missing，Runner 按根目录名过滤后再报，报告口径为 {supported, requested, visible, suspended, missing, reason} 并随 session.checkpointed.data[\"skills\"] 下发。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L878-L900",
+          "version": "repo-lines-v1:sha256:8432fa2c34a2bd5d8e3fa5a80d2edf0df546ed47e0fda3667ed58705d70a0712:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk1YmQ4NGVlMDU3YzFlNGUzNDI2NjcxNTUwNDc0NmU5Y2U1YjM1OWRjODQ5NjJjOTM5ZTFkN2VhNGUwMDQ3NTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ0MzFhYmZjYmYxNTJhMzlhNDViOTIzZTQ5OTY3MGNmYzdmODU5NGY2ODMzYjk3NjM0M2I2MTViM2E2ZDhhZWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImMxNmMxNWExOWNjODNkMTZkZDkxZWQ1ZWVkODM3ZjI0NDg0MGM2MjgzZGEyZjgwOWU5YjU3YzAwYjcyMzUzZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2NzhhYTQ0NzRhZGY2MjhmZTQ3MzZlNmI2YmViMWUxZGFhNmI3OGNhMDhhMjljNmZhZjUxZDBkNWI2MjA4MTMifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L405-L431",
+          "version": "repo-lines-v1:sha256:d46137d56af13a1c848f2762e0e13f874de917d644c54147a4f5c23191f4bd5d:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRjMTViOTBiNjZiZTM2NThjZDAyNThkYjk3YTUwMzBkNzQ1YzY5OTQ5NmM4NjFjNzdiZDNlNmQxOWM5NjNjYTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVjNDMzZmNiMzkwYTE5ZjRhZDg1MmExZmY2NDRlODMwMzgyZmZhZmYwZWNlY2M4ZjUwYmI3MTc0NTRlNmViNzAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdhYTc2OTMwNTA1NTQwNmUzY2Q1NjE2MGQ1YTY1NTFlYWJkM2Q5Nzc3ZDU2ZmE3N2Y5MzZkMDFiMjFlYmUxOWEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6791bf85501d4b6983d9b778158ce9d2",
+      "statement": "runner.stats() 汇总三块并外加活跃轮次明细：metrics（ConversationMetrics.snapshot()）、pool（RuntimePool.stats(include_owners=False)，不含 owner 明细）、journal（TurnJournal.stats()），以及 turns_running 与活跃轮次的 turn_id / age_ms。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L820-L840",
+          "version": "repo-lines-v1:sha256:d5b5102dd3beab996698a1269ac85711bf3d23362e539a97c3ca3c6bcf5e1716:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwZGUyNTg3MTk2MTQ5MjYwNzFjOGZiMTlmZDg2NjE1MDU1NWYxYjAxMzU0ZjhjZDE2MDNhMTA5YTdkZGFlNDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJlNGI3MGYxOTJkMTFiYmQ4NTg5NDI0Yjk5MTQ3ODlhYmU2OTg1MDcwMDZkMzdiNjNhZjIwNDRjZDAzZGQ3MTgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA3ODIxOTMwYWVmMGIxZGZhYjMyYmY2ZmI0NDhlOGQ1YTQ1NjQxMmEyNjFjMjE4YWJjM2Q0YjIyM2JmYTUzM2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ4NDNhOTAzNjVmZDRlZjZjYmVkMGQ3NGNlNDA5OTk1NmNkZjRmYjdhMzQ1NzkwNTYzMDRhNzg3MzQxYTYzMDkifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L455-L467",
+          "version": "repo-lines-v1:sha256:3a35b0f1ca2d3bef17e55dbf90e6c570f999ef116c989d286a6a23143e1ff8ff:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkyOTExNmJkZTdiN2NiZmRiM2E4NTQ1MDhkNzQyYWY3MjkyOTJhZjBmMTFhNTYzNGMwYTJjYWUwMjk5Y2ZiODMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk0ZjU5M2EyZjE0ZTM0ZWQ2MDZmNjJjYmJiYzI2N2JjZDExNzAwNmE5NDFiZTRiNTYwNGNkNGExM2QyMmMzODgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJhNjRmZjZlMDhjZTczNjE3MTIxNzJiNGM3N2U0MjE5ZDVkYzE5YTBiYjBjZTkyZDJiMGQ3YzhkOTI5OGJmMWMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_5ec62cd02886475d963c4d15765064d5",
+      "statement": "轮次计数守恒是不变量：turns_started == turns_completed + turns_failed + turns_cancelled + turns_interrupted + turns_running；由 terminal_recorded 一次性承诺（终态一旦记账，后续提前关闭 / 外部取消 / 异常都不得改写终态）与「终态后不再接受事件」两条机制共同保证，account_failed / account_cancelled / account_interrupted 都先查该标志再累加并 journal.finish()。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L344-L380",
+          "version": "repo-lines-v1:sha256:9af1f409d6fe4f6e5b3246f7b2bef81e3835a218e95be0c8d1ce6cfb368207e8:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2OTYwNjI0M2I0YTEwY2YwZGQwNjc1YTM0OTNlOGEyOWU1MmE1MTE3MjMyMzYzNGQyNzc0NjdkYzAwNTljYmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg3NzlmMDhlMjZlZWU1YWMyNTI5MzNjYzIyNDJmZTJhYWFlMTc1N2NmNzAxY2Q1NDcyM2YwZmZkZWVhOTIzMGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE0ODlhNDk3ZGM2M2Y3Mjg5ZWZiZWY4NmU1MjA0MDcwZDAzYzc2ZWMzYjc2YzlkYWNlZDZmYWVhMzY5NDBkZWUifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L820-L828",
+          "version": "repo-lines-v1:sha256:d8043c16f1159b86d5c3c354ed6d34bdeb119ac468c50f889aa8d1b40f00929e:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTBkZTI1ODcxOTYxNDkyNjA3MWM4ZmIxOWZkODY2MTUwNTU1ZjFiMDEzNTRmOGNkMTYwM2ExMDlhN2RkYWU0MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOWFhYmU5NWQ2ZTY2NjI0YjBhODY2MzM4ZDY0NjAxN2M5NGI2YzY3ZjQ5NGJiYTBiNDk2YzAxYWEyMGEwMjliYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDc4MjE5MzBhZWYwYjFkZmFiMzJiZjZmYjQ0OGU4ZDVhNDU2NDEyYTI2MWMyMThhYmMzZDRiMjIzYmZhNTMzZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTY5YjVlYTI5NGQ4MWQxNjFjYTZhNjM3NTdkMzdkMzZlM2U0OGY1OTE5Yzk5N2Y2ZmYwM2EzOWM5YjFiZWM4MyJ9"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L571-L620",
+          "version": "repo-lines-v1:sha256:af7d3400c1e5c346e98e60577aaea67858aeb3c48c2cf4ee19f25c72ea7138f3:eyJzZWxlY3RlZExpbmVDb3VudCI6NTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYyYTA2NWJhOGJjMDhhNWEwMWZkYmQwYzk0YmI3ODE4ZjdmNGNhMGQ5ZjgzYTcxM2M0OGVhZDRhNzNhMDdiMmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxODgxZjUyOTg4MjhlYzhkMTNhZTRhMTI3ZmUwZDkxYjlkZTliYjIxMzU2N2U5ZDA4OGUyODI1ZTAzNmQxMDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFkODFhNzkyYTAxNTI2MjY1ZTMyMjk0MGNjYmRhOGJmMzIwYTEwMzI0YjYzMDBmZDc5MWRlZTg2ODY2NjU3ODkifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L979-L1028",
+          "version": "repo-lines-v1:sha256:41d8946a5e67b80bc9c557cd7d7134dbf8378ce40d1751f722dcd466f2c04d54:eyJzZWxlY3RlZExpbmVDb3VudCI6NTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRlNzczOTkxMTY2NGI3YzU1YzA0NTZlM2E4ODY1ZmU0NjViMjFiNjIxMDhiNGZlNzJkMDFkYWMwZjk0MWQ3MTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZjZTJjZDlhOWU1ODA3Y2Q5YzhlNGE3ZDYzYWU4NDIzNDU1YzhmNDg3ZjNhMmI5Yjc4ZDI5ZDRkZjkxMTMyNTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRiZjZiZDA5M2QzNWEwODg1Y2Y1ODc0MjYwYTZlZjRiNWZkMWZhNjUzNTEwMzkzNzVkYTdmYTlhYjVmZTJiYmQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d5fe25fee72d45579ec8f905d1507601",
+      "statement": "ConversationMetrics 提供首 token 与整轮耗时口径：first_token_ms 取首个 text.delta 到达时刻（用于 avg/max_first_token_ms），整轮 elapsed_ms 计入 turn_ms_total / turn_ms_max，avg_turn_ms 按 turns_completed 归一；resume_rate 与 resume_reasons 反映恢复成功率与新建原因分类（按 reason 冒号前标签聚合）。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L139-L180",
+          "version": "repo-lines-v1:sha256:aa8798998ccf2c7864aee687f08aeb64917f2bf26f1198f332a5514d8f4269b1:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgwY2MyZjk4MDRmNzE2NDM5NDNhMWU3ZThhMDFiMmUxY2NkYzU5ZGYxYjA1ZDg2MjY4ZTJmOGZjNTYzODk0NTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgxYmYxYjJhMmVkNTEyNGI3MmU0MTk4YTJmYjI5OTVhYmY1MjMyMzJmNmQxODkxNWI5YTE3NjQyOTc5OTg0OWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjljOWNjNmVkNjQ3ZTlhODlhNzk1ZDU4YzdhYTg2MjIyMGZiMGJiNWMzZDlkZTdiMjIxNDc0NGYwOGIyNzMwNWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY3MjNhNzRiY2U3NmEyZWQzNGEyMThmYzhmMTJkODYzZGU1OTEwZDk2YTBjMjhiZTBhNDEzN2VlNzM1YzNhMjgifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L507-L525",
+          "version": "repo-lines-v1:sha256:a525cb21fb733b45b8523b15a6db809c455c5145486fc83a19889f3fc7680038:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVlNzg5MDIwZjQzN2U4Y2E2YmQxNGYxZTBmZjc2ODlmMTM1ZjMyNzllYzNkMjI5NDA0ZGEwMGM3MjZhZjQ2ODkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM1NjMyYzQ3NjAzMzdiMTJjNjMyMWE3MmNmYjFlNjZjZTUxY2NhMmNmNjE3NjQxZjI3YjkxZGZlYjNkMGY1YjkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwNDU1MmMxMWQ1MjE2NDUxMDNmN2M1MWI3ZWQzYTBjNmMyZDEyMzAwZjhhNzRkZTE1ZGQ0N2E4ZjczMDFkMjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY2ODQ1NzY4MzQ5ZjJjOTdlMTljN2NkOGFhNDMwM2Q4ZTlmOTkzNDE1N2FiMjI3MmUzNzg0Nzg5NTI3OGJjZDIifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L660-L680",
+          "version": "repo-lines-v1:sha256:28ee4652b1c740910148845a053a6878cc07c48425a9015cac2976d81dc95fab:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA1ODYzMmQ2ZDQ5MmM1ODU1MGM1NTU0Njk1MGQ0OTVjNDlhMGViNWQ0OTU2MzNjZDhlN2E1MTkxNTM5NWExMDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5OWQ4OTRlNjg4YTdhYTU4M2YyM2U1NWY1ZTc3NDEyZmEzMDlmOWQwZjE2NTJmOTQ4ZTVlYjY5NTAxMmQ2NGIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEzNzE5ZDg3NTZmYTgyMDUwNjhmYzc4ZWRiZGRiMzdmZTJiZThkNzY5NGE5YzA2MTNkNWU3Y2M5NTg5YjMzZTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI2ZDVmZTM5NTljOWFkODY1NzY5NzI0YjE3YmQzNWQ1N2FiYzQxOThlZTU5Y2RlOGRlZGZiNjI3MDA4YWFjYTkifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L842-L850",
+          "version": "repo-lines-v1:sha256:ba8ed33c1874a2ebd04b990243545637b2c03253b20475ccff5e0ead60697209:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTUwMzJlOTY0ZDA5MzIzNTFlNWQxODUyNjkyODFiMTcxYTNhMDliMDhiMjg2ZTY2MWVhNDcwMzIzYzgyZWI0ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzU0ZWZiMjE2NTVjYjY0NDFlYjM1NGZmNGUxYzVhODE4NjRmOGU0NGYwMjVkYmRlZTQ5ODAwZjk5MzJhMTI3YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDkyOTdkY2E2NjExM2M4Y2NkODc4MDg0NjI4ZTdmZTExZjRjOGYxNmFmMjE0MTZkNzUxY2JlMjAwNTk4YTgzYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDllNDc5OGMyY2I5NTE0MzEyNzhiZDNjZThlZmQ2MTM3M2NmOGI4ODgwN2ViZjZkNTg2YTUyMzZiMzg3MjRlOSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_38a0721545f2400f91438283e259fb8c",
+      "statement": "消费方提前关闭的分路记账：GeneratorExit 走 account_interrupted（Journal 记 interrupted，且不向已关闭的消费方发事件），asyncio.CancelledError 只记账不 yield；若终态已承诺（例如已交出 session.checkpointed）则 aclose() 不改写终态，仍记 completed 且会话与事件流都已显式关闭。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L736-L752",
+          "version": "repo-lines-v1:sha256:b709091d817fedec4d9f22aa5bac73f61eb5ce6b3b04ca53b551b7c17158b767:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUxNTBmOTg1YzBiMzJhZTJkOWE4MDk1YTM3OTM5ZDRjNzk0NmM2Yjk0MzEwNDllOGYwNjliN2Q3MjFkY2UyYWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhjYzIyYmY2NDZhN2FiZDY4OTE2OWUwYzI1Yzc2MDdlNzg3MTQyMTkzOWVkMGQ0ZjYzYTI2YzY4MWU3YmY1MzMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY4NGZjMzhiNGYyNjJmYjQ2YWI5MTRkMjhiZTkzMTcyNzgzMzVjZjZmMGU3MjYxYmNlODYzZTk3ZmI2MjFiOWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA0MzU2NDlkMzc1NmJjZmEyNTliMTY2MTFlNGE0N2I3OWZjODdmZWM4MGE3MDA0MGUzN2UzMjkyNjJkNzMzZmUifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L475-L531",
+          "version": "repo-lines-v1:sha256:5d0fe052828f68000f93b8e00e0955aea21b5aa515de94e6458c01a3cbd57007:eyJzZWxlY3RlZExpbmVDb3VudCI6NTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU4ZWY2YmU1NThkYzgzODU5ZDdiM2JiYTQ2NjYzYmNmOTVkYTUzYWE0Y2FjODM0NzFmMTczM2RiMjExMDc3N2YiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ0NzYzY2FjOTcyOTU0ODc2YTdmMjgxMTAwZGQxYTEwNmUzZWE2MDJiYWNmMzllYzgxNTdkY2NmYmZkYjAyZTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZiZDE4MDRlZTk3Mjc1MjZkYjE0ODU5Y2M4NmQ4NDAzN2FhMDBjOTA3ZjhhMTQzZDk4ZDExZmQ0YjgzNTJhMTQifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L955-L978",
+          "version": "repo-lines-v1:sha256:d71c6a2e48364faaa5638f7ba911cf72a0c260f7270c51beea965643a2d65784:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ3NTNmYTA0ZjRmYTgzZDU4YzRmNmE1ZTVlMDJkY2VkMWZlYzdjMDkxMmYyNmYwMmMwZmIwYzM2NzZiNzk1NTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzOTM0MGIxMjFjMGUzMDZhNWFjZjg3MDkzM2U1N2RkN2U5YzQzZjI5ZTk0OGJkZjViYzA0Y2MzZWNlM2MxMWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZmMmNlODJmZTk1ODUyNDg0OWRiN2FjNGYyNjQ4Y2FjNGQ2NDE5ODk3ZDkyNjRkNDUxMTc3MjA0ZTVhZGU2MTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c0a0cc4f600b4cddb390a4384fa23d0e",
+      "statement": "ConversationRunner 把每条对外事件在交出前写入 TurnJournal（record → journal.append），轮次开始时 journal.start、终态时 journal.finish，因此 turn_events(turn_id, after_seq=...) 能回放完整事件序列（含 session.checkpointed 与最终 turn.completed）。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L360-L365",
+          "version": "repo-lines-v1:sha256:1df13f3227b367f3693696c3b76721b5886fec23a0cfe1817d3e007b8d9afc4b:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTFjZjJkNGY2M2YxODQ5OGFmODMxNDJiODQ5MzFkZWRkNmM3NTRjMTg4MGQzYmFhN2E0YjVlMDA2MWU5MDAyZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDFlOWE2NThjMGIxZjI3NTUxNDIxOWU3NWU2MTE0Y2YzNzQ3YTdmNWQ1MWQ5MmM2ODIxMGZlZjZmZmE4ODU3ZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGRhNDk5ZTMzZGUzZTFmNDk1OThlNGViNWZjNTA3ZjYzOTY4MDZlN2Y5ZTM4MTcwNDBjMzdkNmM2Yzg0Y2MxMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMWRiNjBiNDZlYWVhNGE0YjczYzgyMjVlYmFlNjdhOGExMWY1YTVmNzc1MzFkNTAzY2MzNGE3ODAyOWZjZWFiYyJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L645-L665",
+          "version": "repo-lines-v1:sha256:6339b928100a66cf0dc0d08df790f7653f4cc79b22f0cf80d809a06161721df6:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA5MmMzZDE3ZmI4ZDhjZTYwNWNlYzkzZmE1Njc0MDQ4MzE4MWI2Y2NjNmQ5ZWM5NTVkMTE1Yzc1ZDc1OTZlZTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU3ZGYzMTNiZWRkNzdlODNkZWQ0YzhiNzc4ZGE1ZWJjNTI3ODZmMmUwYjFkZWFmOTczODI2NjkyNGUxYzdmZjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY1NGI4MDY5NWQ0ZGJhZGMxMTBjMmY2YTlhYTJjMzhlNGY5NjM0NzJmMjJmZWZhM2Q1N2QzNTVkMWI2ODQyMWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAwOTA4NmY3ZTc2NGNkNWY0MWY0MmJiOGIwNGRiYTRhN2YzMGUzOTFkNDk3NDc4MjM1MTlmODQ1MWY1OTg4YTEifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L615-L636",
+          "version": "repo-lines-v1:sha256:711d105519cad2a9d6473db0751054ed2053bec07b6803edd425e297d6a1a53c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY4NGQ2OGZhNmI5Y2JkMWNlYTY5M2U1MWRiZWJkNDExODlhZmM3ZGY5ODJkZDM3ZDE3YTI5ZmIyNDNhZDU0OTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ4MDUxZjhiNTQ3YjUxMjM0ZDdhM2JlMGVhMzJlNzdjM2NiMDYxNzk2OWI5MDY0OTY0M2Q3MGUxZGM2NDMwMjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY5OTA5YzYxYmY2MjJmYzY1OTEzOWJlMzNiNTU1YTA3OGUzYTAzMDYxYzYxNTI0ODNjMTdlODhlNzFhZjBlYzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6801a5afb42149a8aedbbdcd2bd578d1",
+      "statement": "滚动摘要的落盘口径：handoff_chars>0 时用 append_turn() 生成新摘要，续接时在 result.context 上累加，新建会话且本轮带完整历史回放时摘要从本轮重新起算（不把回放再抄一遍）；handoff_chars=0 则传空串顺带清空旧摘要。回复正文在终态事件不带 text 时用累计 delta 兜底回填，避免写入空回复。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L577-L605",
+          "version": "repo-lines-v1:sha256:7a71b30c270a4295b4f082d7cb30268507c60121aa60abd165f1a1c1edbe9423:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ3ZDYyNmExMTQ5OThmNTU0ZGJjODZhMzNjMjg2MzdiNjQ2ZWU5ODZiMTc3MzEyYzllYjA1NjYyNTkyM2Q5NzciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM5Y2RjNjY4ZTgxZjJlZmVkNDUyYjgxOTYzZjkyZmU1YzZkYTNjZWMyODc2ZjBmZTE1MDQ5YTUxNmY3ZDEzYzYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlkYWFkODU5MDNkNmMyNTljNTZjOWVmY2U3YjRjNjdiMTJmNzYxNmZkODg1ZjcyNjc4ZjBhMTdlN2EyYmJmNDgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFjODI5YzU2ZjQxNTVkYTMyMzExNzkwZjYzMGZhNDNlNTlhMjhhMzJlOWMzMjdlOGNmZmY5MDQwZDJlNzE4OGIifQ"
+        },
+        {
+          "resource": "repo://tests/test_conversation.py#L272-L298",
+          "version": "repo-lines-v1:sha256:e65450549a85fb4d863682f5678491bba2cf89e1654665c76cdcd1d3c133cf61:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkwNDcyNTlhZmUzZmEyYWRjZGM5MDgyM2YzZGQ0NmMxM2JkNjdmZTE2MzBhMDA1MzJlZGI0OWRkYzJkZDA5ZGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJjOTY3MzZlOWMyZjE2YjM3ZTc1MTQ5ZGJiMDhhMDEyMmEwYzYwZTVmMjlhYTBkNWQ3M2Y5MzUyODVhNTQzYTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU3Yzk4NzRlNWJiNGFlODNhMTc0MWUxMzE1MzhkNWFkYzk1N2YyM2UyNTM0MTc0MjExZGEyM2M2MDhkMTEyOGUifQ"
+        },
+        {
+          "resource": "repo://tests/test_fault_matrix.py#L450-L486",
+          "version": "repo-lines-v1:sha256:f9e585f3715e1edc9826ebc38a3a533b814fcfb608cea9c213d2bf10fbc65820:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMzc4ZGEwNTI0ODk0MDc2MTc0YTIxMzRhODgxMDBiMmY1NDY0NGU5YTQ5NzNkYjUxZjEzNGEzYzZmMGNkYmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyZjY1YjVkZTc3Yzg5MGQzZDE3YzE2YzZjMmEzYjM5YjEwM2RmNGFiOGNmYjgxYjVjMDg4Zjc1ZmE4NjEwMDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk2YTU4NmVkNzFiYjk4NDkyNmJlM2FhMGQwNTdmM2E3NDY5NTFjY2ZmOTkyNzc2OThkMThhMjcwMGJjYmVkY2YifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d1b6fc33c780437fac7fcfb72f8c1ef6",
+      "statement": "ConversationRunner 的 sweep_idle 默认为 True，每轮开始前顺带调一次 pool.release_idle()，失败只告警不影响本轮；config_fp 缺省时由 config_fingerprint(config) 计算。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/config.py#L32-L41",
+          "version": "repo-lines-v1:sha256:70f9e144eef7ac2d6ae3680572844744d3b55af1871b27c93e73224a267ddb1c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM0M2ZhMTQyM2I0NmIwNTdkNzI0OGRhOWM5YjVjNTVjMjA0ZGQyYWRkZDFjMjE4MDcyZTQ0Y2Y2NjA5M2ZlMDQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk0MGNhODYwZTgxYmRkOTFiMWEyYWFmNTBiNWFjYTY5NTU1MTk0Yjg1ZWZiNjM0N2NjMzk1MTM5MjljNTE5YzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L274-L286",
+          "version": "repo-lines-v1:sha256:2d2b0f49971a604240e6f371d72c6f8ab88556a1c93cd283b98169686cb22368:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhODAyZTdkNTQxOWEwNWZmNjZmODEzYmYyMTlmNzFkYjA3ZmIyODBkYTc0MzQ5YzZlYzc3MGIwM2EwMzg2MzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlhMTE4M2UyNTBkNjliZWY4ZDc1NGZiZjI4ZTM3ODY1YTdkZmY5ZDBiMjgwYjZkM2MwNDlmOTM3MjNiMGQyZTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjAxZGYxYzczMmZmNmQ2ZmUxOGFhZjk0MWJmN2YxMGVhM2VhOGIzMzdkOWIxYWM4YTVhZmE1ZDdjNmQ2Y2Y1N2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM4MzFmNTc0MWI0M2FlMGU3MjM4Nzg4MTVmYjhhNDRhMDFmMTY3Y2UxZDE1YTZkNmNlZjE4NzY3NmMwNjJiNjYifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L434-L441",
+          "version": "repo-lines-v1:sha256:76da54433f3c4b9851d6d18892cfd30a1fed30906589197874448896c61c8ff0:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjU2OWNiMDkyODBlZTA3ODE5NDVlNDhkNDA0MWJkMmRmYWFlNjkxYWQyZWFiZjVkM2NiYTA4NDZjNzIxNmNhYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWE2Zjc5YjA4ZjQyMGVmMTEyZDhlYzUyOTgwN2YyYWNjMmQ0YjI5YjAzOTRhYjAyNzQxMGQwZmNkNTUyNjU1NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNzJhYTQ2MTY4YTBmYTZmNzk4YWIwMGE0Y2RlMTY4NzUwYzBiNTJjMmM3ZDc3OTMzZDdiNWQ1NWE4ZmQxZTE3NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmZlYWNjYTgzOTIyNWE0YTI4ZjZiMjYyYjc5YTNmMjdmZjBmZmRlMDBjNjYyNzJiNWNkN2FhYjJjMmU3OWI2MiJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-16T16:17:32.625Z"
+  }
+}
