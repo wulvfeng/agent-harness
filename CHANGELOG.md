@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.1 (2026-12-17)
+
+1.0.0 发布后自查发现的缺陷修复，公共 API 与承诺范围不变。
+
+### 修复
+
+- **`TerminalPolicy.resolve()` 外部取消时漏掉显式关闭**：`_drain` 在外部任务
+  取消时直接抛 `CancelledError`，`close()` 不在 `finally` 里就被跳过，上游
+  生成器的 `finally`（释放锁 / 后台任务 / SDK 资源）只能等 GC——与 1.0 承诺的
+  「显式关闭上游流」相悖。改为 `try/finally` 保证一定关闭。
+- **`TerminalStream` 在 `GeneratorExit` 期间可能再抛新异常**：所在异步生成器被
+  关闭时若终态是失败/取消，`__aexit__` 会走 `resolve()` 抛异常，导致
+  "async generator ignored GeneratorExit"。改为 `exc_type is not None` 一律只
+  关闭、不抛。
+- **契约测试遇终态后阻塞的后端会挂死**：`test_at_most_one_terminal_event` /
+  `test_events_follow_protocol` / `test_strict_contract_rejects_missing_terminal`
+  直读原始流且无超时。新增 `raw_stream_timeout`（默认 30s）与
+  `_with_raw_timeout()`，阻塞后端现在**快速失败**并给出明确原因。
+- **契约自测存在假绿灯**：`_problems()` 只取用例名，断言 `any("xxx" in p)` 会
+  因「因别的原因失败」而误判通过。改为带上完整失败原因，并把阻塞用例的断言
+  收紧到「必须是超时原因」。
+- **`test_early_exit_closes_upstream` 形同虚设**：原来只验证再 `aclose()` 不抛
+  异常。改为断言异步生成器的 `ag_frame is None`（真正被关闭）。
+- 清理 `conversation.py` 中已不再使用的 `HarnessTurnFailedError` 导入。
+
+### 测试
+
+296 → 300 全过（新增：外部取消时仍显式关闭上游、`GeneratorExit` 不再抛新异常、
+阻塞后端快速失败、提前退出关闭断言）。
+
 ## 1.0.0 (2026-12-17)
 
 首个稳定版。**自本版起公共 API 纳入兼容性承诺**：同一主版本内不破坏签名与已

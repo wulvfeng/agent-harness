@@ -9,6 +9,7 @@ usage 不可解析 / 无 cancel）应当被对应用例抓出来。
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from typing import Any
 
@@ -124,6 +125,17 @@ class _NoCancelSession(_CompliantSession):
             self.stream_closed = True
 
 
+class _BlockingAfterTerminalSession(_CompliantSession):
+    """终态后阻塞：契约测试必须**快速失败**而不是挂死。"""
+
+    async def stream_events(self, prompt: str, **kwargs: Any):
+        try:
+            yield _ev(EventType.TURN_COMPLETED, 1, text="a", status="completed")
+            await asyncio.sleep(3600)
+        finally:
+            self.stream_closed = True
+
+
 # ---- 动态构造契约子类 ---------------------------------------------------
 
 
@@ -148,7 +160,8 @@ def _run(case: type) -> unittest.TestResult:
 
 
 def _problems(result: unittest.TestResult) -> list[str]:
-    return [str(t) for t, _ in result.failures + result.errors]
+    """用例名 + 完整失败原因（只匹配用例名会掩盖「因别的原因失败」的假绿灯）。"""
+    return [f"{t}\n{tb}" for t, tb in result.failures + result.errors]
 
 
 class BackendContractSelfTests(unittest.TestCase):
@@ -190,6 +203,36 @@ class BackendContractSelfTests(unittest.TestCase):
         self.assertTrue(
             any("cancel_is_available" in p for p in _problems(result)),
             f"缺少 cancel 必须被抓出: {_problems(result)}",
+        )
+
+    def test_blocking_after_terminal_fails_fast(self) -> None:
+        """终态后阻塞的后端：契约用例必须快速失败，绝不能把测试挂死。"""
+        import time
+
+        case = _make_contract(
+            _BlockingAfterTerminalSession, name="blocking", raw_stream_timeout=0.3,
+        )
+        started = time.monotonic()
+        result = _run(case)
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 10.0, f"契约测试挂住了（耗时 {elapsed:.1f}s）")
+        problems = _problems(result)
+        # 必须是因为「超时未结束」失败，而不是别的原因为真
+        self.assertTrue(
+            any("未结束" in p for p in problems),
+            f"终态后阻塞必须以超时原因被抓出: {problems}",
+        )
+        self.assertTrue(
+            any("at_most_one_terminal" in p for p in problems),
+            f"应由直读原始流的用例抓出: {problems}",
+        )
+
+    def test_early_exit_close_is_enforced(self) -> None:
+        """提前退出必须显式关闭上游（契约用例断言 ag_frame 为 None）。"""
+        result = _run(_make_contract(_CompliantSession, name="close-check"))
+        self.assertEqual(
+            [p for p in _problems(result) if "early_exit" in p], [],
+            f"合规后端的提前退出用例不应失败: {_problems(result)}",
         )
 
     def test_create_backend_must_be_implemented(self) -> None:

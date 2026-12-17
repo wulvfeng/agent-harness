@@ -202,8 +202,14 @@ class TerminalPolicy:
             await self.close(stream_iter)
             return None
 
-        upstream = await self._drain(stream_iter)
-        await self.close(stream_iter)
+        upstream: BaseException | None = None
+        try:
+            upstream = await self._drain(stream_iter)
+        finally:
+            # 必须放在 finally：外部任务在 drain 期间取消时 _drain 会直接抛
+            # CancelledError，若不兜住就会跳过关闭——上游生成器的 finally（释放
+            # 锁 / 后台任务 / SDK 资源）只能等 GC，时机不可控。
+            await self.close(stream_iter)
         if upstream is None:
             # 上游没有抛（行为异常的 SDK）：按已交付的终态兜底构造。
             return expected
@@ -296,8 +302,10 @@ class TerminalStream:
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
-        if exc_type is not None and not issubclass(exc_type, GeneratorExit):
-            # 消费方自己抛了异常：只负责关闭，不覆盖原异常。
+        if exc_type is not None:
+            # 消费方自己抛了异常，或所在的异步生成器被关闭（GeneratorExit）：
+            # 只负责显式关闭，不覆盖原异常，也**不在 GeneratorExit 处理期间再抛
+            # 新异常**（那会让生成器报 "ignored GeneratorExit"）。
             await self._policy.close(self._it)
             return False
         if not self._policy.settled and not self._exhausted:

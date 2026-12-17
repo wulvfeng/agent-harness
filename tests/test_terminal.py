@@ -171,6 +171,24 @@ class TerminalPolicyTests(unittest.IsolatedAsyncioTestCase):
         await policy.close(stream)
         self.assertTrue(stream.closed)
 
+    async def test_resolve_closes_upstream_on_external_cancellation(self) -> None:
+        """外部任务在 drain 期间取消：上游流仍必须被显式关闭。
+
+        回归：_drain 被取消时直接抛 CancelledError，若 close() 不在 finally 里
+        就会跳过，上游生成器的 finally（释放锁 / 后台任务 / SDK 资源）只能等 GC。
+        """
+        policy = TerminalPolicy(drain_timeout=30.0)
+        stream = _Scripted([_ev(EventType.TURN_FAILED, error="boom")], tail="block")
+        policy.accept(await stream.__anext__())
+
+        task = asyncio.ensure_future(policy.resolve(stream))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+        self.assertTrue(stream.closed, "外部取消后上游流未被显式关闭")
+
 
 class TerminalStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_stops_at_first_terminal_and_closes(self) -> None:
@@ -211,6 +229,20 @@ class TerminalStreamTests(unittest.IsolatedAsyncioTestCase):
                 async for event in events:
                     raise ValueError("consumer boom")
         self.assertTrue(stream.closed)
+
+    async def test_generator_exit_does_not_raise_new_exception(self) -> None:
+        """所在异步生成器被关闭时：只关闭上游，不得在 GeneratorExit 期间再抛。"""
+        stream = _Scripted([_ev(EventType.TURN_FAILED, error="boom")], tail="block")
+
+        async def gen():
+            async with TerminalStream(stream, drain_timeout=30.0) as events:
+                async for event in events:
+                    yield event
+
+        agen = gen()
+        await agen.__anext__()
+        await agen.aclose()  # 不得抛 "async generator ignored GeneratorExit"
+        self.assertTrue(stream.closed, "GeneratorExit 后上游流未被显式关闭")
 
 
 if __name__ == "__main__":

@@ -51,7 +51,6 @@ from .errors import (
     DuplicateTurnError,
     HarnessCancelledError,
     HarnessIncompleteTurnError,
-    HarnessTurnFailedError,
 )
 from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext, append_turn

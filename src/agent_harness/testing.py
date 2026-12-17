@@ -37,6 +37,8 @@ usage 解析不出来）。
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import unittest
 from typing import Any
 
@@ -67,6 +69,8 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         prompt: 契约测试用的提示词。**要求后端能对它正常完成一轮**，
             不需要特定输出内容——契约只校验协议，不校验模型输出。
         session_kwargs: 传给 ``backend.session(**session_kwargs)`` 的参数。
+        raw_stream_timeout: 直读原始事件流的超时（秒）。终态后阻塞的后端会让
+            契约测试**快速失败**而不是挂死。
         check_ask: 是否额外校验 ``AgentSession.ask()``（会多一次真实调用，
             默认关闭）。
         check_cancel: 是否校验 ``cancel()`` 存在且可调用（默认开启）。
@@ -75,6 +79,7 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
     backend_name: str = "custom"
     prompt: str = "Reply with exactly one word: pong"
     session_kwargs: dict[str, Any] = {}
+    raw_stream_timeout: float = 30.0
     check_ask: bool = False
     check_cancel: bool = True
 
@@ -117,6 +122,16 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
             return method(self.prompt)
         return iter_session_events(chat, self.prompt, backend=self.backend_name)
 
+    async def _with_raw_timeout(self, coro: Any, what: str) -> None:
+        """给直读原始流加超时：终态后阻塞的后端应**快速失败**而不是挂死。"""
+        try:
+            await asyncio.wait_for(coro, timeout=self.raw_stream_timeout)
+        except asyncio.TimeoutError:
+            self.fail(
+                f"{what}超过 {self.raw_stream_timeout}s 未结束——"
+                "后端可能在终态事件之后阻塞（应显式结束或关闭流）"
+            )
+
     # ---- 运行时 --------------------------------------------------------
 
     async def test_runtime_starts_and_closes(self) -> None:
@@ -138,29 +153,38 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         chat = await self._open_session()
         last_seq = 0
         count = 0
-        async for ev in self._raw_stream(chat):
-            count += 1
-            self.assertIsInstance(ev, AgentEvent, "事件必须是 AgentEvent")
-            self.assertIsInstance(
-                ev.type, EventType, f"事件类型非法: {ev.type!r}",
-            )
-            self.assertIsInstance(ev.sequence, int, "sequence 必须是 int")
-            if ev.sequence > 0:
-                self.assertGreater(
-                    ev.sequence, last_seq,
-                    f"sequence 必须递增: {last_seq} -> {ev.sequence}",
+
+        async def _read() -> None:
+            nonlocal last_seq, count
+            async for ev in self._raw_stream(chat):
+                count += 1
+                self.assertIsInstance(ev, AgentEvent, "事件必须是 AgentEvent")
+                self.assertIsInstance(
+                    ev.type, EventType, f"事件类型非法: {ev.type!r}",
                 )
-                last_seq = ev.sequence
-            self.assertIsInstance(ev.data, dict, "data 必须是 dict")
+                self.assertIsInstance(ev.sequence, int, "sequence 必须是 int")
+                if ev.sequence > 0:
+                    self.assertGreater(
+                        ev.sequence, last_seq,
+                        f"sequence 必须递增: {last_seq} -> {ev.sequence}",
+                    )
+                    last_seq = ev.sequence
+                self.assertIsInstance(ev.data, dict, "data 必须是 dict")
+
+        await self._with_raw_timeout(_read(), "读取原始事件流")
         self.assertGreater(count, 0, "事件流不能为空")
 
     async def test_at_most_one_terminal_event(self) -> None:
         """原始流至多一个终态事件——多终态会让「首个终态生效」之外的语义歧义。"""
         chat = await self._open_session()
         terminals: list[EventType] = []
-        async for ev in self._raw_stream(chat):
-            if ev.type in TERMINAL_EVENT_TYPES:
-                terminals.append(ev.type)
+
+        async def _read() -> None:
+            async for ev in self._raw_stream(chat):
+                if ev.type in TERMINAL_EVENT_TYPES:
+                    terminals.append(ev.type)
+
+        await self._with_raw_timeout(_read(), "读取原始事件流")
         self.assertLessEqual(
             len(terminals), 1,
             f"原始流出现了多个终态事件: {[t.value for t in terminals]}",
@@ -170,12 +194,19 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         """strict 契约下：要么正常完成，要么抛 HarnessError，不能静默无终态。"""
         chat = await self._open_session()
         seen_terminal = False
-        try:
+
+        async def _read() -> None:
+            nonlocal seen_terminal
             async for ev in iter_session_events(
                 chat, self.prompt, backend=self.backend_name, strict=True,
             ):
                 if ev.type in TERMINAL_EVENT_TYPES:
                     seen_terminal = True
+
+        try:
+            await self._with_raw_timeout(_read(), "strict 契约读取事件流")
+        except AssertionError:
+            raise  # 超时等断言失败直接上抛，不被下面的分支吞掉
         except Exception as exc:  # noqa: BLE001 - 契约允许抛 HarnessError 子类
             self.assertTrue(
                 seen_terminal or type(exc).__name__.startswith("Harness"),
@@ -201,16 +232,18 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
     # ---- 资源 ----------------------------------------------------------
 
     async def test_early_exit_closes_upstream(self) -> None:
-        """消费方提前退出后，上游流必须被显式关闭（不依赖 GC）。"""
+        """消费方提前退出后，上游流必须被**显式**关闭（不依赖 GC 时机）。"""
         chat = await self._open_session()
         stream = self._raw_stream(chat)
         async with TerminalStream(stream, drain_timeout=1.0) as events:
             async for _event in events:
                 break
-        aclose = getattr(stream, "aclose", None)
-        if callable(aclose):
-            # 已关闭的生成器再 aclose 是空操作；这里只验证不抛异常。
-            await aclose()
+        # 异步生成器被 aclose() 后 ag_frame 变 None；未被关闭则仍持有栈帧。
+        if inspect.isasyncgen(stream):
+            self.assertIsNone(
+                getattr(stream, "ag_frame", None),
+                "上游生成器未被显式关闭（清理时机将取决于 GC）",
+            )
 
     # ---- 用量 / 工具 ---------------------------------------------------
 
