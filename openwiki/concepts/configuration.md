@@ -4,16 +4,10 @@ title: 配置体系：接入点 dict、约定键、effort 映射与环境变量
 description: 接入点配置的纯 dict 契约与各约定键（provider_id/protocol/base_url/api_key/model、extra、MCP 三键、user_input_handler）在 codex 与 dsh 两侧的不同消费方式，reasoning_effort 通用档位到基座原生值的映射与存量兼容，以及 GEN_AGENT_BACKEND / AGENT_HARNESS_SESSIONS / GEN_DSH_* 等环境变量的读取优先级与凭据注入边界。
 tags: [configuration, endpoint-config, reasoning-effort, environment-variables, credentials]
 sources:
-  - id: openwiki-source-7f336222d3fa9eadc155aebe
-    resource: repo://examples/quickstart.py
-  - id: openwiki-source-730afcb9bc96c9407cbf00aa
-    resource: repo://src/agent_harness/__init__.py
   - id: openwiki-source-a255bd6ba6812a1aa2440a24
     resource: repo://src/agent_harness/backends/codex.py
   - id: openwiki-source-c0fd7a7089969408a2aaedfd
     resource: repo://src/agent_harness/backends/dsh.py
-  - id: openwiki-source-5741d26d4a4fcfa18b53ed26
-    resource: repo://src/agent_harness/config.py
   - id: openwiki-source-a2c9eda5adea7140a038c2f4
     resource: repo://src/agent_harness/contracts.py
   - id: openwiki-source-90fd63893ad1e1beda9b0fa4
@@ -22,22 +16,12 @@ sources:
     resource: repo://src/agent_harness/effort.py
   - id: openwiki-source-d79fb00a32f972119eb9814f
     resource: repo://src/agent_harness/mcp.py
-  - id: openwiki-source-43c961228ae312ef1ef715de
-    resource: repo://src/agent_harness/pool.py
   - id: openwiki-source-e9dd9dbbfe900147a9176dea
     resource: repo://src/agent_harness/registry.py
   - id: openwiki-source-0e5e621a1905aaed77a7fdc6
     resource: repo://src/agent_harness/scope.py
   - id: openwiki-source-b247ec997259ca0dece9eef4
     resource: repo://src/agent_harness/session_store.py
-  - id: openwiki-source-713a3c1614256d77398f1f66
-    resource: repo://src/agent_harness/session.py
-  - id: openwiki-source-e905527871d40f0e8ebdd80a
-    resource: repo://src/agent_harness/terminal.py
-  - id: openwiki-source-04bd42d13652df0726ce38dc
-    resource: repo://tests/test_pool.py
-  - id: openwiki-source-a4705dd60ff1ea0de46fa087
-    resource: repo://tests/test_v040.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
@@ -216,7 +200,6 @@ codex 侧 effort 默认 `low` 是有意为之：生成类步骤是多轮工具�
 环境变量，dsh 走声明里的 `apiKeyEnv`；MCP 凭据在 patch / override 文件里只有变量名。
 `RuntimePool` 明确不隔离 `CODEX_HOME` / `DSH_HOME`（它们是卷 / 环境级共享边界，
 进程级隔离由池负责，详见 [pool.py](../../src/agent_harness/pool.py) 模块说明与
-<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [对话编排](../architecture/conversation-orchestration.md) 的池化小节）。
 
 ## 七、编排层对 config 的消费（ConversationRunner）
@@ -239,7 +222,6 @@ codex 侧 effort 默认 `low` 是有意为之：生成类步骤是多轮工具�
 因此「换接入点配置」与「换模型 / 换沙箱」走的是两条不同的生效路径：前者经指纹触发
 池 / scope 的基座重建，后者逐轮传入、由 `SessionManager` 的 `resume_requires` 比对
 决定续接还是开新会话。完整机制见
-<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [对话编排：池、Runner、Journal](../architecture/conversation-orchestration.md) 的池化小节
 <!-- openwiki: broken internal link [configuration-and-fingerprints.md] file "configuration-and-fingerprints.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 与[配置指纹与基座默认值](configuration-and-fingerprints.md)。
@@ -272,5 +254,4 @@ codex 侧 effort 默认 `low` 是有意为之：生成类步骤是多轮工具�
   `codex/` 引擎包的执行细节。
 - [集成：dsh 基座](../integrations/dsh-backend.md)：五个实测坑、路由声明与
   `(cwd, model, 技能根, 权限档)` 运行时池。
-<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [对话编排](../architecture/conversation-orchestration.md)：池化与轮次编排机制。

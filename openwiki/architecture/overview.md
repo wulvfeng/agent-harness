@@ -3,6 +3,48 @@ type: architecture-overview
 title: 架构总览：分层 Harness 抽象与模块地图
 description: agent-harness 包的分层结构（调用方 → 契约/注册表/生命周期核心层 → 编排层 → 基座适配层 → SDK 子进程）、零核心依赖与惰性 SDK 加载规则、stream()/stream_events() 双轨设计，以及源模块到职责的地图。
 tags: [architecture, layering, lazy-import, dependencies, module-map]
+sources:
+  - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
+    resource: repo://CHANGELOG.md
+  - id: openwiki-source-05ccef8d4cf1698187f20464
+    resource: repo://pyproject.toml
+  - id: openwiki-source-23775c3de52f3ab95a13cb8b
+    resource: repo://README.md
+  - id: openwiki-source-a255bd6ba6812a1aa2440a24
+    resource: repo://src/agent_harness/backends/codex.py
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-711db65cdcfcb9a8deac5371
+    resource: repo://src/agent_harness/codex/__init__.py
+  - id: openwiki-source-a6fffa38aeed357d72644704
+    resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-a2c9eda5adea7140a038c2f4
+    resource: repo://src/agent_harness/contracts.py
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-a69111bcdc3a199f30bc3cef
+    resource: repo://src/agent_harness/errors.py
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
+  - id: openwiki-source-43c961228ae312ef1ef715de
+    resource: repo://src/agent_harness/pool.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-0e5e621a1905aaed77a7fdc6
+    resource: repo://src/agent_harness/scope.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-43631466fcf0a29673d5d805
+    resource: repo://src/agent_harness/steps.py
+  - id: openwiki-source-e905527871d40f0e8ebdd80a
+    resource: repo://src/agent_harness/terminal.py
+  - id: openwiki-source-578cccd7b0c7b66dd1c2a3c3
+    resource: repo://src/agent_harness/testing.py
+  - id: openwiki-source-f65ca95c20c9a2ee4b472617
+    resource: repo://tests/test_lazy_import.py
+  - id: openwiki-source-e57c0cc30106f6c130e549d1
+    resource: repo://tests/test_public_api.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 架构总览：分层 Harness 抽象与模块地图
@@ -129,10 +171,12 @@ flowchart TD
   `AgentSession` 两个 `runtime_checkable` Protocol（新别名 `HarnessRuntime` /
   `HarnessSession`），名字与语义和平台既有 `core.agent` 逐字一致，保证切换 re-export 时
   业务零改动；`AgentBackend` 枚举解析基座名，空值回落默认 codex。
+<!-- openwiki: broken internal link [contracts-and-registry.md] file "contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   详见[契约与注册表](contracts-and-registry.md)。
 - [registry.py](../../src/agent_harness/registry.py)：基座注册表，替代硬编码 if/else。
   默认注册 codex / dsh 两家并附带能力声明；重复注册同名报错（防第三方包覆盖内置基座）；
   第三方基座通过 `register()` 加入、不改工厂代码。`capabilities()` 对未声明者返回全 False
+<!-- openwiki: broken internal link [contracts-and-registry.md] file "contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   的保守默认而非 None。详见[契约与注册表](contracts-and-registry.md)。
 - [scope.py](../../src/agent_harness/scope.py)：任务级生命周期。`TaskAgentScope` 按基座缓存
   实例（一个任务 = 每基座一个激活实例），每基座一把 `asyncio.Lock` 保证并发首次调用只起
@@ -140,9 +184,11 @@ flowchart TD
   `CLOSE_TIMEOUT=30.0` 超时且失败不向上抛（收尾路径）；`build_agent()` 走注册表构造未启动
   实例。`resolve_backend()` 的取值优先级：显式注入的 settings → Django settings →
   环境变量 `GEN_AGENT_BACKEND` → 默认 codex。
+<!-- openwiki: broken internal link [contracts-and-registry.md] file "contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   详见[契约与注册表](contracts-and-registry.md)。
 - [capabilities.py](../../src/agent_harness/capabilities.py)：统一能力模型
   （`HarnessCapabilities` / `SandboxLevel` / `StreamChunkSpec` 等），布尔能力保守默认
+<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   False，差异「声明 + 执行报告」显式化。详见[能力模型](../concepts/capabilities.md)。
 - [events.py](../../src/agent_harness/events.py) / [errors.py](../../src/agent_harness/errors.py)：
   统一事件协议 v1（`iter_agent_events` / `iter_session_events`，严格终态契约）与

@@ -3,6 +3,23 @@ type: concept
 title: 上下文交接：TaskContext、append_turn 与滚动摘要
 description: 跨基座、换模型或 home 丢失后的上下文恢复机制——SessionState.context 滚动摘要（append_turn 口径）、结构化 TaskContext 字段与 render()、ResumeResult 语义，以及 ConversationRunner 新会话首轮提示词的注入顺序。
 tags: [context-handoff, session-state, task-context, resume, conversation-runner]
+sources:
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-70a2ee526987e8b736691007
+    resource: repo://src/agent_harness/handoff.py
+  - id: openwiki-source-fa736a64d1841a6d4d26cc71
+    resource: repo://src/agent_harness/session_state.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-631fedd033aa8e75060835bd
+    resource: repo://tests/test_conversation.py
+  - id: openwiki-source-0786a713333709c8a98e0cf0
+    resource: repo://tests/test_handoff.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.9.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 上下文交接：TaskContext、append_turn 与滚动摘要
@@ -22,6 +39,7 @@ tags: [context-handoff, session-state, task-context, resume, conversation-runner
 
 ## SessionState.context 与 checkpoint 保留语义
 
+<!-- openwiki: broken internal link [session-state-and-store.md] file "session-state-and-store.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 `SessionState`（[session-state-and-store](session-state-and-store.md) 一节的主题）
 里与交接相关的两个字段：
 

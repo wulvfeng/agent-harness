@@ -3,6 +3,7 @@ type: architecture
 title: 会话编排层：RuntimePool、ConversationRunner、TurnJournal 与 StepRunner
 description: agent-harness 执行编排层的职责与不变量——按 (owner, session key) 池化运行时的 RuntimePool（串行/并行、容量淘汰、config_fp 重建、崩溃判 stale、空闲回收）、多轮编排的 ConversationRunner（done 顺序、终态策略 TerminalPolicy 统一收口、取消、阶段化失败）、有界回放的 TurnJournal、工作流/容器执行器共用的单步内核 StepRunner，以及两个 Runner 共用的终态真相源 TerminalPolicy/TerminalStream。
 tags: [orchestration, runtime-pool, conversation-runner, turn-journal, step-runner, terminal-policy, serialization, observability]
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 会话编排层：RuntimePool、ConversationRunner、TurnJournal 与 StepRunner
@@ -257,6 +258,7 @@ SDK 按技能路径归名产生的根目录名噪音（如 `.skills`）会在上
 
 `TurnJournal` 在 Runner 旁保存最近若干轮的**统一事件协议**事件（不落盘、线程安全），
 支撑 `GET /v1/chat/turns/{turn_id}/events?afterSeq=4` 式的断线重连
+<!-- openwiki: broken internal link [../concepts/session-state.md] file "../concepts/session-state.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 （恢复流程见[会话状态](../concepts/session-state.md)）。
 
 - **有界**：默认 `DEFAULT_MAX_TURNS=200` 轮、`DEFAULT_MAX_EVENTS_PER_TURN=2000` 事件。

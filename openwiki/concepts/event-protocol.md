@@ -6,6 +6,28 @@ tags: [event-protocol, agent-event, event-type, wire-format, harness-error, clas
 verified:
   - by: openwiki/0.9.0
     at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-23775c3de52f3ab95a13cb8b
+    resource: repo://README.md
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-a6fffa38aeed357d72644704
+    resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-a69111bcdc3a199f30bc3cef
+    resource: repo://src/agent_harness/errors.py
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
+  - id: openwiki-source-43631466fcf0a29673d5d805
+    resource: repo://src/agent_harness/steps.py
+  - id: openwiki-source-87973655882d25fd8f1a07a8
+    resource: repo://tests/fixtures/events_golden.json
+  - id: openwiki-source-8ae01425a4ed7de397d0fabf
+    resource: repo://tests/test_events.py
+  - id: openwiki-source-e57c0cc30106f6c130e549d1
+    resource: repo://tests/test_public_api.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 统一事件协议 v1：AgentEvent、EventType 与错误分类

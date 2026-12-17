@@ -10,6 +10,10 @@ sources:
     resource: repo://src/agent_harness/backends/dsh.py
   - id: openwiki-source-e9dd9dbbfe900147a9176dea
     resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-701c255d2520a0d196ac350f
+    resource: repo://src/agent_harness/user_input.py
+  - id: openwiki-source-604258050ac626a2f402fe05
+    resource: repo://tests/test_user_input.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 verified:
   - by: openwiki/0.9.0
@@ -18,7 +22,7 @@ verified:
 
 # 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
 
-`src/agent_harness/backends/dsh.py`（约 2100 行）把**同步阻塞**的 deepseek-harness SDK
+`src/agent_harness/backends/dsh.py`（约 2300 行）把**同步阻塞**的 deepseek-harness SDK
 桥接到平台的 async 基座契约上。与 codex 基座「一个进程级实例 + 多个会话」不同，
 dsh 的 `cwd` / `model` 都是运行时级参数，所以它实际维护的是一个**按
 (cwd, model, 技能根, 权限档) 分槽的运行时池**。本页按「坑与对策」组织——五个坑
@@ -28,8 +32,12 @@ dsh 的 `cwd` / `model` 都是运行时级参数，所以它实际维护的是�
 
 官方包名是 **`deepseek-harness-sdk`**（模块名 `deepseek_harness`），平台原生二进制
 由 **`deepseek-harness-runtime-bin`** 提供，`pyproject.toml` 的 `dsh` extra 把两者
-逐字硬钉同版本（0.2.2rc2——运行时二进制必须与 SDK 同版本，SDK 会自行钉住，
-显式列出是为了排查装错版本）。**绝不能安装 PyPI 上的 `deepseek-harness`**——那是第三方
+用 `==` **硬钉同版本**（`deepseek-harness-sdk==0.2.2rc2` +
+`deepseek-harness-runtime-bin==0.2.2rc2`——运行时二进制必须与 SDK 同版本，
+SDK 会自行钉住，显式列出是为了排查装错版本）。**版本漂移是真实风险**：这是两个
+独立发布的构件，一旦版本错配，本层依赖的 config 字段与 wire 行为都可能对不上——
+例如 `on_user_question` 就是 `deepseek-harness-sdk==0.2.2rc2` 才提供的（见文末
+「on_user_question 问答与审批」一节），旧版 SDK 下连这个 kwarg 都不存在。**绝不能安装 PyPI 上的 `deepseek-harness`**——那是第三方
 同名个人包，会顶替 `deepseek_harness` 模块名（依赖混淆攻击），后果可能是加载到完全
 不相干的代码。`_validate_environment()` 在缺包时报错文案里也专门点名了这个坑：
 
@@ -44,9 +52,8 @@ dsh 的 `cwd` / `model` 都是运行时级参数，所以它实际维护的是�
 
 SDK import 全程**惰性**且只出现在本适配层内部：`deepseek_harness` 只在
 `_validate_environment()` / `_spawn_blocking()` 函数体内 import，模块顶层不碰任何
-SDK；注册表 `create_default_registry()` 对 dsh 也是工厂闭包惰性 import（见
-<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-[架构总览](../architecture/overview.md) 的「惰性加载机制」一节）。`tests/test_lazy_import.py`
+SDK；注册表 `create_default_registry()` 对 dsh 也是工厂闭包惰性 import（同一条规则也
+约束 codex 侧，见[集成：codex 基座](codex-backend.md)）。`tests/test_lazy_import.py`
 用子进程实证：只 `import agent_harness` 不会拉进 `deepseek_harness` / Django，无 SDK
 环境下注册表与能力查询照常可用。
 
@@ -69,6 +76,10 @@ key 维护 `OrderedDict` 槽位池（`DshRuntime._acquire` / `_evict_locked`）�
 - 启动失败会归还 `inflight` 占用，否则槽位永远无法被淘汰（inflight 泄漏）。
 - 技能根与权限档也进槽位 key（见坑 5 与沙盒一节）：它们是进程级参数，复用旧进程
   会静默失效。
+- **处理器切换触发槽位失效**：`set_user_input_handler()` 检测到处理器身份变化时，空闲槽位
+  立刻摘除并关闭；正在跑的槽位标记 `stale`（不打断），`_acquire` 遇到 stale 槽位绝不复用、
+  另建新槽位，旧槽位进入 `_retired_slots` 退役登记——最后一个会话释放或 `close()` 时关闭
+  （1.1.3 / 1.1.5，动机见「on_user_question 与审批」一节）。
 
 ### 坑 2｜Session.run 等待循环不受 request_timeout 约束 → asyncio.wait_for 接管
 
@@ -243,6 +254,7 @@ dsh 的会话状态全部在 `DSH_HOME` 下（session 元数据 + profiles + pat
   处理（fail-open，第三方基座不因缺可选方法被误判）；检测抛异常按丢失处理；
   home 缺失且带 payload 时走 `import_session` 再恢复，import 失败降级新建会话。
   恢复能否快路径命中还受 `resume_requires` 指纹约束（session_id / cwd / model /
+<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   skills / sandbox 五元组一致），编排见 [能力模型](../concepts/capabilities.md)
   的「SessionManager 的恢复决策」一节。
 
@@ -349,29 +361,37 @@ bug**。对应的运行时行为：`DshSession.cancel()` 降级为关闭运行�
 - `_route_patch_path` 里「路由未填接入地址」的告警按 provider 名去重，每个 provider
   只提醒一次（子进程按槽位拉起，不节流会刷屏）。
 
-## on_user_question 问答能力（扩展点）
+## on_user_question 问答与审批（扩展点）
 
-dsh 支持运行时向用户提问：0.2.2rc2 起 `DeepSeekHarnessConfig` 提供
-`on_user_question` 回调，运行时把 `user-question/ask` 交给**独立线程**应答
-（不阻塞 reader 线程，回调里可以安全阻塞）。注入链路：
+dsh 支持运行时向用户提问：**自 `deepseek-harness-sdk==0.2.2rc2` 起**
+`DeepSeekHarnessConfig` 提供 `on_user_question` 回调（更早版本没有这个 kwarg），
+运行时把 `user-question/ask` 交给**独立线程**应答（不阻塞 reader 线程，回调里
+可以安全阻塞）。注入链路：
 
 - `build_dsh_agent(user_input_handler=...)`（或 `config["user_input_handler"]`）
-  把回调存进 `DshRuntime._user_input_handler`；
-  `_spawn_blocking()` 构造 config 时**只在 handler 非 None 时**才带上
-  `on_user_question` kwarg——不传 handler 时连该 kwarg 都不出现，旧版 SDK
-  （<0.2.2，无该字段）照常工作。
+  把回调存进 `DshRuntime._user_input_handler`；`_spawn_blocking()` 构造 config 时
+  **只在 handler 非 None 时**才带上 `on_user_question` 与 `approval_requests=True`
+  两个 kwarg——不传 handler 时连这两个 kwarg 都不出现，无人值守任务与旧版 SDK
+  的行为逐字不变。
 - 回调签名 `Callable[[UserQuestionRequest, threading.Event], UserQuestionAnswer | dict]`，
-  在 SDK 的独立线程里执行。
+  在 SDK 的独立线程里执行。平台的 `UserInputRouter` 同时提供
+  `dsh_question_handler`（问答，优先取它作为回调）与 `dsh_approval_handler`（审批）。
+- **审批泵线程**：`approval_requests=True` 后运行时的 `approval/request` 服务端请求进入
+  `client.next_request()` 队列，`_start_approval_pump()` 起一个守护线程持续取走并应答，
+  否则运行时会一直等回执（表现为轮次卡死）。审批回执经 `user_input.dsh_approval_response`
+  归一：`allowed-once`（唯一授予）/ `rejected` / `cancelled`，非布尔的 approved 值严格
+  拒绝（绝不把 `"false"` 当允许）。
+- **审批必须绑定启动期处理器**（1.1.5）：泵线程只能用**进程启动时**的 handler 应答，
+  不能在每次请求时读全局 `_user_input_handler`——否则旧进程发出的审批请求会被切换后的
+  新处理器接管（跨会话/跨用户的错误授权）；启动期处理器已无桥（未启用）时 fail-closed
+  回 `{"outcome": "cancelled"}`。处理器身份变化时旧槽位走坑 1 的 stale 退役机制关闭。
 - 注册表的能力声明 `user_input=True` 是**无条件**的（不比对 handler 是否注入）：
-  「实际是否启用」由运行时按 handler 存在与否分发，能力表只描述基座有这个通道。
-- 刻意**不**传 `approval_requests=True`：那会改变工具审批的既有兜底路径，与
-  「最大兼容」冲突，问答本身不依赖它。
+  「实际是否启用」由运行时按 handler 存在与否分发，能力表只描述基座有这个通道
+  （`tests/test_user_input.py` 实证跨轮次复用同一 Router、泵绑定启动期处理器）。
 
 ## 相关页面
 
+<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [能力模型](../concepts/capabilities.md)：`HarnessCapabilities` 各字段的语义、dsh 支持矩阵与降级策略、SessionManager 的恢复决策。
-<!-- openwiki: broken internal link [../concepts/contracts.md] file "../concepts/contracts.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [契约与注册表](../concepts/contracts.md)：基座契约（start/session/close）与注册机制。
+- [配置](../concepts/configuration.md)：`GEN_DSH_*` 系统默认与接入点叠加的完整配置口径。
 - [集成：codex 基座](codex-backend.md)：会话期技能热改、逐轮技能收敛、结构化输出等 dsh 缺失能力的对照面。
-<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [架构总览](../architecture/overview.md)：SDK 惰性加载与适配层依赖规则。
