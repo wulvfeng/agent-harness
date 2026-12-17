@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 import uuid
 from contextlib import AsyncExitStack
@@ -132,6 +133,15 @@ async def _next_cancellable(stream_iter: Any, cancel_event: asyncio.Event) -> An
 # 关闭限时后仍未退出的泵任务（吞掉 CancelledError 的异常 SDK）。
 # 保留引用直到结束，避免 "Task exception was never retrieved" 与提前回收。
 _ORPHAN_PUMP_TASKS: set[asyncio.Task[Any]] = set()
+# 孤儿任务可观测信息（1.1.4 / P2）：task -> 元信息 + 进程内累计计数。
+# 只记录「关闭超时被放弃等待」的泵任务，用于定位异常 SDK 与长期不退出任务。
+_ORPHAN_PUMP_META: dict[asyncio.Task[Any], dict[str, Any]] = {}
+_ORPHAN_PUMP_STATS: dict[str, int] = {
+    "total": 0,
+    "recovered": 0,
+    "timeouts": 0,
+}
+_ORPHAN_PUMP_LOCK = threading.Lock()
 
 
 def _reap_task(task: asyncio.Task[Any]) -> None:
@@ -143,12 +153,57 @@ def _reap_task(task: asyncio.Task[Any]) -> None:
 
 
 def _orphan_done(task: asyncio.Task[Any]) -> None:
-    _ORPHAN_PUMP_TASKS.discard(task)
+    with _ORPHAN_PUMP_LOCK:
+        was_orphan = task in _ORPHAN_PUMP_TASKS
+        _ORPHAN_PUMP_TASKS.discard(task)
+        meta = _ORPHAN_PUMP_META.pop(task, None)
+        if was_orphan:
+            _ORPHAN_PUMP_STATS["recovered"] += 1
     if task.cancelled():
         return
     exc = task.exception()
     if exc is not None and not isinstance(exc, StopAsyncIteration):
-        logger.warning("孤儿事件泵任务异常退出: %s: %s", type(exc).__name__, exc)
+        logger.warning(
+            "孤儿事件泵任务异常退出: %s: %s（task=%s backend=%s turn=%s）",
+            type(exc).__name__, exc,
+            (meta or {}).get("task", ""),
+            (meta or {}).get("backend", ""),
+            (meta or {}).get("turn_id", ""),
+        )
+
+
+def orphan_pump_stats() -> dict[str, Any]:
+    """孤儿事件泵任务的可观测快照（1.1.4 / P2）。
+
+    返回字段：
+      - ``orphan_tasks_current``：当前仍未退出的孤儿任务数
+      - ``orphan_tasks_total``：累计被放弃等待并登记为孤儿任务的数量
+      - ``orphan_tasks_recovered``：其中已最终退出并回收的数量
+      - ``pump_close_timeouts``：累计关闭超时次数
+      - ``items``：当前孤儿任务明细（task 名 / backend / turn_id / 创建时间 /
+        存活时长 / 超时原因）
+    """
+    now = time.time()
+    with _ORPHAN_PUMP_LOCK:
+        items = []
+        for task, meta in list(_ORPHAN_PUMP_META.items()):
+            created = float(meta.get("created_at") or now)
+            items.append({
+                "task": str(meta.get("task") or ""),
+                "backend": str(meta.get("backend") or ""),
+                "turn_id": str(meta.get("turn_id") or ""),
+                "created_at": created,
+                "age_ms": round((now - created) * 1000.0, 1),
+                "reason": str(meta.get("reason") or ""),
+                "alive": not task.done(),
+            })
+        return {
+            "orphan_tasks_current": len(_ORPHAN_PUMP_TASKS),
+            "orphan_tasks_total": _ORPHAN_PUMP_STATS["total"],
+            "orphan_tasks_recovered": _ORPHAN_PUMP_STATS["recovered"],
+            "pump_close_timeouts": _ORPHAN_PUMP_STATS["timeouts"],
+            "items": items,
+        }
 
 
 class _TurnEventPump:
@@ -167,11 +222,14 @@ class _TurnEventPump:
         self, stream_iter: Any, cancel_event: asyncio.Event,
         ui_bridge: UserInputBridge | None = None,
         *, close_timeout: float = DEFAULT_CLOSE_TIMEOUT,
+        backend: str = "", turn_id: str = "",
     ) -> None:
         self._stream_iter = stream_iter
         self._cancel = cancel_event
         self._bridge = ui_bridge
         self._close_timeout = float(close_timeout)
+        self._backend = str(backend or "")
+        self._turn_id = str(turn_id or "")
         self._close_failed = False
         self._raw_task: asyncio.Task | None = None
         self._ui_task: asyncio.Task | None = None
@@ -256,11 +314,23 @@ class _TurnEventPump:
                 pending = set()
             if pending:
                 self._close_failed = True
-                _ORPHAN_PUMP_TASKS.add(task)
+                meta = {
+                    "task": name,
+                    "backend": self._backend,
+                    "turn_id": self._turn_id,
+                    "created_at": time.time(),
+                    "reason": f"close_timeout({self._close_timeout:.2f}s)",
+                }
+                with _ORPHAN_PUMP_LOCK:
+                    _ORPHAN_PUMP_TASKS.add(task)
+                    _ORPHAN_PUMP_META[task] = meta
+                    _ORPHAN_PUMP_STATS["total"] += 1
+                    _ORPHAN_PUMP_STATS["timeouts"] += 1
                 task.add_done_callback(_orphan_done)
                 logger.warning(
-                    "关闭事件泵任务超时（%s，%.1fs）——放弃等待并废弃运行时",
-                    name, self._close_timeout,
+                    "关闭事件泵任务超时（%s，%.1fs）——放弃等待并废弃运行时"
+                    "（backend=%s turn=%s）",
+                    name, self._close_timeout, self._backend, self._turn_id,
                 )
             else:
                 _reap_task(task)
@@ -700,6 +770,7 @@ class ConversationRunner:
                     pump = _TurnEventPump(
                         stream_iter, cancel_event, ui_bridge,
                         close_timeout=self.close_timeout,
+                        backend=backend, turn_id=turn_id,
                     )
                     while not policy.settled:
                         try:
@@ -1106,6 +1177,7 @@ class ConversationRunner:
             "metrics": self.metrics.snapshot(),
             "pool": self._pool.stats(include_owners=False),
             "journal": self.journal.stats(),
+            "orphan_pump": orphan_pump_stats(),
             "turns_running": len(self._active),
             "active_turns": [
                 {"turn_id": item["turn_id"], "age_ms": item["age_ms"]}

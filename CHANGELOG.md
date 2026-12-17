@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.4 (2026-12-17)
+
+### 新增：交互可观测性与文档（1.1.3 审查 P2 / 设计细节）
+
+- **孤儿事件泵任务可观测**：新增 `orphan_pump_stats()`（并从包根导出），
+  返回 `orphan_tasks_current` / `orphan_tasks_total` / `orphan_tasks_recovered`
+  / `pump_close_timeouts` 以及 `items` 明细（task 名、backend、turn_id、
+  创建时间、存活时长 age_ms、超时原因、是否存活）。
+  `ConversationRunner.stats()` 新增 `orphan_pump` 字段；
+  `_TurnEventPump` 接收 `backend` / `turn_id` 供孤儿登记使用；任务最终退出时
+  计入 `orphan_tasks_recovered` 并清理明细。
+- **交互语义文档澄清**：`SessionManager.resume_detailed()` 与 README 明确区分
+  「运行时级 `user_input_handler`（保持/关闭/更新）」与「会话级
+  `allow_user_input`（本会话是否允许触发交互；未指定 handler 时为 False、不
+  继承上一轮）」，以及取消语义与孤儿任务查询方式。
+- 新增 `test_orphan_task_metrics` 回归测试，全量 **341 OK**。
+
 ## 1.1.3 (2026-12-17)
 
 ### 修复：取消与审批竞态、DSH 忙槽位处理器切换（1.1.2 审查发现）

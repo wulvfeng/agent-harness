@@ -64,6 +64,15 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
   即用封装 `TerminalStream`，`ConversationRunner` 与 `StepRunner` 共用同一套
   实现。失败 / 取消终态一定抛异常且**异常类型与 Journal 终态一致**（冲突时用
   异常链保留原始诊断），返回前显式关闭上游流，不再依赖 GC 时机
+- **用户输入与权限审批**（1.1.x）：统一事件 `user.input.request` /
+  `user.input.resolved`；`TurnRequest.allow_user_input=True` 时本轮可暂停等待
+  用户授权或回答，`ConversationRunner.answer_user_input()` 提交回答（取消后
+  迟到回答一律拒绝）；事件写入 `TurnJournal` 可回放。默认关闭，无人值守步骤
+  行为不变
+- **孤儿任务可观测**（1.1.4）：关闭超时仍未退出的 SDK 事件泵任务会登记为孤儿，
+  `orphan_pump_stats()`（也并入 `ConversationRunner.stats()["orphan_pump"]`）
+  给出当前 / 累计 / 已回收数量、关闭超时次数与任务明细（backend / turn_id /
+  原因 / 存活时长）
 
 ## 安装
 
@@ -410,6 +419,24 @@ python -m unittest test_my_backend.py
 提前退出后上游流被显式关闭、usage 可被 `normalize_usage` 解析、工具事件结构
 合法、`cancel()` 存在且可调用。可按需覆盖 `prompt` / `session_kwargs` /
 `check_ask` / `check_cancel`。
+
+## 用户输入（提问 / 权限申请）
+
+- **运行时级处理器 vs 会话级开关**（二者独立）：
+  - `SessionManager.resume_detailed(..., user_input_handler=...)`：未指定 = 保持
+    运行时现有处理器配置；显式 `None` = 关闭；对象 = 启用/更新（`UserInputRouter`
+    生命周期随 `SessionManager` / RuntimePool 槽位）。它决定运行时是否保留
+    交互处理能力（如 dsh 子进程启动握手参数）。
+  - 同一调用的 `allow_user_input`（由是否传入 handler 推导）：决定**本会话**
+    是否允许触发交互；未指定 handler 时按 `False` 处理，**不继承**上一轮的
+    开启状态，需要开启请显式传入 handler 对象。
+- **取消语义**：`ConversationRunner.cancel(turn_id)` 接受取消时立即中止本轮
+  输入桥，取消返回后的任何回答都返回 `False`（不会出现“显示已取消但 SDK 收到
+  允许”）；取消前已提交给 SDK 的审批无法事后撤销。
+- **孤儿事件泵任务**：关闭阶段若 SDK 任务在 `close_timeout` 内不退出，调用方
+  放弃等待并废弃对应运行时；任务被登记为孤儿，可通过
+  `orphan_pump_stats()` 或 `ConversationRunner.stats()["orphan_pump"]` 查看
+  数量与明细。
 
 ## 公共 API 稳定性（1.0 起）
 

@@ -63,6 +63,7 @@ from .conversation import (
     ConversationRunner,
     ExecutionPhase,
     TurnRequest,
+    orphan_pump_stats,
 )
 from .journal import TurnJournal
 from .terminal import (
@@ -166,6 +167,7 @@ __all__ = [
     "ConversationRunner",
     "ConversationMetrics",
     "TurnRequest",
+    "orphan_pump_stats",
     # 执行可靠性（0.8.0）：轮次日志 / 单步执行内核 / 终态状态集合
     "TurnJournal",
     "StepRunner",

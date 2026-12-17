@@ -264,6 +264,16 @@ class SessionManager:
 
         ``user_input_handler``（1.1.2）：未指定 = 保持运行时现有配置；
         显式 ``None`` = 关闭交互处理器；对象 = 启用/更新。
+
+        注意区分两个层次（1.1.4 文档澄清）：
+
+        - **运行时级** ``user_input_handler``：决定 runtime / 子进程是否保留
+          交互处理能力（如 dsh 的 ``on_user_question`` / ``approvalRequests``
+          启动握手参数）。未指定时沿用运行时现有配置。
+        - **本会话级** ``allow_user_input``：由 ``resume_detailed`` 传给
+          ``runtime.session(...)``，表示**本轮/本会话是否允许触发交互**。
+          未指定 ``user_input_handler`` 时它按 ``False`` 处理（不继承上一轮的
+          开启状态），与历史默认行为兼容；需要开启请显式传入 handler 对象。
         """
         skill_tuple = tuple(str(s) for s in (skills or ()))
         allow_input = (

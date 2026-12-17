@@ -1161,6 +1161,51 @@ class PumpCloseTests(unittest.IsolatedAsyncioTestCase):
         except BaseException:  # noqa: BLE001
             pass
 
+    async def test_orphan_task_metrics(self) -> None:
+        """1.1.4 P2：孤儿任务纳入可观测指标（计数 + 明细 + 回收）。"""
+        from agent_harness import orphan_pump_stats
+        from agent_harness.conversation import _TurnEventPump
+
+        before = orphan_pump_stats()
+        iter_ = _SwallowCancelIter()
+        pump = _TurnEventPump(
+            iter_, asyncio.Event(), None, close_timeout=0.05,
+            backend="fake", turn_id="turn-orphan-metrics",
+        )
+        task = asyncio.create_task(pump.next())
+        await asyncio.sleep(0.03)
+        await pump.aclose()
+        mid = orphan_pump_stats()
+        self.assertEqual(mid["orphan_tasks_total"], before["orphan_tasks_total"] + 1)
+        self.assertEqual(mid["pump_close_timeouts"], before["pump_close_timeouts"] + 1)
+        self.assertEqual(mid["orphan_tasks_current"], before["orphan_tasks_current"] + 1)
+        self.assertEqual(mid["orphan_tasks_recovered"], before["orphan_tasks_recovered"])
+        item = next(x for x in mid["items"] if x["turn_id"] == "turn-orphan-metrics")
+        self.assertEqual(item["backend"], "fake")
+        self.assertEqual(item["task"], "_raw_task")
+        self.assertIn("close_timeout", item["reason"])
+        self.assertIn("age_ms", item)
+        self.assertTrue(item["alive"])
+
+        # 解除阻塞后任务退出 → 计入 recovered，明细与 current 回落
+        iter_.release.set()
+        await asyncio.sleep(0.05)
+        task.cancel()
+        try:
+            await task
+        except BaseException:  # noqa: BLE001
+            pass
+        after = orphan_pump_stats()
+        self.assertEqual(after["orphan_tasks_total"], mid["orphan_tasks_total"])
+        self.assertEqual(
+            after["orphan_tasks_recovered"],
+            before["orphan_tasks_recovered"] + 1,
+        )
+        self.assertEqual(after["orphan_tasks_current"], before["orphan_tasks_current"])
+        self.assertFalse(any(
+            x["turn_id"] == "turn-orphan-metrics" for x in after["items"]
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
