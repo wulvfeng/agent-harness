@@ -3,6 +3,9 @@ type: workflow
 title: 工作流：StepRunner 单步执行内核
 description: 讲清工作流步骤与聊天共用的单轮执行内核——StepRequest 输入与 StepOutcome 结果归集口径（reply/status/text_chars/usage/tool_events/thread_id）、run()（TaskAgentScope 工作流入口）与 run_chat()（已建会话的容器执行器入口）两条路径、TaskContext 与技能注入，以及 0.9.0 起失败/取消终态必抛 HarnessError 子类、终态后限时 drain 与显式关闭的终态契约。
 tags: [step-runner, terminal-policy, task-context, skill-injection, workflow-step, drain-timeout]
+verified:
+  - by: openwiki/0.9.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 工作流：StepRunner 单步执行内核

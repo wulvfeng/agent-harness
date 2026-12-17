@@ -457,7 +457,8 @@
           "记录取消/超时沿用底层 HarnessError 子类、不吞异常的原则；0.9.0 起失败/取消终态必抛异常，不再把失败执行当成功返回，run_chat 有 drain_timeout 参数防终态后上游阻塞。",
           "说明与 ConversationRunner 的分工：多轮聊天编排 vs 单轮步骤执行，两者共享 iter_session_events 终态契约与 terminal.py TerminalPolicy/TerminalStream 终态定案。"
         ],
-        "status": "pending"
+        "status": "complete",
+        "completedBy": "openwiki/0.9.0"
       },
       {
         "id": "de900919-ad03-4341-bc9e-a4b8c161fc7a",

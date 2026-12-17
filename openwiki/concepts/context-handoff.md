@@ -74,8 +74,10 @@ flowchart TD
 
 图：`append_turn()` 的裁剪口径——先单条裁中间，再对总长截头部保尾。
 
-`ConversationRunner` 在 `handoff_chars > 0` 时每轮调用它滚动摘要，且滚动基数
-有两条规则（`conversation.py` 的落盘段）：
+`ConversationRunner.__init__` 的 `handoff_chars` 默认 **4000**，与
+`CONTEXT_DEFAULT_MAX_CHARS` 同口径；`handoff_chars > 0` 时每轮（`stream()`
+终态处理段，`conversation.py` 约 L879-L904）调用它滚动摘要，滚动基数有两条
+规则：
 
 - 续接成功（`resumed=True`）时以 `result.context` 为基数**继续累加**；
 - 新建会话且本轮带了完整历史回放（`history` 非空）时，摘要基数**重置为空**——
@@ -164,7 +166,7 @@ flowchart TD
 
 ## ConversationRunner 的注入顺序与 history_applied
 
-轮次编排（详见 [conversation-orchestration](../architecture/conversation-orchestration.md)）
+轮次编排（详见[会话轮次工作流](../workflows/conversation-turn.md)）
 把交接材料拼进首轮提示词。拼装策略是**收在包内的结构化逻辑**：`TurnRequest` 把
 `prompt`（用户原文）与 `history`（历史回放正文）作为两个独立字段传入，Runner
 自己决定怎么拼，**不再靠「用户提示词里是否含某段中文字符串标记」反解析**有没有
@@ -230,4 +232,4 @@ await manager.checkpoint(key, chat, context=new_context)
 - [会话状态抽象：SessionState、SessionStore 与 home 交接](session-state.md)
 - [会话恢复工作流](../workflows/session-resume.md)
 - [会话轮次工作流](../workflows/conversation-turn.md)
-- [对话编排架构](../architecture/conversation-orchestration.md)
+- [断线重连与 TurnJournal 回放](../workflows/turn-replay.md)
