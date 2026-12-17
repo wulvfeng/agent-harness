@@ -142,6 +142,12 @@ class StepRunner:
                 usage = ev.data.get("usage")
                 outcome.usage = dict(usage) if isinstance(usage, dict) else {}
                 outcome.reply = str(ev.data.get("text") or "")
+                # 终态策略与 ConversationRunner 统一（0.8.4）：首个终态生效。
+                # 行为异常的 SDK 在 done 之后补发的 delta / 工具事件 / 重复终态
+                # 一律不再接受，避免污染 outcome.content / reply / usage。
+                # 失败 / 取消终态由 iter_session_events(strict) 随后抛异常，
+                # outcome 会被丢弃，无需在此拦截。
+                break
 
         outcome.content = "".join(deltas)
         if not outcome.reply and outcome.content:

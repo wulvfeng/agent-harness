@@ -161,6 +161,41 @@ class StepRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome.reply, "好")
         self.assertEqual(outcome.content, "好")
 
+    async def test_run_chat_ignores_events_after_completed(self) -> None:
+        """0.8.4：首个终态生效——done 之后的 delta / 重复终态不得污染 outcome。"""
+        chat = FakeChat([
+            _ev(EventType.TURN_STARTED),
+            _ev(EventType.TEXT_DELTA, text="你好"),
+            _ev(
+                EventType.TURN_COMPLETED, text="你好", status="completed",
+                usage={"total_tokens": 7},
+            ),
+            _ev(EventType.TEXT_DELTA, text="迟到的增量"),
+            _ev(
+                EventType.TURN_COMPLETED, text="第二次终态", status="completed",
+                usage={"total_tokens": 999},
+            ),
+        ])
+        seen: list[EventType] = []
+
+        async def on_event(ev: AgentEvent) -> None:
+            seen.append(ev.type)
+
+        outcome = await StepRunner.run_chat(
+            chat, StepRequest(backend="codex", prompt="做一步", model="m"),
+            on_event=on_event,
+        )
+        self.assertEqual(outcome.reply, "你好")
+        self.assertEqual(outcome.content, "你好")
+        self.assertEqual(outcome.usage, {"total_tokens": 7})
+        self.assertEqual(outcome.status, "completed")
+        # done 之后的事件不再外发
+        self.assertEqual(
+            seen,
+            [EventType.TURN_STARTED, EventType.TEXT_DELTA,
+             EventType.TURN_COMPLETED],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

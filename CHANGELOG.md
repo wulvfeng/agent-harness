@@ -22,11 +22,15 @@
   - **中断计入指标**：新增 `turns_interrupted`（消费方提前关闭生成器时计入），
     `stats()` 新增 `turns_running`，满足
     `turns_started == completed + failed + cancelled + interrupted + running`。
-- **测试**：237 → 247 全过（新增 completed 后 delta / 重复 completed /
+- `StepRunner`：
+  - **终态策略与 `ConversationRunner` 统一**：收到 `turn.completed` 即停止消费，
+    行为异常的 SDK 在 done 之后补发的 delta / 工具事件 / 重复终态不再污染
+    `outcome.content` / `reply` / `usage`，也不再外发给 `on_event`。
+- **测试**：237 → 248 全过（新增 completed 后 delta / 重复 completed /
   completed 后 failed / 保留 TimeoutError / 保留 IncompleteTurnError /
   checkpoint 失败带 phase / interrupted 指标 / 指标守恒 / 终态后会话清理 /
-  终态后上游阻塞不挂死）；`DoubleTerminalChat` / `LateEventChat` 补齐
-  `__aexit__`，消除「关闭会话失败」日志噪音。
+  终态后上游阻塞不挂死 / StepRunner 终态策略）；`DoubleTerminalChat` /
+  `LateEventChat` 补齐 `__aexit__`，消除「关闭会话失败」日志噪音。
 
 ## 0.8.3 (2026-12-16)
 
