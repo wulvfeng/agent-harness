@@ -285,6 +285,7 @@ class TerminalStream:
         self._source = source
         self._policy = TerminalPolicy(drain_timeout=drain_timeout)
         self._it: Any = None
+        self._exhausted = False
 
     @property
     def policy(self) -> TerminalPolicy:
@@ -299,6 +300,11 @@ class TerminalStream:
             # 消费方自己抛了异常：只负责关闭，不覆盖原异常。
             await self._policy.close(self._it)
             return False
+        if not self._policy.settled and not self._exhausted:
+            # 消费方**主动**提前退出（上游并未耗尽）：只负责显式关闭，不抛
+            # 「缺失终态」——放弃本轮是消费方的选择，不该被当成契约违反。
+            await self._policy.close(self._it)
+            return False
         err = await self._policy.resolve(self._it)
         if err is not None:
             raise err
@@ -311,6 +317,10 @@ class TerminalStream:
         if self._policy.settled:
             # 首个终态已定案：不再消费上游（drain 交给 __aexit__）。
             raise StopAsyncIteration
-        event = await self._it.__anext__()
+        try:
+            event = await self._it.__anext__()
+        except StopAsyncIteration:
+            self._exhausted = True
+            raise
         self._policy.accept(event)
         return event

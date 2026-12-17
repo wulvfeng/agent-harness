@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.1 (2026-12-17)
+
+### 第三方后端契约测试工具 + 公共 API 稳定性声明
+
+- 新增 `agent_harness.testing.BackendContract`（unittest 基类）：第三方后端只需
+  实现 `create_backend()` 即可自验。覆盖运行时启停、会话异步上下文管理器、事件
+  协议（类型合法 / 序号递增）、**至多一个终态**、缺失终态被 strict 契约拒绝、
+  首个终态处停止消费、提前退出后显式关闭上游流、usage 可解析、工具事件结构、
+  `cancel()` 可用。可覆盖 `prompt` / `session_kwargs` / `check_ask` /
+  `check_cancel`。
+- `TerminalStream` 语义修正：消费方**主动**提前退出（上游未耗尽）时只负责显式
+  关闭，不再抛「缺失终态」——放弃本轮是消费方的选择，不该被当成契约违反；
+  只有上游流自然耗尽却无终态才判为 `HarnessIncompleteTurnError`。
+- README 新增「公共 API 稳定性（1.0 起）」章节：明确 Stable / Internal 分级与
+  承诺范围（签名、事件字段、异常层级、序号规则、终态语义），并列出**不纳入
+  承诺**的部分（底层 SDK 行为、模型输出、性能数值、Journal 容量上限）。
+- **测试**：270 → 276 全过（新增 `tests/test_testing_contract.py`：合规后端全绿，
+  多终态 / 序号倒退 / usage 不可解析 / 缺 cancel 四类违规均被对应用例抓出）。
+
 ## 0.9.0 (2026-12-17)
 
 ### 终态策略统一（TerminalPolicy）

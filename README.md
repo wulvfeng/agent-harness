@@ -389,6 +389,53 @@ registry.register(HarnessSpec("my-agent", my_factory, capabilities=cap))
 
 之后业务代码用 `scope.get("my-agent", config=...)` 即可，调用写法与内置基座完全一致。
 
+**4. 跑一遍契约测试**（0.9.1）
+
+```python
+from agent_harness.testing import BackendContract
+
+class TestMyBackend(BackendContract):
+    backend_name = "my-agent"
+
+    def create_backend(self):
+        return MyRuntime()
+```
+
+```bash
+python -m unittest test_my_backend.py
+```
+
+自动校验：运行时启停、会话是异步上下文管理器、事件符合协议（类型合法 /
+序号递增）、**至多一个终态**、缺失终态被 strict 契约拒绝、首个终态处停止消费、
+提前退出后上游流被显式关闭、usage 可被 `normalize_usage` 解析、工具事件结构
+合法、`cancel()` 存在且可调用。可按需覆盖 `prompt` / `session_kwargs` /
+`check_ask` / `check_cancel`。
+
+## 公共 API 稳定性（1.0 起）
+
+自 1.0.0 起，下列公共接口纳入**兼容性承诺**：同一主版本内不破坏签名与已文档化
+的行为语义；确需变更时走「新增 + 弃用期」，不直接删除。
+
+| API | 稳定性 | 承诺范围 |
+|---|---|---|
+| `AgentRuntime` / `AgentSession` | **Stable** | Protocol 方法签名与语义 |
+| `AgentEvent` / `EventType` | **Stable** | 字段名、事件类型枚举值、`to_wire()` / `from_wire()` 往返 |
+| `ConversationRunner` / `TurnRequest` | **Stable** | 构造参数、`stream()` / `cancel()` / `turn_events()` / `stats()` 语义 |
+| `StepRunner` / `StepRequest` / `StepOutcome` | **Stable** | 构造参数、`run()` / `run_chat()` 语义与结果字段 |
+| `TurnJournal` | **Stable** | 回放字段（`status` / `events` / `first_sequence` / `last_sequence` / `truncated` / `reset_required` / `result`） |
+| `RuntimePool` | **Stable** | `session()` / `stats()` / `release_idle()` / `close_all()` |
+| `ExecutionPhase` | **Stable** | 枚举值与失败事件 `data["phase"]` 口径 |
+| 异常类型 | **Stable** | `HarnessError` 及其子类层级、`kind` 取值、`classify_error()` 返回值 |
+| 事件序号规则 | **Stable** | 每轮从 1 连续递增；对外事件统一使用请求 `turn_id` |
+| 终态语义 | **Stable** | **首个终态生效**；失败 / 取消一定抛异常；异常类型与已提交终态一致 |
+| `TerminalPolicy` / `TerminalStream` | **Stable** | 终态规则的唯一真相源；`accept()` / `resolve()` / `close()` 语义 |
+| `agent_harness.testing.BackendContract` | **Stable** | 契约用例集合（新增用例不算破坏性变更） |
+| `backends/` / `codex/` 下的 SDK 适配 | **Internal** | 随上游 SDK 升级调整，不保证跨版本稳定 |
+| `_` 前缀的私有实现 | **Internal** | 随时可能变化 |
+
+**不纳入承诺**的：底层 SDK 自身的行为与异常、具体模型的输出内容、性能指标数值、
+`TurnJournal` 的留存条数与事件条数上限（属容量配置，可通过构造参数调整）。
+
 ## 开发
 
 ```bash
