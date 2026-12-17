@@ -3,34 +3,9 @@ type: concept
 title: 能力模型与沙盒档位：声明代替分支
 description: agent-harness 如何用 HarnessCapabilities 与 SandboxLevel 把 codex / dsh / 第三方基座的能力差异与降级策略「声明」出来，而不是让调用方按厂商写 if——包含流式 / 中断 / 问答 / 技能 / 沙盒 / 会话恢复各能力位的语义、两家基座支持矩阵、SandboxLevel 到两家 SDK 沙盒参数的翻译、注册表与 SessionManager 的消费链路，以及 StreamChunkSpec / UsageRecord / SkillReport / UserInputRequest 等跨基座数据结构。
 tags: [capabilities, sandbox, registry, harness, contracts, defaults]
-sources:
-  - id: openwiki-source-23775c3de52f3ab95a13cb8b
-    resource: repo://README.md
-  - id: openwiki-source-730afcb9bc96c9407cbf00aa
-    resource: repo://src/agent_harness/__init__.py
-  - id: openwiki-source-a255bd6ba6812a1aa2440a24
-    resource: repo://src/agent_harness/backends/codex.py
-  - id: openwiki-source-c0fd7a7089969408a2aaedfd
-    resource: repo://src/agent_harness/backends/dsh.py
-  - id: openwiki-source-2d90a9771871e69c96e36691
-    resource: repo://src/agent_harness/capabilities.py
-  - id: openwiki-source-a6fffa38aeed357d72644704
-    resource: repo://src/agent_harness/codex/service.py
-  - id: openwiki-source-a2c9eda5adea7140a038c2f4
-    resource: repo://src/agent_harness/contracts.py
-  - id: openwiki-source-0f9a08ed2b5b8544662505af
-    resource: repo://src/agent_harness/effort.py
-  - id: openwiki-source-771bca798630166790e4078d
-    resource: repo://src/agent_harness/events.py
-  - id: openwiki-source-e9dd9dbbfe900147a9176dea
-    resource: repo://src/agent_harness/registry.py
-  - id: openwiki-source-713a3c1614256d77398f1f66
-    resource: repo://src/agent_harness/session.py
-  - id: openwiki-source-6d74e98815ab4c67b0241218
-    resource: repo://tests/test_capabilities.py
-  - id: openwiki-source-a4705dd60ff1ea0de46fa087
-    resource: repo://tests/test_v040.py
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.9.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 能力模型与沙盒档位：声明代替分支
@@ -222,16 +197,16 @@ P0 新增的能力位）。再强调一次：**差异是声明出来的可见事
 | `sandbox_levels` | 三档 | 三档 | `read-only` / `workspace-write` / `full-access` |
 | `sandbox_scope` | `per_turn` | `per_session` | dsh 的 `DSH_PERMISSION_MODE` 是进程级，换档换进程（进槽位 key） |
 | `interrupt` | `True`（turn_interrupt 原生） | `False` | dsh wire 未暴露 cancel；内核有 `agent.cancel`，属 **wire 缺口而非架构缺陷** |
-| `steer` | `True`（turn_steer 原生） | `False` | dsh 无 turn 内转向通道，要改指令只能等本轮结束再发 |
-| `user_input` | `True`（裸 request，仅 Plan 模式） | `True` | dsh 自 0.2.2rc2 起经 `on_user_question` 在独立线程应答，不阻塞 reader；两家都**要求注入 handler** 才真的会问 |
+| `steer` | `True`（turn_steer 原生） | `False` | |
+| `user_input` | `True`（裸 request，仅 Plan 模式） | `True` | dsh 自 0.2.2rc2 起经 `on_user_question` 在独立线程应答，不阻塞 reader |
 | `apply_skills` | `True` | `True` | 生效方式不同：codex 会话内逐轮，dsh 进程级启动参数 |
-| `stream_items` | `True` | `False` | dsh 只产 `delta` / `tool` / `done`，`stream()` 的 `yield_items` 形参被忽略（仅为契约对齐保留） |
-| `structured_output` | `True` | `False` | codex 侧对应 `response_model` / `output_schema`（codex-only 扩展）；dsh 侧要结构化结果只能自行解析正文 |
+| `stream_items` | `True` | `False` | |
+| `structured_output` | `True` | `False` | codex 侧对应 `response_model` / `output_schema`（codex-only 扩展） |
 | `event_stream` | `True` | `True` | 两家都原生实现 `stream_events()` |
-| `skills_at_session_start` | `False` | `True` | 决定 `SessionManager` 建会话时是否传 `skills=`；dsh 改技能集必须重建会话 |
+| `skills_at_session_start` | `False` | `True` | 决定 `SessionManager` 建会话时是否传 `skills=` |
 | `resume` / `resume_scope` | `True` / `thread` | `True` / `session` | codex thread 归档在 `CODEX_HOME`，恢复走 unarchive→resume；dsh session 持久化在 `DSH_HOME` |
-| `resume_requires` | `("session_id", "model")` | `("session_id", "cwd", "model", "skills", "sandbox")` | 指纹不符一律新建会话（见下文 SessionManager 一节） |
-| `portable_export` | `True` | `True` | 两家都实现 `export_session` / `import_session`；第三方未声明时 home 丢失只能 `state_missing` + 新建 |
+| `resume_requires` | `("session_id", "model")` | `("session_id", "cwd", "model", "skills", "sandbox")` | 恢复时必须一致的指纹字段 |
+| `portable_export` | `True` | `True` | 两家都实现 `export_session` / `import_session` |
 
 两处值得单独说明：
 
@@ -262,8 +237,7 @@ from .capabilities import HarnessCapabilities
 return HarnessCapabilities()   # 保守默认，而不是 None
 ```
 
-<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-配套规则（详见 [架构总览](../architecture/overview.md) 的注册表与契约分层一节）：名字做
+配套规则（详见 [契约与注册表](../architecture/contracts-and-registry.md)）：名字做
 `strip().lower()` 规范化；重复注册同名要显式 `replace=True`，防止第三方包覆盖内置基座；
 `get()` 未命中抛 `ValueError` 并列出已注册名。`create_default_registry()` 惰性 import SDK，
 避免装 codex 时被 dsh 依赖拖累。
@@ -456,50 +430,19 @@ class UserInputAnswer:
 
 ## 扩展边界：接入第三方基座
 
-能力模型的意义在接入第三方时最明显。README「接入一个第三方 harness」一节给出**三步**
-（示例见 `examples/custom_backend.py` 与 `examples/custom_backend_session.py`）：
+能力模型的意义在接入第三方时最明显。三步（README「接入一个第三方 harness」一节，
+示例见 `examples/custom_backend.py` 与 `examples/custom_backend_session.py`）：
 
-1. **实现两个 Protocol**——`AgentRuntime`（`start()` / `close()` /
-   `session(thread_id=..., cwd=..., skills=..., sandbox=..., **kw)`）与 `AgentSession`
-   （`thread_id` / `last_record`、异步上下文管理器、`ask()` / `stream()` / `cancel()`）。
-   `contracts.py` 里两者都是 `@runtime_checkable` 的 `Protocol`；`cancel()` 带默认空实现，
-   属**可选方法**，`stream_events` / `apply_skills` / `session_home_exists` /
-   `export_session` / `import_session` 同样靠 `getattr` 探测，不实现就走降级路径。
-2. **声明能力**——`HarnessCapabilities(...)`，README 在这一步的标题就写明「保守默认：
-   没声明的能力视为不支持」，因此**只报真实具备的**。README 示例里的假基座声明三档沙盒、
-   `sandbox_scope="per_turn"`、`interrupt=True`、`user_input=True`，并把 `apply_skills` /
-   `stream_items` 显式写 `False`；`examples/custom_backend.py` 的 echo 基座只声明两档沙盒
-   （`READ_ONLY` / `WORKSPACE_WRITE`）+ `interrupt=True`，`user_input` / `apply_skills` /
-   `stream_items` 全 `False`；`examples/custom_backend_session.py` 则只声明会话恢复四项
-   （`resume=True` / `resume_scope="thread"` / `resume_requires=("session_id",)` /
-   `portable_export=True`）。
-3. **注册**——`registry.register(HarnessSpec("my-agent", my_factory, capabilities=cap))`。
+1. 实现 `AgentRuntime` / `AgentSession` 两个 Protocol；
+2. 用 `HarnessCapabilities(...)` 声明能力——**只报真实具备的**。示例里的 echo 基座只声明两档
+   沙盒、`interrupt=True`、其余显式 `False`；
+3. `registry.register(HarnessSpec("my-agent", factory, capabilities=cap))`。
 
 之后业务代码用 `scope.get("my-agent", config=...)` 调用，写法与内置基座完全一致。不声明的
 能力保守视为不支持：不声明 `resume` 就走新会话路径；`stream_events` 走的是 `getattr` 探测而
 **不是**读 `event_stream` 位，未实现原生事件通道时会自动从 `stream()` 归一化；不实现
 `session_home_exists` 就 fail-open 按「home 在」处理。平台代码不对基座名做 if/else，一切差异
 走声明查询。
-
-README 还列了**第 4 步（0.9.1）：跑一遍契约测试**——继承 `agent_harness.testing.BackendContract`
-并实现 `create_backend()`，`python -m unittest test_my_backend.py` 即可自验。它把「接入到底要
-满足哪些行为」变成可执行断言，而不是靠读内置基座源码抄：
-
-- 运行时正常启停、会话是异步上下文管理器且 `thread_id` 是 `str`（可为空串）；
-- 每条事件是 `AgentEvent`、`type` 是合法 `EventType`、`sequence` 为正且递增、`data` 是 dict；
-- **至多一个终态事件**；strict 契约下缺失终态必须被拒（要么产出终态，要么抛 `HarnessError`
-  子类，不能静默成功）；`TerminalStream` 只交付首个终态及其之前的事件；
-- 消费方提前退出后上游异步生成器被**显式** `aclose()`（断言 `ag_frame` 变 `None`，不靠 GC 时机）；
-- `usage` 可被 `normalize_usage()` 解析成正整数扁平 dict（本轮无 usage 时 skip；原始 dict 里
-  出现已知 token 字段却解析不出任何字段则判失败）；工具事件结构合法（`tool.failed` 的
-  `data.ok` 必须 `False`，无工具事件时 skip）；
-- `cancel()` 存在且调用不抛（`check_cancel` 默认开启；`check_ask` 默认 `False`，因为会多一次
-  真实调用）。
-
-`raw_stream_timeout`（默认 30 秒）分别限制启动、会话进入、流读取、ask、取消与清理，让「终态后
-仍阻塞」的基座**快速失败**而不是挂死。README 同时提醒这些时限依赖后端配合 asyncio 取消，
-无法强制中断同步阻塞或拒绝取消的代码。契约测试校验的是协议与资源，不校验模型输出内容
-（`prompt` 只要求后端能正常完成一轮）。
 
 ## 默认值约束：改动不得破坏既有行为
 
@@ -528,23 +471,12 @@ README 还列了**第 4 步（0.9.1）：跑一遍契约测试**——继承 `ag
 | `tests/test_session_manager.py` | `resume=False` → `resume_unsupported`；无状态 → `no_state`；快路径 / 慢路径 import / `state_missing` / import 失败 `fallback`；指纹不符（backend / model）新建会话 |
 | `tests/test_lazy_import.py` | 无 SDK 环境下注册表与能力查询全部可用；`import agent_harness` 不拉入 SDK / Django |
 
-这些测试都不依赖 SDK，可在干净环境里直接跑通——README「开发」一节把「测试不依赖任何 SDK、
-可在干净环境里跑通」本身当作核心层零依赖的回归验证，并提醒 `python -m unittest discover -s tests -t .`
-的 `-t .` 不可省：否则 `tests/__init__.py` 不执行、`src/` 不在 `sys.path` 最前，测试会 import 到
-环境里已安装的其它副本，「看起来全绿但测错了对象」（`tests/test_lazy_import.py` 有专门断言守这个坑）。
-
-第三方基座接入后还有一层可移植的自验：`agent_harness.testing.BackendContract` 的用例集合本身
-就是「能力声明承诺的语义」的可执行形式（见上文扩展边界一节），新增用例不算破坏性变更。
+这些测试都不依赖 SDK，可在干净环境里直接跑通——这本身就是核心层零依赖的回归验证。
 
 ## 相关页面
 
-<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [架构总览](../architecture/overview.md)：分层 Harness 抽象、`HarnessSpec` / `HarnessRegistry` 的解析顺序与契约分层。
-<!-- openwiki: broken internal link [contracts.md] file "contracts.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+- [契约与注册表](../architecture/contracts-and-registry.md)：`HarnessSpec` / `HarnessRegistry` 的完整规则与解析顺序。
 - [核心契约](contracts.md)：`AgentRuntime` / `AgentSession` 协议成员与鸭子类型约定。
-<!-- openwiki: broken internal link [registry-and-scope.md] file "registry-and-scope.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [注册表与作用域](registry-and-scope.md)：基座注册、名字规范化与 `TaskAgentScope` 的缓存 / 关闭。
-<!-- openwiki: broken internal link [event-protocol.md] file "event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [事件协议](event-protocol.md)：`event_stream` / `stream_items` 声明位背后的 `AgentEvent` 归一化与终态严格契约。
 - [会话恢复](../workflows/session-resume.md)：`resume` / `resume_requires` / checkpoint 的端到端流程。
 - [codex 基座](../integrations/codex-backend.md)、[dsh 基座](../integrations/dsh-backend.md)：能力声明背后的适配层实现。

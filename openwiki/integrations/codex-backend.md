@@ -1,7 +1,7 @@
 ---
 type: integration
 title: 集成：codex 基座（backends/codex 与 codex/ 引擎包）
-description: codex 适配链路全解：backends/codex.py 的接入点配置注入（config_overrides/env、协议→wire_api 映射、沙盒/web_search 覆盖、MCP overrides、effort 归一、惰性 SDK import），codex/ 执行引擎包的 RPC 会话管理、事件流消费归一化与归档-恢复语义，以及 skills.py 逐轮技能收敛与 mcp.py 凭据边界。
+description: codex 适配链路全解：backends/codex.py 的接入点配置注入（config_overrides/env、协议→wire_api 映射、沙盒/web_search 覆盖、MCP overrides、effort 归一、惰性 SDK import），codex/ 执行引擎包的 RPC 会话管理、事件流消费归一化与归档-恢复语义，以及 codex 侧的逐轮技能收敛与 MCP 凭据边界。
 tags: [codex, integration, backend-adapter, mcp, session, sandbox, effort, skills, sdk-pinning]
 verified:
   - by: openwiki/0.9.0
@@ -17,10 +17,16 @@ sources:
     resource: repo://src/agent_harness/codex/consumer.py
   - id: openwiki-source-a6fffa38aeed357d72644704
     resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
   - id: openwiki-source-d79fb00a32f972119eb9814f
     resource: repo://src/agent_harness/mcp.py
   - id: openwiki-source-e9dd9dbbfe900147a9176dea
     resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-f65ca95c20c9a2ee4b472617
+    resource: repo://tests/test_lazy_import.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
@@ -87,7 +93,8 @@ config 顶层键：`provider_id` / `protocol` / `base_url` / `api_key` / `model`
 
 ### MCP overrides（`mcp.py`）
 
-`mcp.py` 是纯翻译层（主机 worker 与容器 executor_server 共用同一份实现，避免键名漂移）。管控**只在调用方显式带上 `mcp_servers` 键时启用**——不传时行为逐字不变（零回归）。关键实测约束（openai-codex 0.147 + `mcp get --json` 验证）：
+<!-- openwiki: broken internal link [skills-and-mcp.md] file "skills-and-mcp.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+技能收敛与 MCP 注入的公共链路见 [skills 与 MCP 公共层](skills-and-mcp.md)，本节只保留 codex 侧消费点。`mcp.py` 是纯翻译层（主机 worker 与容器 executor_server 共用同一份实现，避免键名漂移）。管控**只在调用方显式带上 `mcp_servers` 键时启用**——不传时行为逐字不变（零回归）。关键实测约束（openai-codex 0.147 + `mcp get --json` 验证）：
 
 - **凭据边界**：内置 MCP 的 `env_vars`（stdio）/ `bearer_token_env_var`（http，只取第一个变量名并告警）都只声明**环境变量名**，绝不接收值本身；真实值经 `config["mcp_env"]` 由 `_env()` 在启动 agent 那一刻注入子进程环境变量——不落配置文件、不进 job 包、不进日志。`mcp_audit()` 同样只含标识与传输方式，绝不带 command / url / env_ref。
 - `-c mcp_servers.<id>.command/args/env_vars` → stdio transport；`.url` → `streamable_http`（`transport="http"` 且缺 url 的条目跳过并告警）；`enabled=false` 正常生效。值用 `json.dumps`（`toml_value`）生成 TOML 字面量。清单里完整性不足的条目（标识非法/重复、缺启动命令）一律跳过并告警——宁可少挂一个，也不要让 codex 因「只有 enabled=true、没有 transport」的配置直接起不来。
@@ -97,12 +104,12 @@ config 顶层键：`provider_id` / `protocol` / `base_url` / `api_key` / `model`
 
 ### 沙盒与 effort
 
-- `default_sandbox` 固定为 `Sandbox.full_access`（适配层构造时传入；引擎包 `CodexAgent.__init__` 的独立默认仍是 `Sandbox.read_only`，两者刻意不同——引擎包直接使用时只读最安全，平台基座默认才是要落盘的 full_access）。`sandbox_level_to_codex()` 把统一 `SandboxLevel`（read-only / workspace-write / full-access）翻译成 SDK 枚举，未知/None 一律回退 full_access（与平台现行默认一致）；`CodexSession()` 建会话时也对非 SDK 枚举做同一归一，None 仍走 agent 默认。调用方直接传 SDK `Sandbox` 枚举时显式放行（容器侧 executor_server 就是这么传的），不依赖 value 字符串碰巧同名——否则 SDK 改动枚举值就会静默退化。
-- 思考档位：`config["extra"]["reasoning_effort"]` 存**通用档位**（off/low/medium/high/xhigh），经 `effort.normalize_effort(raw, "codex")` 翻译成 codex 原生值（off→none，其余同名）；同时识别存量手敲的 codex 原生值（none/minimal 等），非法值回退 **low**（默认档位，为压多轮工具往返的累计 token 与墙钟）。`ReasoningEffort` 是 str 子类、构造不校验，必须先归一再构造。`config["extra"]["start_timeout"]` 同样经归一后透传为 `CodexAgent` 启动超时。`sandbox_mode`/`approval_mode` 暂不开放配置注入。
+- `default_sandbox` 固定为 `Sandbox.full_access`（适配层构造时传入；引擎包 `CodexAgent.__init__` 的独立默认仍是 `Sandbox.read_only`，两者刻意不同——引擎包直接使用时只读最安全，平台基座默认才是要落盘的 full_access）。`sandbox_level_to_codex()` 把统一 `SandboxLevel`（read-only / workspace-write / full-access）翻译成 SDK 枚举，未知/None 一律回退 full_access（与平台现行默认一致）；`CodexAgent.session()` 对传入的非 SDK 枚举做同一归一，None 仍走 agent 默认。调用方直接传 SDK `Sandbox` 枚举时显式放行（容器侧 executor_server 就是这么传的），不依赖 value 字符串碰巧同名——否则 SDK 改动枚举值就会静默退化。
+- 思考档位：`config["extra"]["reasoning_effort"]` 存**通用档位**（off/low/medium/high/xhigh），经 `effort.normalize_effort(raw, "codex")` 翻译成 codex 原生值（off→none，其余同名）；同时识别存量手敲的 codex 原生值（none/minimal 等），非法值回退 **low**（默认档位，为压多轮工具往返的累计 token 与墙钟）。`ReasoningEffort` 是 str 子类、构造不校验，必须先归一再构造。`config["extra"]["start_timeout"]` 仅在可解析为正浮点数时才透传为 `CodexAgent` 启动超时，非法值静默忽略；`extra` 本身不是 dict 时整段跳过。`sandbox_mode`/`approval_mode` 暂不开放配置注入。
 
 ### 用户问答注入
 
-`user_input_handler` 支持两种给法：显式形参优先，其次 `config["user_input_handler"]`（注册表路径只能传 config）。签名与 SDK 一致（`(method, params) -> dict`，同步、在 reader 线程内调用）；None 时不碰 SDK 默认处理器，行为逐字不变。
+`user_input_handler` 支持两种给法：显式形参优先，其次 `config["user_input_handler"]`（注册表路径只能传 config）。签名与 SDK 一致（`(method, params) -> dict`，同步、在 reader 线程内调用）；None 时不碰 SDK 默认处理器，行为逐字不变。注入点有两处：`start()` 时替换 `client._client._sync._approval_handler`；以及运行时的 `CodexAgent.set_user_input_handler()` 动态换绑/卸载（None 恢复 SDK 默认处理器）。`SessionManager._get_runtime` 在 runtime 已构建后走后者同步管理器级路由，同步失败只告警、不阻断会话打开。
 
 ## 执行引擎：CodexAgent 生命周期
 
@@ -118,7 +125,7 @@ config 顶层键：`provider_id` / `protocol` / `base_url` / `api_key` / `model`
 
 ## 多轮会话：CodexSession 与归档-恢复语义
 
-`agent.session(thread_id=None, ...)` 返回 `CodexSession` 上下文；`async with` 进入时建线程（`ephemeral=False`，多轮期间保留），**退出时自动 `thread_archive` 归档**——持久线程不归档会在 CLI 子进程里无限累积。agent 已关闭时跳过归档（SDK 客户端方法会静默重启子进程，反而在关闭路径上拉起新进程）。session 的 `approval_mode` 默认 `deny_all`（从不请求审批）：auto_review 在无人值守场景只会让高风险命令莫名被拒，而沙箱本身已是 full-access。
+`agent.session(thread_id=None, ...)` 返回 `CodexSession` 上下文；`async with` 进入时建线程（`ephemeral=False`，多轮期间保留），**退出时自动 `thread_archive` 归档**（带 5s 短超时，失败仅记警告）——持久线程不归档会在 CLI 子进程里无限累积。agent 已关闭时跳过归档（SDK 客户端方法会静默重启子进程，反而在关闭路径上拉起新进程）。session 的 `approval_mode` 默认 `deny_all`（从不请求审批）：auto_review 在无人值守场景只会让高风险命令莫名被拒，而沙箱本身已是 full-access。会话级会话参数缺省值统一用 `is not None` 解析（`__init__` 落为 agent 默认），避免「合法但 falsy」的枚举成员被静默换掉。
 
 ```mermaid
 sequenceDiagram
@@ -144,11 +151,12 @@ sequenceDiagram
 
 上图：CodexSession 的线程创建/恢复与退出归档时序——因为退出即归档，「先 unarchive 再 resume」实际是恢复主路径。
 
-恢复语义的三条关键结论（`_resume_thread`，经探针实测）：
+恢复语义的四条关键结论（`_resume_thread`，经探针实测）：
 
 1. **归档态不能直接 resume**，CLI 明确拒绝（`session xxx is archived. Run codex unarchive xxx first`）。先 `thread_unarchive` 再 `thread_resume` 即恢复，上下文完整保留（跨进程、多轮反复均验证）。实现刻意**不解析错误码**（-32600 是通用 invalid request，绑错误码/文案会随升级静默失效），直接 try → unarchive → 重试；unarchive 也失败时回抛**原始**异常，不被掩盖。
-2. **恢复模式下 sandbox / cwd / model / approval_mode 一律不生效，沿用原线程设置——这是刻意设计**。`__init__` 已把 None 解析成 agent 默认值（如 read_only），若透传给 thread_resume 会覆盖原线程的 workspace_write，返工时症状是「模型说写好了但文件不存在」，极难排查。
-3. `session(skills=...)` 参数**收了但忽略**：codex 的技能能力是会话内的 `apply_skills()`，建会话阶段还没有 client 句柄；收到就忽略，避免上层为两个基座写两套调用顺序。
+2. **恢复模式下 sandbox / cwd / model 一律不生效，沿用原线程设置——这是刻意设计**。`__init__` 已把 None 解析成 agent 默认值（如 read_only），若透传给 thread_resume 会覆盖原线程的 workspace_write，返工时症状是「模型说写好了但文件不存在」，极难排查。唯一例外是审批模式：非交互恢复（1.1.2）会显式把 `approval_mode` 覆盖成本轮默认档位（旧版 SDK 不支持时经 TypeError 回退沿用线程原设置）——否则线程上次以「用户审批（on-request）」创建、这次关闭交互后，恢复出的线程仍会沿用旧审批策略。
+3. **交互模式（`allow_user_input=True`）改写审批线程语义**：新建线程直接走 SDK 私有 wire 参数（`approval_policy=on_request` + `approvals_reviewer=user`，SDK 未暴露时回退常规 thread_start），恢复时走 `_resume_thread_user_approval` 显式覆盖为同一策略；`SessionManager` 在调用方显式给出用户输入处理器时自动置位该开关。
+4. `session(skills=...)` 参数**收了但忽略**：codex 的技能能力是会话内的 `apply_skills()`，建会话阶段还没有 client 句柄；收到就忽略，避免上层为两个基座写两套调用顺序。注册表能力 `skills_at_session_start=False` 使 `SessionManager` 对 codex 根本不下发该参数（只有 dsh 这类启动期技能基座才随会话创建传入）。
 
 `CodexSession` 还提供：`cancel()`（直接 `handle.interrupt()` 中断 CLI 侧在跑的 turn，与平台层「Redis 标志 + 租约」取消互补；只作用于当前 in-flight 轮，不设残留标记）；`last_record` 挂在 session 上而非 agent（agent 是单例，多会话并发会串号）；`stream()` 复用会话线程流式追问（刻意没有 model/sandbox/cwd 参数——线程创建时已固化）；`stream_events()` 把同一套流归一成统一事件协议 `AgentEvent`（双轨旁路，供业务逐步迁移）。
 
@@ -157,12 +165,13 @@ sequenceDiagram
 技能有两条通道，且有一个重要实测警告：
 
 - **逐轮 SkillInput**：`ask()`/`stream()` 支持 `skills=[SkillInput(name=..., path=...)]`，`_compose_run_input` 把文本在前、技能在后组成 InputItem 列表（无技能时原样返回字符串，历史调用方零改动）。⚠️ **实测 SDK 自带的 codex 二进制不采纳它**（探针三种形态均无效）——别把功能正确性建立在这个参数上。技能是逐轮输入项而非会话属性：同一会话的不同轮次可挂不同技能。
-- **cwd 发现 + 显式注入**：codex 的技能来源只有两处——用户级 `~/.agents/skills` 与 `~/.codex/skills`，以及**最近 `.git` 祖先**下的 `.agents/skills`；cwd 的其它祖先一律不看（探针实证：临时目录只造 `.agents/skills` 不出现，补一个 `.git` 目录立刻出现）。「把技能塞进某个上级目录」不是稳定契约，显式追加靠 `apply_skills()` 经 `skills/extraRoots/set`。注意 `extraRoots` 是**覆盖式 set**（每次必须下发完整集合，不能增量——增量会导致上次注入的根被顶掉；set 本身不去重，已在默认发现里的技能再传同一目录会出现两次）；`enforce_skill_selection()` 进一步经 `skills/config/write` 按注入根收敛技能开关（`apply_skills` 排不掉系统技能默认发现——codex 会把自带系统技能 seed 到 `CODEX_HOME/skills/.system`，任何会话里都可见）。技能名以 `SKILL.md` frontmatter 的 `name` 为键，不是目录名（`_skill_name_from_dir` 读不到 frontmatter 才退回目录名）。
-- **逐轮收敛（skills.py，跨基座公共逻辑）**：`skills.py::enforce_skill_selection` 是纯函数式公共层——它不持有任何 SDK 句柄，而是由调用方注入 `list_skills`（包 `skills/list` 原始结果）与 `write_skill`（包 `skills/config/write`）两个回调。codex 侧 `CodexSession.enforce_skill_selection()` 走 `_client()._client._sync._request_raw` 私有透传把这两个回调接进公共逻辑，并逐轮收敛：**本轮注入根之内的技能 = enabled，其余 = disabled**（空 `roots` 也会把非系统技能关掉；`keep_system_skills=True` 保留系统技能）。返回 `{supported, enabled, changed, reason}`，`enabled` 是本轮真正可用的技能名（比 SDK 的 `visible` 更准——后者把 disabled 的也算进去）。不变量：**技能是增强项，任何失败（RPC 抛错、`skills/list` 返回结构异常、单个开关切换失败）都降级为按现状处理或 `supported=False`，绝不抛异常拖垮整轮**；`enabled` 判定用 `item.get("enabled") is not False`——字段缺失必须按开启处理，`bool(None)` 会把「没写该字段」误判成「已经关了」而漏关。对照：dsh 的技能根是进程启动参数，不走逐轮开关，其 `enforce_skill_selection` 恒返回 `supported=False`（见 [dsh 基座](dsh-backend.md)）。
+- **cwd 发现 + 显式注入**：codex 的技能来源只有两处——用户级 `~/.agents/skills` 与 `~/.codex/skills`，以及**最近 `.git` 祖先**下的 `.agents/skills`；cwd 的其它祖先一律不看（探针实证：临时目录只造 `.agents/skills` 不出现，补一个 `.git` 目录立刻出现）。「把技能塞进某个上级目录」不是稳定契约，显式追加靠 `apply_skills()` 经 `skills/extraRoots/set`。注意 `extraRoots` 是**覆盖式 set**（每次必须下发完整集合，不能增量——增量会导致上次注入的根被顶掉；set 本身不去重，已在默认发现里的技能再传同一目录会出现两次）；实现三步走：先 `skills/list` 读现状（只用于 `alreadyVisible` 提示，**不**决定传不传）→ `skills/extraRoots/set` 下发完整 requested 集合 → 再次 `skills/list` 回读校验（沿用旧结果会把「其实已不可见」的技能报成可见）。只作用于本 client 进程，不写 `~/.codex/config.toml`。技能名以 `SKILL.md` frontmatter 的 `name` 为键，不是目录名（`_skill_name_from_dir` 读不到 frontmatter 才退回目录名）。
+<!-- openwiki: broken internal link [skills-and-mcp.md] file "skills-and-mcp.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+- **逐轮收敛（skills.py，跨基座公共逻辑）**：技能收敛与 MCP 注入的公共链路见 [skills 与 MCP 公共层](skills-and-mcp.md)。`skills.py::enforce_skill_selection` 是纯函数式公共层——它不持有任何 SDK 句柄，而是由调用方注入 `list_skills`（包 `skills/list` 原始结果）与 `write_skill`（包 `skills/config/write`）两个回调。codex 侧消费点：`CodexSession.enforce_skill_selection()` 走 `_client()._client._sync._request_raw` 私有透传把这两个回调接进公共逻辑，并逐轮收敛：**本轮注入根之内的技能 = enabled，其余 = disabled**（`apply_skills` 的 `extraRoots/set` 排不掉系统技能默认发现——codex 会把自带系统技能 seed 到 `CODEX_HOME/skills/.system`，任何会话里都可见；空 `roots` 也会把非系统技能关掉；`keep_system_skills=True` 保留系统技能）。返回 `{supported, enabled, changed, reason}`，`enabled` 是本轮真正可用的技能名（比 SDK 的 `visible` 更准——后者把 disabled 的也算进去）。不变量：**技能是增强项，任何失败（RPC 抛错、`skills/list` 返回结构异常、单个开关切换失败）都降级为按现状处理或 `supported=False`，绝不抛异常拖垮整轮**；`enabled` 判定用 `item.get("enabled") is not False`——字段缺失必须按开启处理，`bool(None)` 会把「没写该字段」误判成「已经关了」而漏关。对照：dsh 的技能根是进程启动参数，不走逐轮开关，其 `enforce_skill_selection` 恒返回 `supported=False`（见 [dsh 基座](dsh-backend.md)）。
 
 ## CodexConversationHub：消费者模型的会话边界
 
-`CodexConversationHub` 在 `CodexAgent` 之上做并发对话会话中心：一个 `task_id` = 一个对话会话，`submit()` 立即返回 conv_id，`send()` 追加追问，信号量（`max_concurrent`，默认 5）控制全局并发轮次上限。`stream()` 是普通方法（立即校验并返回异步迭代器）而非 async 生成器——后者会把参数错误推迟到首次迭代才暴露；流式块缓存在会话内、订阅者各持独立游标（`stream_cond` 条件变量唤醒），跑完再订阅也拿得到全量、多订阅者互不抢消费。
+`CodexConversationHub` 在 `CodexAgent` 之上做并发对话会话中心：一个 `task_id` = 一个对话会话，`submit()` 立即返回 conv_id，`send()` 追加追问，信号量（`max_concurrent`，默认 5）控制全局并发轮次上限（跨会话共享，`start()` 时创建、幂等）。`stream()` 是普通方法（立即校验并返回异步迭代器）而非 async 生成器——后者会把参数错误推迟到首次迭代才暴露；流式块缓存在会话内、订阅者各持独立游标（`stream_cond` 条件变量唤醒），跑完再订阅也拿得到全量、多订阅者互不抢消费。
 
 **两条路径的边界是本组件最重要的语义**：
 
@@ -180,4 +189,6 @@ sequenceDiagram
 - [Capabilities](../concepts/capabilities.md)：codex 规格声明的能力（沙盒档位 per_turn、interrupt/steer、apply_skills、resume 等）
 - [Configuration](../concepts/configuration.md)：接入点配置 dict 的字段来源
 - [会话状态抽象](../concepts/session-state.md)：SessionState / SessionStore 与 home 交接的跨基座抽象
+<!-- openwiki: broken internal link [skills-and-mcp.md] file "skills-and-mcp.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+- [skills 与 MCP 公共层](skills-and-mcp.md)：技能收敛与 MCP 注入的跨基座公共链路（本页只保留 codex 侧消费点）
 - [dsh 基座](dsh-backend.md)：另一基座的对照实现（MCP 的 sse 端点由 dsh 承接）

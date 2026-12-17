@@ -12,14 +12,13 @@ sources:
     resource: repo://src/agent_harness/conversation.py
   - id: openwiki-source-43c961228ae312ef1ef715de
     resource: repo://src/agent_harness/pool.py
+  - id: openwiki-source-844b0c61648534bfab5dfe60
+    resource: repo://tests/test_fault_matrix.py
   - id: openwiki-source-04bd42d13652df0726ce38dc
     resource: repo://tests/test_pool.py
   - id: openwiki-source-a4705dd60ff1ea0de46fa087
     resource: repo://tests/test_v040.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 工作流：池调度与租约生命周期

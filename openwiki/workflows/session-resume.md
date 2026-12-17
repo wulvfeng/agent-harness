@@ -23,9 +23,6 @@ sources:
   - id: openwiki-source-2beb2029195dc98dd55300d0
     resource: repo://tests/test_session_manager.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 工作流：会话恢复与 checkpoint 交接

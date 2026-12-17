@@ -3,9 +3,20 @@ type: workflow
 title: 工作流：StepRunner 单步执行内核
 description: 讲清工作流步骤与聊天共用的单轮执行内核——StepRequest 输入与 StepOutcome 结果归集口径（reply/status/text_chars/usage/tool_events/thread_id）、run()（TaskAgentScope 工作流入口）与 run_chat()（已建会话的容器执行器入口）两条路径、TaskContext 与技能注入，以及 0.9.0 起失败/取消终态必抛 HarnessError 子类、终态后限时 drain 与显式关闭的终态契约。
 tags: [step-runner, terminal-policy, task-context, skill-injection, workflow-step, drain-timeout]
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
+  - id: openwiki-source-0e5e621a1905aaed77a7fdc6
+    resource: repo://src/agent_harness/scope.py
+  - id: openwiki-source-43631466fcf0a29673d5d805
+    resource: repo://src/agent_harness/steps.py
+  - id: openwiki-source-e905527871d40f0e8ebdd80a
+    resource: repo://src/agent_harness/terminal.py
+  - id: openwiki-source-844b0c61648534bfab5dfe60
+    resource: repo://tests/test_fault_matrix.py
+  - id: openwiki-source-e510e56888bda49e28e3d969
+    resource: repo://tests/test_steps.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 工作流：StepRunner 单步执行内核

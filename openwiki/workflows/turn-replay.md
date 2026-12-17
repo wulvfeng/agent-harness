@@ -16,7 +16,12 @@ sources:
     resource: repo://tests/test_fault_matrix.py
   - id: openwiki-source-fedd8e7044407c7c5053e7d3
     resource: repo://tests/test_journal.py
+  - id: openwiki-source-e57c0cc30106f6c130e549d1
+    resource: repo://tests/test_public_api.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.9.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 工作流：断线重连与 TurnJournal 回放
@@ -33,7 +38,7 @@ GET /v1/chat/turns/{turn_id}/events?afterSeq=4
 ```
 
 库内的对应入口是 `ConversationRunner.turn_events()`
-（[conversation.py](../../src/agent_harness/conversation.py) `#L1001-L1012`），
+（[conversation.py](../../src/agent_harness/conversation.py) `#L1156-L1166`），
 它是对 `TurnJournal.get()` 的薄封装。轮次整体编排见
 [ConversationRunner 轮次编排](conversation-turn.md)，事件字段口径见
 <!-- openwiki: broken internal link [../concepts/event-protocol.md] file "../concepts/event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
@@ -42,22 +47,22 @@ GET /v1/chat/turns/{turn_id}/events?afterSeq=4
 ## Journal 在轮次编排中的位置
 
 `ConversationRunner.__init__` 接受可选的 `journal: TurnJournal` 参数，缺省自建一个
-默认配置的实例（`conversation.py` `#L358-L377`）。一轮 `stream()` 中 Journal 只有
+默认配置的实例（`conversation.py` `#L414-L435`）。一轮 `stream()` 中 Journal 只有
 三类写点，全部围绕「先记账、再交付」：
 
 1. **登记**：进入 `stream()` 后立即 `journal.start(turn_id, owner, key)`，把轮次
-   置为 `running` 并挂上归属信息（`#L450`）。`start()` 对重复 `turn_id` 直接返回、
+   置为 `running` 并挂上归属信息（`#L577`）。`start()` 对重复 `turn_id` 直接返回、
    不覆盖已有记录——Runner 注册阶段本就会用 `DuplicateTurnError` 拒绝重复执行，
    这里守住 Journal 内部一致性。
 2. **追加**：内部 `record()` 闭包在**每个事件 yield 给消费方之前**同步
-   `journal.append()`（`#L488-L490`）。也就是说 Journal 里的事件序列与消费方
+   `journal.append()`（`#L609-L611`）。也就是说 Journal 里的事件序列与消费方
    收到的序列一致，且写入总是先于交付。
 3. **收尾**：`journal.finish(turn_id, status, ...)` 在四条终态路径上被调用，
    见下文状态机。
 
 `turn_id` 的去重也依赖 Journal：请求方显式传入的 `turn_id` 若已存在于
 `self._active` **或** `self.journal.has()`，直接抛 `DuplicateTurnError`；自动生成的
-uuid 也会循环重取直到两者都不冲突（`#L424-L431`）。这保证回放接口的 `turn_id`
+uuid 也会循环重取直到两者都不冲突（`#L549-L558`）。这保证回放接口的 `turn_id`
 键空间在整个留存窗口内唯一。
 
 ## 轮次状态机与回放判定
@@ -81,20 +86,20 @@ stateDiagram-v2
 
 | 状态 | 触发路径 | 写入点（conversation.py） |
 | --- | --- | --- |
-| `running` | `journal.start()`，进入 `stream()` 即置位 | `#L450` |
-| `completed` | 收到成功终态且 checkpoint 落盘成功；`finish()` 带 `result`（`reply` / `usage` / `chars` / `session_id`） | `#L825-L831` |
-| `failed` | 流内 `turn.failed` 终态、或流外阶段（acquire / resume / skills / checkpoint）异常补发终态后记账 | `account_failed`，`#L501-L508` |
-| `cancelled` | `runner.cancel()` 触发的 `_UserCancelled`、流内 `turn.cancelled`、或外部 `asyncio.CancelledError` | `account_cancelled`，`#L492-L499` |
-| `interrupted` | 消费方提前关闭生成器（`GeneratorExit`）——只记账不交付事件 | `account_interrupted`，`#L510-L517` |
+| `running` | `journal.start()`，进入 `stream()` 即置位 | `#L577` |
+| `completed` | 收到成功终态且 checkpoint 落盘成功；`finish()` 带 `result`（`reply` / `usage` / `chars` / `session_id`） | `#L963-L969` |
+| `failed` | 流内 `turn.failed` 终态、或流外阶段（acquire / resume / skills / checkpoint）异常补发终态后记账 | `account_failed`，`#L622-L629` |
+| `cancelled` | `runner.cancel()` 触发的 `_UserCancelled`、流内 `turn.cancelled`、或外部 `asyncio.CancelledError` | `account_cancelled`，`#L613-L620` |
+| `interrupted` | 消费方提前关闭生成器（`GeneratorExit`）——只记账不交付事件 | `account_interrupted`，`#L631-L638` |
 
 三条关键记账规则：
 
 - **终态承诺一次性**：`terminal_recorded` 标志保证终态只被记账一次。成功路径在
   checkpoint 完成后、交出 `session.checkpointed` / `turn.completed` **之前**就
   置位并 `finish("completed")`——消费方可能在收到终态事件后立即停止迭代，不能
-  漏记。此后消费方关闭流、异常、甚至 `cancel()` 都不再改写终态（`#L808-L833`）。
+  漏记。此后消费方关闭流、异常、甚至 `cancel()` 都不再改写终态（`#L946-L971`）。
 - **`interrupted` 不交付事件**：消费方已经关闭，再 yield 有风险，所以只写
-  Journal 与指标（`#L893-L896`）。
+  Journal 与指标（`#L1037-L1040`）。
 - **`finish()` 永不抛**：目标记录已被淘汰或从未 `start` 时，补建一条空归属
   记录而不是抛错——旁路日志不能打断主流程（`journal.py` `#L177-L201`）。
 
@@ -144,11 +149,11 @@ flowchart TD
 可能带自己的 `turn_id` 与不连续的 `sequence`，所以 `ConversationRunner` 在写入
 前**统一重排**：每个对外事件都经 `replace(raw_ev, turn_id=turn_id,
 sequence=next_seq())` 用本轮的请求 `turn_id` 与单调计数器重新赋值
-（`conversation.py` `#L686-L692`），`next_seq()` 每轮从 1 起严格递增。两个细节：
+（`conversation.py` `#L824-L832`），`next_seq()` 每轮从 1 起严格递增。两个细节：
 
 - **成功终态被扣住不占号**：收到 `turn.completed` 时先存下事件并 `break`，
   **不分配序号**——`session.checkpointed` 要先占下一个连续序号，最终
-  `turn.completed` 再取再下一个（`#L664-L675`、`#L772-L780`）。这保证成功轮次
+  `turn.completed` 再取再下一个（`#L811-L817`、`#L942-L946`）。这保证成功轮次
   的尾部序号序列是 `... checkpointed, completed` 且连续。
 - **补发终态同样走 `next_seq()`**：失败 / 取消的补发终态事件（`terminal_event_for`）
   与消费方路径上的序号共用同一计数器，Journal 中不会出现重复或空洞的序号。
@@ -212,6 +217,14 @@ Journal 是旁路日志，必须保证「调用方改自己那份，污染不到
 | `reset_required` | 增量续传不可信，需重拉 `after_seq=0` 完整快照 |
 | `result` | 成功轮次的 `reply` / `usage` / `chars` / `session_id` |
 | `owner` / `key` / `error` | 归属与失败原因 |
+
+1.0 公开 API 契约（test_public_api.py `#L47-L56`、`#L185-L207`）划清了承诺边界：
+回放结果的**承诺字段**是 `turn_id / status / active / error / truncated /
+event_count / first_sequence / last_sequence / created_at / updated_at / result /
+events / reset_required`；`owner` 与 `key` 是**未承诺的内部字段**，传输层通常
+会剥离，消费方不应依赖它们。同样，`max_turns` / `max_events_per_turn` 只是
+Journal 的实现参数，**不在 1.0 承诺内**——客户端不应假设任何留存容量，只应
+依赖 `truncated` / `reset_required` 信号做决策。
 
 一次成功轮次的回放会看到 `text.delta` → … → `session.checkpointed` →
 `turn.completed` 的完整序列，且 `result.reply` 与正文一致
