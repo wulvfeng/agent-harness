@@ -3,48 +3,6 @@ type: architecture-overview
 title: 架构总览：分层 Harness 抽象与模块地图
 description: agent-harness 包的分层结构（调用方 → 契约/注册表/生命周期核心层 → 编排层 → 基座适配层 → SDK 子进程）、零核心依赖与惰性 SDK 加载规则、stream()/stream_events() 双轨设计，以及源模块到职责的地图。
 tags: [architecture, layering, lazy-import, dependencies, module-map]
-sources:
-  - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
-    resource: repo://CHANGELOG.md
-  - id: openwiki-source-05ccef8d4cf1698187f20464
-    resource: repo://pyproject.toml
-  - id: openwiki-source-23775c3de52f3ab95a13cb8b
-    resource: repo://README.md
-  - id: openwiki-source-a255bd6ba6812a1aa2440a24
-    resource: repo://src/agent_harness/backends/codex.py
-  - id: openwiki-source-c0fd7a7089969408a2aaedfd
-    resource: repo://src/agent_harness/backends/dsh.py
-  - id: openwiki-source-711db65cdcfcb9a8deac5371
-    resource: repo://src/agent_harness/codex/__init__.py
-  - id: openwiki-source-a6fffa38aeed357d72644704
-    resource: repo://src/agent_harness/codex/service.py
-  - id: openwiki-source-a2c9eda5adea7140a038c2f4
-    resource: repo://src/agent_harness/contracts.py
-  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
-    resource: repo://src/agent_harness/conversation.py
-  - id: openwiki-source-a69111bcdc3a199f30bc3cef
-    resource: repo://src/agent_harness/errors.py
-  - id: openwiki-source-771bca798630166790e4078d
-    resource: repo://src/agent_harness/events.py
-  - id: openwiki-source-43c961228ae312ef1ef715de
-    resource: repo://src/agent_harness/pool.py
-  - id: openwiki-source-e9dd9dbbfe900147a9176dea
-    resource: repo://src/agent_harness/registry.py
-  - id: openwiki-source-0e5e621a1905aaed77a7fdc6
-    resource: repo://src/agent_harness/scope.py
-  - id: openwiki-source-713a3c1614256d77398f1f66
-    resource: repo://src/agent_harness/session.py
-  - id: openwiki-source-43631466fcf0a29673d5d805
-    resource: repo://src/agent_harness/steps.py
-  - id: openwiki-source-e905527871d40f0e8ebdd80a
-    resource: repo://src/agent_harness/terminal.py
-  - id: openwiki-source-578cccd7b0c7b66dd1c2a3c3
-    resource: repo://src/agent_harness/testing.py
-  - id: openwiki-source-f65ca95c20c9a2ee4b472617
-    resource: repo://tests/test_lazy_import.py
-  - id: openwiki-source-e57c0cc30106f6c130e549d1
-    resource: repo://tests/test_public_api.py
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 架构总览：分层 Harness 抽象与模块地图
@@ -74,7 +32,8 @@ re-export 后业务代码零改动。默认值同样逐字保留（最大兼容�
 
 ## 版本史即模块地图
 
-`CHANGELOG.md` 的版本线解释了各子系统为什么存在，读源码前先看这条线：
+当前包版本为 **1.0.1**（`pyproject.toml` 的 `version`）。`CHANGELOG.md` 的版本线
+解释了各子系统为什么存在，读源码前先看这条线：
 
 | 版本 | 引入的子系统 | 动机（README/CHANGELOG 口径） |
 | --- | --- | --- |
@@ -85,6 +44,17 @@ re-export 后业务代码零改动。默认值同样逐字保留（最大兼容�
 | 0.5.0 | `pool.RuntimePool` | 按 `(owner, session key)` 池化：同会话串行、不同会话并行，隔离进程级技能状态 |
 | 0.6.0/0.7.0 | `handoff`（滚动摘要 + `TaskContext`）/ `conversation.ConversationRunner` | 跨基座/换模型/home 丢失后的上下文交接；对话轮次编排本地与容器共用一份实现 |
 | 0.8.x | `journal.TurnJournal` / `steps.StepRunner` / 终态与指标修复 | 执行可靠性：事件回放、单步内核、终态唯一、异常分类、指标守恒 |
+| 0.9.0 | `terminal.TerminalPolicy` / `TerminalStream` | 终态策略唯一真相源（此前分散在 events/conversation/steps 三处）：首个终态生效、异常与终态一致、缺失终态、限时 drain、显式关闭；同时修复 StepRunner 把失败执行当成功返回的缺陷 |
+| 0.9.1 | `agent_harness.testing.BackendContract` | 第三方后端契约测试工具（实现 `create_backend()` 即可自验事件协议/终态/资源关闭）+ README 公共 API 稳定性（Stable/Internal）分级声明；`TerminalStream` 对消费方主动提前退出改为只关闭、不判契约违反 |
+| 1.0.0/1.0.1 | 公共 API 兼容性承诺 + `tests/test_public_api.py` 守卫 | 首个稳定版：同一主版本内不破坏签名与已文档化语义，Stable 导出、异常层级、序号规则、终态语义由 20 项测试钉死；1.0.1 修复终态关闭缺陷（外部取消时漏掉显式关闭、`GeneratorExit` 期间再抛新异常、契约测试遇阻塞后端挂死） |
+
+**已知限制（1.0 范围外，改动/发布前须知）**：真实 Codex / DSH 双基座的长时间运行
+与并发压测**尚未执行**，当前正确性建立在 300 项单测 / 故障矩阵 / 契约自测之上
+（第三方后端可用 `agent_harness.testing.BackendContract` 自验）；平台侧尚未同步
+1.0.0 wheel，执行器镜像需**手动重建**。
+
+1.0 起公共 API 纳入兼容性承诺：同一主版本内不破坏签名与已文档化的行为语义，
+确需变更走「新增 + 弃用期」，不直接删除（README「公共 API 稳定性（1.0 起）」）。
 
 ## 全局约束（改动前必读）
 
@@ -99,11 +69,23 @@ re-export 后业务代码零改动。默认值同样逐字保留（最大兼容�
   任何 SDK import；SDK import 只允许发生在后端工厂函数/适配层内部（见下节），
   由 `tests/test_lazy_import.py` 守护。
 - **SDK 经 extras 安装且硬钉 `==` 版本**：`codex` extra 钉住
-  `openai-codex==0.172.0` / `openai-codex-cli-bin==0.172.0`，`dsh` extra 钉住
-  `deepseek-harness-sdk==0.2.2rc2` / `deepseek-harness-runtime-bin==0.2.2rc2`。
-  原因是适配器依赖 SDK 内部结构（如 `_sync._approval_handler` 私有路径），版本漂移会
-  静默失效；dsh 侧运行时二进制必须与 SDK 同版本，显式列出便于排查装错版本。
+  `openai-codex==0.172.0` / `openai-codex-cli-bin==0.172.0`（另带
+  `pydantic==2.13.5`），`dsh` extra 钉住 `deepseek-harness-sdk==0.2.2rc2` /
+  `deepseek-harness-runtime-bin==0.2.2rc2`（同样带 `pydantic==2.13.5`）；
+  `[all]` extra 把两家 SDK 与 pydantic 一并列出。README 明示钉版本的原因是
+  「适配器与 SDK 版本强耦合」；README「已知限制」进一步点出适配器依赖 SDK 内部
+  结构（如 `_sync._approval_handler`），版本漂移会静默失效。pyproject 注释说明
+  dsh 的运行时二进制必须与 SDK 同版本（SDK 会自行钉住），这里显式列出便于排查
+  装错版本。
 - **Python 版本锁 `>=3.12,<3.13`**（`requires-python`）。
+- **公共 API 兼容性承诺（1.0.0 起）**：`AgentRuntime` / `AgentSession` /
+  `AgentEvent` / `EventType` / `ConversationRunner` / `TurnRequest` / `StepRunner` /
+  `StepOutcome` / `TurnJournal` / `RuntimePool` / `ExecutionPhase` /
+  `TerminalPolicy` / `TerminalStream` / `testing.BackendContract` / 异常层级与
+  `classify_error()` 返回值 / 事件序号规则 / 终态语义均为 **Stable**；同一主版本内
+  不破坏签名与已文档化语义，确需变更走「新增 + 弃用期」。`tests/test_public_api.py`
+  （20 项）把承诺变成可执行守卫。`backends/` 与 `codex/` 下的 SDK 适配为
+  **Internal**，不保证跨 SDK 版本稳定。详见 README「公共 API 稳定性（1.0 起）」章节。
 - **未安装任何 SDK 时 `import agent_harness` 不报错**（惰性加载），由
   [tests/test_lazy_import.py](../../tests/test_lazy_import.py) 用独立子进程守护：
   import 本包不得拉入 `openai_codex` / `deepseek_harness` / `django`，且注册表
@@ -125,6 +107,7 @@ flowchart TD
         POOL["pool.py RuntimePool"]
         SESSION["session.py SessionManager"]
         JOURNAL["journal.py TurnJournal"]
+        TERMINAL["terminal.py TerminalPolicy / TerminalStream"]
     end
 
     subgraph CORE["核心层（仅 stdlib，零 SDK / 零 Django）"]
@@ -133,6 +116,7 @@ flowchart TD
         CONTRACTS["contracts.py AgentRuntime / AgentSession"]
         CAPS["capabilities.py 能力模型"]
         EVENTS["events.py 统一事件协议"]
+        CONFIG["config.py / effort.py 配置"]
     end
 
     subgraph ADAPT["适配层（唯一 import SDK 的位置）"]
@@ -147,14 +131,18 @@ flowchart TD
     BIZ --> RUNNER
     BIZ --> STEP
     RUNNER --> POOL
+    RUNNER --> TERMINAL
+    RUNNER --> JOURNAL
+    RUNNER --> EVENTS
+    RUNNER --> CONFIG
+    STEP --> TERMINAL
     POOL --> SESSION
     SESSION --> SCOPE
-    SESSION --> JOURNAL
+    SESSION --> EVENTS
     SCOPE --> REG
     SCOPE --> CONTRACTS
     REG --> CONTRACTS
     REG --> CAPS
-    SCOPE --> EVENTS
     REG -- "build 时惰性 import 工厂闭包" --> CODEX_AD
     REG -- "build 时惰性 import 工厂闭包" --> DSH_AD
     CODEX_AD --> ENGINE
@@ -171,12 +159,10 @@ flowchart TD
   `AgentSession` 两个 `runtime_checkable` Protocol（新别名 `HarnessRuntime` /
   `HarnessSession`），名字与语义和平台既有 `core.agent` 逐字一致，保证切换 re-export 时
   业务零改动；`AgentBackend` 枚举解析基座名，空值回落默认 codex。
-<!-- openwiki: broken internal link [contracts-and-registry.md] file "contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   详见[契约与注册表](contracts-and-registry.md)。
 - [registry.py](../../src/agent_harness/registry.py)：基座注册表，替代硬编码 if/else。
   默认注册 codex / dsh 两家并附带能力声明；重复注册同名报错（防第三方包覆盖内置基座）；
   第三方基座通过 `register()` 加入、不改工厂代码。`capabilities()` 对未声明者返回全 False
-<!-- openwiki: broken internal link [contracts-and-registry.md] file "contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   的保守默认而非 None。详见[契约与注册表](contracts-and-registry.md)。
 - [scope.py](../../src/agent_harness/scope.py)：任务级生命周期。`TaskAgentScope` 按基座缓存
   实例（一个任务 = 每基座一个激活实例），每基座一把 `asyncio.Lock` 保证并发首次调用只起
@@ -184,12 +170,10 @@ flowchart TD
   `CLOSE_TIMEOUT=30.0` 超时且失败不向上抛（收尾路径）；`build_agent()` 走注册表构造未启动
   实例。`resolve_backend()` 的取值优先级：显式注入的 settings → Django settings →
   环境变量 `GEN_AGENT_BACKEND` → 默认 codex。
-<!-- openwiki: broken internal link [contracts-and-registry.md] file "contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   详见[契约与注册表](contracts-and-registry.md)。
 - [capabilities.py](../../src/agent_harness/capabilities.py)：统一能力模型
   （`HarnessCapabilities` / `SandboxLevel` / `StreamChunkSpec` 等），布尔能力保守默认
-<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  False，差异「声明 + 执行报告」显式化。详见[能力模型](../concepts/capabilities.md)。
+  False，差异「声明 + 执行报告」显式化。详见[能力模型](../concepts/capability-model.md)。
 - [events.py](../../src/agent_harness/events.py) / [errors.py](../../src/agent_harness/errors.py)：
   统一事件协议 v1（`iter_agent_events` / `iter_session_events`，严格终态契约）与
   `HarnessError` 异常族 + `classify_error`。事件协议与轮次编排的机制详见
@@ -206,9 +190,22 @@ flowchart TD
   `(owner, session key)`，每会话一个独立 `SessionManager` → 独立基座进程；同会话串行、
   不同会话并行；容量上限 / 空闲回收 / 配置重建 / 异常重建。
 - [conversation.py](../../src/agent_harness/conversation.py)：`ConversationRunner` 对话
-  轮次统一编排（池租约 → `resume_detailed` → 上下文注入 → 技能 → 统一事件 →
-  checkpoint → `session.checkpointed` → `turn.completed`），本地 Django 与容器执行器
-  共用一份实现。详见[轮次编排](conversation-orchestration.md)。
+  轮次统一编排。模块 `__all__` 导出 `ConversationMetrics` / `ConversationRunner` /
+  `DuplicateTurnError` / `ExecutionPhase` / `TurnRequest` 与摘要包裹常量
+  `SUMMARY_PREFIX` / `SUMMARY_SUFFIX`。模块 docstring 明确列出关键保证：**结构化输入**（`prompt` 是用户
+  原文、`history` 独立传入，不靠中文标记猜有无回放）、**done 顺序**（checkpoint
+  成功后才发 `session.checkpointed`，最后才发 `turn.completed`）、**终态严格**
+  （失败/取消/缺失终态都抛异常、不进 checkpoint）、**技能收敛**（每轮无条件
+  `apply_skills` + 逐轮 `enforce_skill_selection`，失败只告警）、**上下文交接**
+  （新建会话按「结构化任务上下文 → 历史回放/滚动摘要」顺序注入）、**可观测性**
+  （`stats()` 汇总池与对话指标）。本地 Django 与容器执行器共用一份实现。
+  详见[轮次编排](conversation-orchestration.md)与
+  [ConversationRunner 轮次工作流](../workflows/conversation-turn.md)。
+- [terminal.py](../../src/agent_harness/terminal.py)：终态策略**唯一真相源**
+  （0.9.0）——`TerminalPolicy`（首个终态生效、异常与终态一致、缺失终态、限时
+  drain、显式关闭上游）与即用封装 `TerminalStream`；`ConversationRunner` 与
+  `StepRunner` 共用同一套实现，终结 0.8.x 三处各维护一部分规则、改一处漏一处的
+  分散状态。
 - [journal.py](../../src/agent_harness/journal.py)：`TurnJournal` 有界内存轮次日志，
   供断线重连与事后排查（`after_seq` 增量回放、序号缺口/游标超前检测）。
 - [steps.py](../../src/agent_harness/steps.py)：`StepRunner` 单轮（工作流步骤）执行内核，
@@ -246,6 +243,9 @@ flowchart TD
   按厂商 if。
 - 双轨共享严格终态契约（0.6.2 起默认 `strict=True`）：只有 `turn.completed` 算成功，
   `turn.failed` / `turn.cancelled` / 缺失终态都会补发事件并抛 `HarnessError` 子类。
+- 0.9.0 起，终态之上的规则（首个终态生效、异常与终态一致、缺失终态、显式关闭
+  上游）收进 `terminal.py`，由 `ConversationRunner` / `StepRunner` 共用，避免
+  events / conversation / steps 三处各维护一部分。详见[轮次编排](conversation-orchestration.md)。
 
 ## 惰性加载机制
 
@@ -256,7 +256,9 @@ flowchart TD
    包在工厂闭包 `_codex` / `_dsh` 里——只有 `registry.build()` 真正构造某家基座时才触发。
 2. `backends/codex.py` 顶层 import `codex/` 引擎包，而 `codex/service.py` 顶层 import
    `openai_codex`；因此 SDK import 只沿「构造 codex 基座」这一条路径发生。适配器内部
-   连 `openai_codex.Sandbox` 都放在函数里 import（`_full_access_sandbox()`）。
+   连 `openai_codex.Sandbox` 都放在函数里 import（`_full_access_sandbox()`）。dsh 侧同理：
+   `backends/dsh.py` 的模块顶层不 import `deepseek_harness`，相关 import 全部发生在
+   构造/校验函数内部。
 3. `tests/test_lazy_import.py` 在独立子进程中验证：import 本包后 `sys.modules` 里不得出现
    SDK 模块与 django，且注册表/能力查询/`resolve_backend()` 在无 SDK 环境全绿。
 
@@ -277,7 +279,7 @@ flowchart TD
 | `config.py` | 配置 | 接入点配置指纹（「配置变了要重建基座」的统一判定口径） |
 | `effort.py` | 配置 | 思考档位通用语义到 codex / dsh 原生值的映射，默认 `low` |
 | `events.py` | 事件 | 统一事件协议 v1：`AgentEvent` / `EventType` / 归一化迭代器 |
-| `terminal.py` | 事件 | `TerminalStream`：流终态判定与排空兜底 |
+| `terminal.py` | 事件 | 终态策略唯一真相源：`TerminalPolicy` / `TerminalStream`（首个终态生效、异常与终态一致、显式关闭），两个 Runner 共用 |
 | `errors.py` | 事件 | 统一错误基类 `HarnessError` 族与 `classify_error` 分类 |
 | `text.py` | 事件 | 跨基座共用的纯文本工具（路径压缩、单行化、截断） |
 | `session.py` | 会话 | 会话恢复编排：`SessionManager` 快/慢路径与 checkpoint |
@@ -290,7 +292,21 @@ flowchart TD
 | `journal.py` | 编排 | 有界内存轮次日志：`TurnJournal`，供断线重连/回放 |
 | `steps.py` | 编排 | 单步执行内核：`StepRunner` / `StepRequest` / `StepOutcome` |
 | `skills.py` | 适配辅助 | 技能选择收敛 `enforce_skill_selection`（跨基座公共逻辑） |
+| `testing.py` | 测试工具 | `BackendContract`：第三方后端契约测试基类（0.9.1），实现 `create_backend()` 即可自验事件协议与终态行为 |
 | `mcp.py` | 适配辅助 | 内置 MCP 清单 → codex `config_overrides` 的纯翻译层 |
 | `backends/codex.py` | 适配层 | codex 基座适配：配置注入、协议映射、沙盒/技能/MCP 传递 |
 | `backends/dsh.py` | 适配层 | dsh 基座适配：同步 SDK 异步桥接、运行时池、超时接管 |
 | `codex/` | 执行引擎 | codex 执行引擎包：`CodexAgent` / `CodexSession` / `CodexConversationHub` |
+
+## 已知限制（1.0 范围外，读源码与排障前先知道）
+
+CHANGELOG 1.0.0 明确记录了两条尚未完成的事，理解当前保证的边界很重要：
+
+- **真实双基座并发压测未执行**：真实 Codex / DSH 双基座的长时间运行与并发压测
+  尚未做，1.0 的正确性建立在单测、故障矩阵与契约自测之上。第三方后端可用
+  `agent_harness.testing.BackendContract` 自验；测试策略详见[测试策略](../testing/strategy.md)。
+- **平台侧镜像需手动重建**：平台（`mydjangovue`）尚未同步 1.0.0 wheel，
+  执行器镜像需手动重建后才能用上本版包。
+
+此外，README 的「已知限制」还提示 Python 版本锁在 3.12 不是改一行配置就能放宽的
+（需要实测各 SDK 兼容性）。

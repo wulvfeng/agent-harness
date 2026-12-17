@@ -17,10 +17,16 @@ sources:
     resource: repo://src/agent_harness/codex/consumer.py
   - id: openwiki-source-a6fffa38aeed357d72644704
     resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
   - id: openwiki-source-d79fb00a32f972119eb9814f
     resource: repo://src/agent_harness/mcp.py
   - id: openwiki-source-e9dd9dbbfe900147a9176dea
     resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-f65ca95c20c9a2ee4b472617
+    resource: repo://tests/test_lazy_import.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
@@ -114,6 +120,7 @@ config 顶层键：`provider_id` / `protocol` / `base_url` / `api_key` / `model`
 - **结构化输出**：`response_model`（Pydantic，v1/v2 均适配）与 `output_schema`（原生 JSON Schema，返回 dict/list）；前者同时给时优先。解析失败抛 `CodexStructuredOutputError` 并记 `status="parse_failed"`（与 turn 本身失败区分，避免「status=completed 却 error 非空」的自相矛盾记录）。JSON 提取容忍 markdown 代码块与前后缀噪声（整体解析 → 代码块 → 括号配对截取，括号扫描是字符串感知的），顶层对象或数组均可。
 - **turn 失败识别**：SDK 只在 `turn.status == failed` 时经 `_raise_for_failed_turn` 抛 `RuntimeError`，`_execute_turn` 单独识别并转成 `CodexCallError`（不刷整段堆栈）；`interrupted` 等非 completed 状态会正常返回结果，代码显式拦截、不当成功。错误信息提取依赖 `TurnError.codex_error_info` 的 RootModel 包装（必须经 `.root` 取内层联合成员，直接取 `.message` 永远是 None）。
 - **流式收尾纪律**：流式结果还原用 `final_response_from_items`——从攒下的 thread item 里倒序找 `phase=final_answer` 的 agent message，无显式标注则取最后一个未标注 phase 的；非 `completed` 状态（interrupted 等）不当成功返回；取消/提前 break 尽力 `interrupt()` 后台 turn 止损配额（取消流程中提交为独立后台任务防二次取消，`interrupt` 本身带 5s 短超时），但拿到 done 之后不再发多余 RPC；SDK 事件流显式 `aclose()`，不等 GC——它在自己的 finally 里 unregister turn 通知，拖到 GC 会让通知路由表一直挂着这一轮。
+<!-- openwiki: broken internal link [../concepts/session-state.md] file "../concepts/session-state.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - **会话 home 导出/导入**：`session_home_exists()` / `export_session()` / `import_session()` 围绕 `CODEX_HOME/sessions` + `archived_sessions` 提供快路径（就地引用，非 portable 返回空字节）与慢路径（打包迁移、跨机恢复），供上层 `SessionManager`（`agent_harness/session.py`）使用；跨基座的会话身份抽象（`SessionState` / `SessionStore`）见 [会话状态抽象](../concepts/session-state.md)。
 
 ## 多轮会话：CodexSession 与归档-恢复语义
@@ -177,7 +184,9 @@ sequenceDiagram
 
 ## 关联页面
 
+<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [Capabilities](../concepts/capabilities.md)：codex 规格声明的能力（沙盒档位 per_turn、interrupt/steer、apply_skills、resume 等）
 - [Configuration](../concepts/configuration.md)：接入点配置 dict 的字段来源
+<!-- openwiki: broken internal link [../concepts/session-state.md] file "../concepts/session-state.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [会话状态抽象](../concepts/session-state.md)：SessionState / SessionStore 与 home 交接的跨基座抽象
 - [dsh 基座](dsh-backend.md)：另一基座的对照实现（MCP 的 sse 端点由 dsh 承接）

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:0a99f1417bbe934cc825e90e791bedafbf0a8e097fa7ecb502f386c4d8f6a402",
+  "pageVersion": "sha256:71febeeb2fae70056b1a9f561f867b0f0b4a37ab58a1edc078096a0932b0382f",
   "claims": [
     {
       "id": "claim_20b7f5285fe44a00abe89b60ef9d8e44",
@@ -120,11 +120,11 @@
     },
     {
       "id": "claim_fee5a0093eae4321a0a08ba1a5f4af6a",
-      "statement": "仓库当前版本为 1.1.5（pyproject.toml 的 version 字段），CHANGELOG.md 最新条目亦为 1.1.5（2026-12-17）；自 1.0.0 起公共 API 纳入兼容性承诺（同一主版本内不破坏签名与已文档化语义，确需变更时走「新增 + 弃用期」），该承诺范围表自 1.0 起持续有效。",
+      "statement": "仓库当前版本为 1.1.7（pyproject.toml 的 version 字段），CHANGELOG.md 最新条目亦为 1.1.7（2026-12-17，DSH 启动锁/关闭超时修复）；自 1.0.0 起公共 API 纳入兼容性承诺（同一主版本内不破坏签名与已文档化语义，确需变更时走「新增 + 弃用期」），该承诺范围表自 1.0 起持续有效。",
       "evidence": [
         {
-          "resource": "repo://CHANGELOG.md#L1-L16",
-          "version": "repo-lines-v1:sha256:23b31d097ea8014f01d42f768072c5a3b68279a7f7771861642da015dbadb2bc:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJhZjI2MGM5YWViYTljNjUyNTYxZmM5MjEyYzJkMmNjZTk5NGZiMDhjZmU0MzJhZGFkOTY0NDgwYzI3NDEyNTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhmNzJkZWFmZDE3NDJhN2ViZWI5YmEwYThiNjBhNzY3ZDc4MmQyNDI1NGJiZDFkNWQ5YmQ1NTNlYzUwOWM2ZWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmNDVhMzM1NGFmYWM4ZDc1OGY2NDNkM2U2ODUyMTYzOGRjZmRmNjJhMzZlMGZkYjRkYWMyNjdkOGJiOWRjYmIifQ"
+          "resource": "repo://CHANGELOG.md#L1-L13",
+          "version": "repo-lines-v1:sha256:2c037f532abfdb684f46173cf9d90404f78ea53071101ae786786f851765a52f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlNzljNGNhZmI1MDRhMjFmODkxM2U0ZTBlNjZmMmZmN2IxMTkyYTEyN2M2ZjU2NGFhYjM3OWM4YjVmYTliZGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAwNDFkNjk2N2VjMDk4ODJhNzY1ZjQyMWNmMjlkZDMxZWM1NDQzN2EwYzJhZmIzY2QyMWY1YmNmMzc1NzVlNDkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBlYTI0YmJkNGMzNGIxMDEwYmI2OTc5YWNiM2NlYjIxZDBmYmYwMTk1MTgwYjZjNWEzNjk1OWNlN2M4MzkxNjIifQ"
         },
         {
           "resource": "repo://README.md#L441-L447",
@@ -132,7 +132,45 @@
         },
         {
           "resource": "repo://pyproject.toml#L6-L7",
-          "version": "repo-lines-v1:sha256:ad0796d9750946c896fdc6715fd73f1638702c7db59a6325990ca893d9deb14c:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTgxZmM0NmVhZjM5ZWMwMDA0OWViODJiZDYxYzg1ZDFiOWQyZjNhNjZiMzg3NmE3NjRhMGFlZjRiZTM5NTE0YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODM3NDk0ZjRkMDNiNGJjYjkyZWMyODZhZDBkNGE4MDM3MGQxMzY2MTUxOGQ1OTZkZDVmNzgyM2MyOWJjOWQzZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzlkNWI1NDhmNDA3MjA5MDc4NjRjYTZkZjNmNmFmMDNjODg3OTdiMmQzOGJkMzA4ZmM2OGNlODEzMDZmNDk3ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWIxYTM4ODMwNmY1YWJhOTBhNTg0MzNkNWY3OWNkNmU1YzAwNGMzY2ZlZjQ1ZWY3YTJkMDVjMjRhNGJkYjY3ZSJ9"
+          "version": "repo-lines-v1:sha256:2e7c057518961181b9c59b9efbd8e6ea3f5f0a899c7804864bad2583bc8c99cf:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTgxZmM0NmVhZjM5ZWMwMDA0OWViODJiZDYxYzg1ZDFiOWQyZjNhNjZiMzg3NmE3NjRhMGFlZjRiZTM5NTE0YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjgxNGZlYTViNGNmZTE3ZDg5MmY1YTM2Yzg1ZjI4MjgwM2FjMDE4ZmFjMDZmZjNlODhhNDdiZTQ4ZjEyYTlmMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzlkNWI1NDhmNDA3MjA5MDc4NjRjYTZkZjNmNmFmMDNjODg3OTdiMmQzOGJkMzA4ZmM2OGNlODEzMDZmNDk3ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWIxYTM4ODMwNmY1YWJhOTBhNTg0MzNkNWY3OWNkNmU1YzAwNGMzY2ZlZjQ1ZWY3YTJkMDVjMjRhNGJkYjY3ZSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_e132e0a9f98341ec96e72ea3a0a08470",
+      "statement": "安装方式为 pip extras：核心层 pip install agent-harness，基座按需加 [codex] / [dsh] / [all]，源码安装 pip install -e .；要求 Python >=3.12,<3.13，SDK 版本在 extras 里以 == 硬钉（openai-codex==0.172.0、deepseek-harness-sdk==0.2.2rc2 等）。",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L77-L95",
+          "version": "repo-lines-v1:sha256:382ab75c2477f9d41c24be9af388e689a03b5f958046a1dae1d2ccc55719c3ae:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhMmQ3ZDNjOTA5NzNjY2RlNGM5MGFmZjZhZDYzM2MwYzQ2ODVhMzk5MTQyNTMxOWUwYzhlYTBhMTdlYWE2OGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZmM2ExOTdiYjZiNDM1YzUyMWNhNjFkYjg5ZmZkNGZiNzM3NDQyZDc0NDhkNGRiNzcwMGIxZmRhMDAyMzZiZDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk0ZGU3NDE5Y2FjNjJlY2Q0MmVlNWY4MmZmNDczMTFkNTYxMzgyYTYwYzY2OWM3NzhmMzRiZTJmMTUyYWJmNmMifQ"
+        },
+        {
+          "resource": "repo://pyproject.toml#L10-L55",
+          "version": "repo-lines-v1:sha256:19c4d3f47c32e8616d2fe46f049be8be8377f4719ee06097d9aa4f4ac33d41ac:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJkZWYyYTZjMWQxYmRiMzE3MTMwMjEwMTQxZGY4NWMzZjBlNjM0NGM3OWFiODkxZDRjNmZiYWNhNzQ4ZDRiMTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ2MTE0Y2VhZGE3NGQwNDc3NTIzNzEwODhkMjgwNDQzNjJkNTMwMzk0YWYzMjkyMDJmZjA1ZTA2ZDNiNDMyMjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZlZWNmOTcxMDg3ZWI2ZTlmYzBlNzJkMzkyN2ZjYWIzZDhmN2IzZGQ2ZTgxMTk3ZDlkM2YyZTUyMGZiY2IxNTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcwM2JmNTRiYjRhMTM4MDVhMGQ1YjZhMjc2ZTFlZTdjOTIxOWIxZDFlYjlhOGIyMmIxOGE1MWFhOTU5NDNjN2IifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_3bcfbdadb52c448c88a3b27a344e6b8e",
+      "statement": "加新基座只改两处：写一个适配器 + registry.register() 注册一行，业务代码不动（README 特性一节的显式约束）；第三方适配器不得在核心层引入 SDK import。",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L16-L21",
+          "version": "repo-lines-v1:sha256:cc39fa06dc7e0de260586f20f74902bdf3109432c385f05bfdf1920be9d8cf23:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNmVmYWE0NzU1NTkxMDc1YmYyOGIzY2JlM2M5NTY2NjJmZDAzYjFmYzA2MTgyMTA0ZjRjNDUwOTEzNGI5YmRlYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWM3NzY2OTA1MzIxZDQwZjU4YTk2MjJiMTI0NzQ0NmZkYmUyNjM2YjQ3YjdkZGQ3NmNmN2MxMGM1ODAzYThlYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjI0OGQ0MGE5NTVkNTMyZDQ5NzJlN2IwZjFmNmQ1ZWNjMGM4MGRlZDIwNmYwNmFmMzE1YjhkMmVlNDZlOGJhOCJ9"
+        },
+        {
+          "resource": "repo://README.md#L390-L398",
+          "version": "repo-lines-v1:sha256:cd35fd8d62ad48b4a6e00c1c69985f0126e0388a0097e542fdb7ba742d5a1abc:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmFmYmEwNTI3YzM5NTNjNGI2ZTBlNWI1NzM5YmE4MzYxMmY4MDUzYmNkYzk0NjY3MzAxOTNjZDFkNTkwYjQwOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODBhZDY0NGNjNWI4MDUzMDlmNzE1MzNkN2FhNDE5NmZlMDYyMDI3ZjBhMGI2ZGFlNmE5ODI5YjNiNjk1YWY3MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzgyZDkxYzRjOWUwODEwNjIzMGJlOTBhYTIzNjQwMTVmMDIzMGQ3NmNiYjQzMDIzY2QxYTQ2NWY4MTNjZjFhMCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_1cc49a07883a4ce7811714b014eae216",
+      "statement": "SDK 版本硬钉的原因：适配器依赖 SDK 内部结构（如 _sync._approval_handler），版本漂移会静默失效，因此 extras 按 == 锁定；Python 版本锁在 >=3.12,<3.13，放宽需实测各 SDK 兼容性。",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L480-L486",
+          "version": "repo-lines-v1:sha256:bd6ab609d8988c77dacc9e0a9511948dd23ae9f4f3c23fef6b4fc96c4091d31e:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjFiMDdkODZkY2U0ZjA0OGYzMmFjNWY0ZmVjNzZmYjM0NmIyZjA4MTg2Yjk2MDFkNjUzN2RmM2JhNTBjOWU3MSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWJjY2IyNGRlOTc5ZjRkOTczODcxZTJkNjE0M2Q1NTVkZjk2YWY0M2E3YjYxODZmMjU5NmVlOTJlNzg5NWFhYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTJiYjg3ZjM1YTZhOThkMjE2YWIyZTA1MDlmM2I5MmIxMTRhNGVhMDczNmJmYmY3N2VkNzBiY2QyZTY5NTBjNCJ9"
         }
       ]
     }

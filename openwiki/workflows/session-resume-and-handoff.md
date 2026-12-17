@@ -3,6 +3,30 @@ type: workflow
 title: 工作流：会话恢复与交接（SessionManager 快慢路径）
 description: SessionManager.resume_detailed() 的端到端判定链——store.load、能力声明与指纹校验、session_home_exists 快/慢路径、state_missing 不静默降级，以及 checkpoint 落盘与 context/task_context 的保留覆盖语义；含 SessionState 字段详述与 SessionStore 三档存储。
 tags: [session-resume, checkpoint, session-state, session-store, handoff, resume]
+sources:
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-2d90a9771871e69c96e36691
+    resource: repo://src/agent_harness/capabilities.py
+  - id: openwiki-source-a6fffa38aeed357d72644704
+    resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-de9a14d9675c538ef8510216
+    resource: repo://src/agent_harness/session_home.py
+  - id: openwiki-source-fa736a64d1841a6d4d26cc71
+    resource: repo://src/agent_harness/session_state.py
+  - id: openwiki-source-b247ec997259ca0dece9eef4
+    resource: repo://src/agent_harness/session_store.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-0786a713333709c8a98e0cf0
+    resource: repo://tests/test_handoff.py
+  - id: openwiki-source-7c0a71fb8199967e13f16f71
+    resource: repo://tests/test_session_home.py
+  - id: openwiki-source-859e92497f5aca89da9cc850
+    resource: repo://tests/test_session_store.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 verified:
   - by: openwiki/0.9.0
     at: 2026-12-16T16:17:32.625Z

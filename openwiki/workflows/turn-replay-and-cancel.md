@@ -3,6 +3,20 @@ type: workflow
 title: "工作流：轮次取消、断线重放与 Journal 运维"
 description: "ConversationRunner.cancel(turn_id) 的线程安全取消闭环、TurnJournal 的有界留存与快照隔离、after_seq 增量回放契约与 reset_required 三类不连续的运维口径。"
 tags: [turn-cancel, event-replay, turn-journal, turn-id, duplicate-turn, interruption]
+sources:
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-a69111bcdc3a199f30bc3cef
+    resource: repo://src/agent_harness/errors.py
+  - id: openwiki-source-90cc13fbc66c2f4d3c13d9df
+    resource: repo://src/agent_harness/journal.py
+  - id: openwiki-source-631fedd033aa8e75060835bd
+    resource: repo://tests/test_conversation.py
+  - id: openwiki-source-844b0c61648534bfab5dfe60
+    resource: repo://tests/test_fault_matrix.py
+  - id: openwiki-source-fedd8e7044407c7c5053e7d3
+    resource: repo://tests/test_journal.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 verified:
   - by: openwiki/0.9.0
     at: 2026-12-16T16:17:32.625Z

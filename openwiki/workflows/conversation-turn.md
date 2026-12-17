@@ -1,6 +1,6 @@
 ---
 type: workflow
-title: 工作流：ConversationRunner 轮次编排（1.0）
+title: 工作流：ConversationRunner 轮次编排（0.7/0.8）
 description: 描述一轮对话的完整生命周期——池租约获取、resume_detailed 判定、上下文与技能注入、流式事件消费、终态严格校验、checkpoint 落盘、session.checkpointed 与 turn.completed 的顺序保证，含 TurnRequest 结构化输入、cancel 取消、ExecutionPhase 失败阶段、终态后 drain 取回原始异常、DuplicateTurnError 与 stats() 指标。
 tags: [conversation-runner, turn-lifecycle, terminal-policy, cancellation, context-injection, checkpoint]
 sources:
@@ -25,7 +25,7 @@ sources:
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
-# 工作流：ConversationRunner 轮次编排（1.0）
+# 工作流：ConversationRunner 轮次编排（0.7/0.8）
 
 `ConversationRunner`（[conversation.py](../../src/agent_harness/conversation.py)）是
 一轮对话的**统一编排器**：本地聊天与容器聊天曾经各自复制同一套生命周期
@@ -36,10 +36,10 @@ checkpoint → done），任何策略调整都要改两处且容易漂移。0.7.
 
 本页按当前源码口径描述一轮从进入到收尾的完整顺序、取消与失败分支、以及
 支撑这些顺序的关键机制。池的租约细节见
+<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [会话编排层：RuntimePool 与 TurnJournal](../architecture/conversation-orchestration.md)，
 事件字段口径见 [统一事件协议 v1](../concepts/event-protocol.md)，
-断线重连的回放接口由 [TurnJournal](../architecture/conversation-orchestration.md)
-的留存与 `after_seq` 游标承担（`runner.turn_events()` 是其门面）。
+断线重连的回放接口见 [Turn 回放](turn-replay.md)。
 
 ## 入口：TurnRequest 结构化输入
 
@@ -55,7 +55,6 @@ request = TurnRequest(
     timeout=None,                      # 透传给会话 stream 的超时
     task_context={"stage": "第四章修改"},
     turn_id="",                        # 留空由 runner 生成
-    allow_user_input=False,            # 无人值守必须 False
 )
 async for ev in runner.stream(
     owner=user_key, key=session_key, backend="codex",
@@ -73,11 +72,11 @@ async for ev in runner.stream(
 | `history` | 独立的历史回放正文（换基座 / 换模型 / 压缩换线程时由业务层准备），与 `prompt` 分离 |
 | `skills` | 技能根目录元组；空值与缺失路径在注入前被过滤 |
 | `timeout` | 仅在非 `None` 时作为 `timeout=` 透传给会话的流式接口 |
-| `task_context` | 结构化任务上下文（`TaskContext` 或 dict），合并后随 checkpoint 持久化；新建会话时注入 |
-| `turn_id` | 调用方生成并贯穿全链路的轮次 ID，用于主动取消与事件回放；留空由 runner 生成 `uuid4().hex` |
-| `allow_user_input` | 是否允许基座向用户提问 / 申请权限（默认 `False`）。`True` 时本轮可能中途产出 `user.input.request` 并**阻塞等待**调用方经 `answer_user_input()` 提交回答；无人值守任务必须保持 `False`，否则遇到提问会被无限期挂起直到取消 |
+| `task_context` | 结构化任务上下文（`TaskContext` 或 dict），合并后随 checkpoint 持久化 |
+| `turn_id` | 调用方生成并贯穿全链路的轮次 ID，用于主动取消与事件回放 |
 
 `config_fp` 缺省时由 `config_fingerprint(config)` 计算（单一事实源，见
+<!-- openwiki: broken internal link [../concepts/configuration-and-fingerprints.md] file "../concepts/configuration-and-fingerprints.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [配置与指纹](../concepts/configuration-and-fingerprints.md)）；`sweep_idle=True`
 （默认）时本轮开始前顺带调一次 `pool.release_idle()`，失败只告警不影响本轮。
 `Path(cwd)` 会被确保存在。
@@ -97,17 +96,13 @@ sequenceDiagram
     C->>R: stream(owner, key, TurnRequest)
     R->>R: 校验 turn_id 防重并注册活跃轮次
     R->>J: start(turn_id)
-    R->>R: 计算配置指纹并顺带回收空闲会话
     R->>P: 取会话租约（监听取消信号）
     P-->>R: SessionLease
-    opt allow_user_input
-        R->>R: 创建本轮输入桥并绑定到 Router
-    end
     R->>M: resume_detailed(key, backend, config, cwd, ...)
     M-->>R: ResumeResult（resumed, reason, context, task_context）
     R->>S: apply_skills 与 enforce_skill_selection
     R->>R: 拼装提示词（任务上下文、历史回放或滚动摘要）
-    R->>S: iter_session_events（strict）经事件泵消费
+    R->>S: iter_session_events（strict）
     loop 直到首个终态
         S-->>R: text.delta / tool.* / usage.updated
         R->>J: append（统一 turn_id 与连续序号）
@@ -147,13 +142,12 @@ sequenceDiagram
 ## 终态唯一：首个终态生效后停止消费
 
 终态判定不在 Runner 里手写，而是委托给 0.9.0 收口的
+<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [终态策略 TerminalPolicy](../architecture/conversation-orchestration.md)：
 `TerminalPolicy.accept()` 对**第一个** `turn.completed / turn.failed /
 turn.cancelled` 定案，之后的事件一律拒收——不外发、不记账、不进 Journal。
 Runner 因为需要「取下一个事件的同时监听取消信号」，不能直接用 `TerminalStream`
-封装，而是自己持有 `TerminalPolicy` 控制取数节奏：取数由 `_TurnEventPump` 承担
-（合并 SDK 事件流与用户输入队列，见下文「用户输入」一节），取消与用户输入请求
-在同一个竞速循环里被感知。
+封装，而是自己持有 `TerminalPolicy` 控制取数节奏。
 
 由此得到两条对外可见的行为：
 
@@ -266,24 +260,18 @@ sequenceDiagram
 **流外阶段失败的统一表达**：`acquire` / `resume` / `skills` / `checkpoint` 等阶段
 抛出的异常，以及流内未产出终态的异常，都会被 `terminal_event_for()` 补发成一条
 统一终态事件（`turn.failed`，`data` 含 `error` / `error_type` / `turn_id` /
-`phase`；异常本身是 `HarnessCancelledError` 时补发的则是 `turn.cancelled`），
-记账后 `yield`，随后**原始异常原样抛出，不改写类型**。
+`phase`），记账后 `yield`，随后**原始异常原样抛出，不改写类型**。
 因此 checkpoint 写入失败时调用方既拿到带 `phase="checkpoint"` 的
-`turn.failed` 事件，也拿到原始的 `RuntimeError`
+`turn.failed` 事件，也拿到原始的 `OSError`
 （`test_checkpoint_failure_emits_failed_with_phase`、
 `test_checkpoint_failure_blocks_completion_signal`）；底层抛 `TimeoutError` 时
 调用方拿到的仍是 `TimeoutError`（`test_preserve_timeout_error`）。
-`terminal_recorded` 已承诺时（例如终态事件已交付）不再补发——`GeneratorExit` /
-`asyncio.CancelledError` 两类路径只做记账，不向消费方发事件（见下文「提前关闭」）。
 
 清理块（`finally`）**刻意不改写 phase**——否则 checkpoint 阶段抛出的异常会被误标成
-`cleanup`。清理顺序是：先 `release_ui()` 中止本轮输入桥（阻塞在 handler 里的 SDK
-线程必须被唤醒，否则关流 / 关会话可能被它卡住），再 `pump.aclose()` 关事件泵，
-接着在策略未标记 `close_failed` 时关上游事件流（让基座流 / 后台轮次走 `finally`
-取消），最后在 `close_timeout`（缺省 `DEFAULT_CLOSE_TIMEOUT = 5.0` 秒）内关会话；
-清理自身的异常只记日志不外抛。清理不成功（关会话超时、关流失败，或泵里有任务
-超时未收尾即 `pump.close_failed`）则调 `pool.invalidate(owner, key)` 把该槽位
-作废，该运行时不再复用给下一次会话。
+`cleanup`。清理顺序是先关事件流（让基座流/后台轮次走 `finally` 取消），再在
+`close_timeout`（缺省 `DEFAULT_CLOSE_TIMEOUT = 5.0` 秒）内关会话；清理自身的异常
+只记日志不外抛，清理不成功（超时或关流失败）则调 `pool.invalidate(owner, key)`
+把该槽位作废。
 
 ## cancel：信号 + 竞速取数
 
@@ -298,9 +286,6 @@ sequenceDiagram
   用 `_release_acquire_task()` 回收 `cm.__aenter__` 可能已拿到的租约（否则该会话会
   永久卡在 busy）。取消排队者不影响已持有租约的轮次
   （`test_cancel_while_waiting_for_session_lease`）。
-- **取消同时中止本轮输入桥**：`cancel()` 被接受时先 `bridge.abort()` 再置位取消
-  事件，阻塞在审批 handler 里的 SDK 线程立刻被唤醒并拿到「取消/拒绝」，迟到的
-  回答也会被 `answer_user_input()` 拒绝（详见下文「用户输入」一节）。
 
 取消的对外表现固定为：**先产出 `turn.cancelled`（`data.reason="user"`、
 `data.phase` 标阶段），再抛 `HarnessCancelledError`，且不 checkpoint**。
@@ -396,11 +381,10 @@ Runner 按根目录名过滤后再报（`test_skills_always_applied_and_missing_
 | `avg_first_token_ms` / `max_first_token_ms` | 首 token 耗时（首个非空 `text.delta` 到达时刻） |
 | `avg_turn_ms` / `max_turn_ms` | 整轮耗时（均值按 `turns_completed` 归一） |
 
-`runner.stats()` 在此之上汇总四块：`metrics`（上述快照）、`pool`
+`runner.stats()` 在此之上汇总三块：`metrics`（上述快照）、`pool`
 （`RuntimePool.stats(include_owners=False)`，不含 owner 明细）、`journal`
-（轮次日志状态分布与容量）、`orphan_pump`（孤儿事件泵任务快照
-`orphan_pump_stats()`，见下文「关闭限时与孤儿泵任务」），外加 `turns_running`
-与活跃轮次的 `turn_id` / `age_ms` 明细。
+（轮次日志状态分布与容量），外加 `turns_running` 与活跃轮次的
+`turn_id` / `age_ms` 明细。
 
 **轮次计数守恒**是一条可用来对账的不变量：
 
@@ -435,6 +419,7 @@ yield 有风险）。若终态已经承诺（例如已经交出 `session.checkpo
 
 Journal 的有界留存、`reset_required` 判定与并发读写隔离见
 [journal.py](../../src/agent_harness/journal.py) 与
+<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [会话编排层](../architecture/conversation-orchestration.md)；本页只关心 Runner
 侧的调用时机：`start` 在注册活跃轮次后、`append` 在每条对外事件交出前、
 `finish` 与终态记账同步。

@@ -3,12 +3,11 @@ type: concept
 title: 统一事件协议 v1：AgentEvent、EventType 与错误分类
 description: agent-harness 跨基座归一化事件协议 v1 的完整口径——AgentEvent 数据模型与 wire 序列化、iter_agent_events/iter_session_events 双入口、usage 规则、HarnessError 异常族与 classify_error；并说明 events 层「最后一个终态为准」与 Runner 侧 TerminalPolicy「首个终态生效」的分工，以及 1.0 起的事件协议稳定性承诺。
 tags: [event-protocol, agent-event, event-type, wire-format, harness-error, classify-error, terminal-policy, usage, sequence, compatibility]
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
 sources:
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
+  - id: openwiki-source-730afcb9bc96c9407cbf00aa
+    resource: repo://src/agent_harness/__init__.py
   - id: openwiki-source-c0fd7a7089969408a2aaedfd
     resource: repo://src/agent_harness/backends/dsh.py
   - id: openwiki-source-a6fffa38aeed357d72644704
@@ -21,12 +20,14 @@ sources:
     resource: repo://src/agent_harness/events.py
   - id: openwiki-source-43631466fcf0a29673d5d805
     resource: repo://src/agent_harness/steps.py
-  - id: openwiki-source-87973655882d25fd8f1a07a8
-    resource: repo://tests/fixtures/events_golden.json
+  - id: openwiki-source-e905527871d40f0e8ebdd80a
+    resource: repo://src/agent_harness/terminal.py
   - id: openwiki-source-8ae01425a4ed7de397d0fabf
     resource: repo://tests/test_events.py
   - id: openwiki-source-e57c0cc30106f6c130e549d1
     resource: repo://tests/test_public_api.py
+  - id: openwiki-source-8f460e1eedbebdd045e3801b
+    resource: repo://tests/test_terminal.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 

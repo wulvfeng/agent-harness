@@ -10,10 +10,6 @@ sources:
     resource: repo://src/agent_harness/backends/dsh.py
   - id: openwiki-source-e9dd9dbbfe900147a9176dea
     resource: repo://src/agent_harness/registry.py
-  - id: openwiki-source-701c255d2520a0d196ac350f
-    resource: repo://src/agent_harness/user_input.py
-  - id: openwiki-source-604258050ac626a2f402fe05
-    resource: repo://tests/test_user_input.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 

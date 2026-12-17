@@ -6,6 +6,14 @@ tags: [runtime-pool, session-lease, scheduling, lifecycle, observability, concur
 verified:
   - by: openwiki/0.9.0
     at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-43c961228ae312ef1ef715de
+    resource: repo://src/agent_harness/pool.py
+  - id: openwiki-source-04bd42d13652df0726ce38dc
+    resource: repo://tests/test_pool.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 工作流：池租约调度、重建与回收（RuntimePool）
@@ -43,7 +51,12 @@ flowchart TD
 *图：池化层级——一个 owner 下每个会话 key 一个槽位，各槽位持有独立 SessionManager 与基座进程。*
 
 已知边界：池隔离的是**进程级**状态；`CODEX_HOME` / `DSH_HOME` 仍是卷/环境级共享目录
-（详见 [configuration](../concepts/configuration.md) 与
+（codex 的线程归档按 thread_id 分文件、skills 开关按技能路径写 config，各会话技能根目录
+彼此独立）。dsh 侧多个运行时并发启动共享 `DSH_HOME` 的竞态已在 `backends.dsh` 用
+**按 home 的进程级启动锁**（`_home_start_lock`，模块级共享、key 带事件循环 id）收敛：
+0.5.0 起池为每个会话各建一个 `DshRuntime`，实例级锁挡不住跨 runtime 的并发启动；
+启动阶段串行，启动完成后各槽位真正并行（详见
+[configuration](../concepts/configuration.md) 与
 [dsh-backend](../integrations/dsh-backend.md)）。
 
 ## 构造参数
@@ -94,6 +107,24 @@ flowchart TD
 
 *图：`_acquire` 的四个分支——冷启动、容量淘汰重试、stale/健康重建、config_fp 重建、busy 等待。*
 
+一个槽位的完整生命周期（创建 → busy → 空闲 LRU → 淘汰/回收/重建）：
+
+```mermaid
+stateDiagram-v2
+  [*] --> Busy: factory 冷启动 / config_fp 重建 / 淘汰重试后新建
+  Busy --> Idle: 租约正常释放（刷新 last_active）
+  Idle --> Busy: 新请求复用（健康检查通过且 config_fp 未变）
+  Idle --> Idle: 被 touch 推迟回收
+  Idle --> Evicted: 容量满时被选为 LRU 受害者（关 runtime，磁盘状态保留）
+  Idle --> Released: release_idle 空闲回收 / invalidate 显式失效
+  Busy --> Stale: 租约体抛崩溃类异常 / invalidate 命中在跑槽位（只打标）
+  Stale --> Evicted: 释放时摘除并关闭（stale_releases）
+  Evicted --> [*]
+  Released --> [*]
+```
+
+*图：槽位生命周期——busy 槽位永不被动淘汰；崩溃/显式失效的 busy 槽位延迟到释放时才回收；所有关闭只关 runtime、磁盘会话状态保留。*
+
 要点（对照源码逐条核实）：
 
 - **容量淘汰**（`_pick_victims_locked`）：先算 owner 维度与全局维度各需腾几个名额，
@@ -115,8 +146,12 @@ flowchart TD
 manager 安装进池**（`lease.rebuilt=True`，`rebuilds` + `rebuild_reasons["config_changed"]`
 计数）。磁盘 `SessionState` 与原生上下文保留，下次 `resume` 走快路径。空 `config_fp` 不参与
 判定，直接沿用已有实例。指纹本身由 [config.py](../../src/agent_harness/config.py) 的
-`config_fingerprint` 单一事实源产出（字段集与口径见
-[configuration-and-fingerprints](../concepts/configuration-and-fingerprints.md)）。
+`config_fingerprint` 单一事实源产出：只取影响 SDK 连接 / 构建期参数的键
+（`provider_id` / `protocol` / `base_url` / `api_key` / `model` / `model_context_window` /
+`model_max_output_tokens`，外加 `extra.reasoning_effort`——它是基座构建期参数，不进指纹
+则换思考档位不重建），sha256 取前 16 位；非 dict / None 返回空串（= 不参与判定），
+`api_key` 只进哈希原文、指纹本身不含明文（字段集与消费点口径见
+[configuration](../concepts/configuration.md)）。
 
 守护测试：`test_config_fp_change_rebuilds_and_closes_old`（含空 fp 沿用分支）。
 
@@ -147,7 +182,7 @@ runtime 时被 cancel）**都会进入恢复分支：槽位绝不能停在 `busy
 `test_cancel_during_rebuild_does_not_leak_busy_slot`（重建中 cancel 后 `busy==0` 且可重新
 租到新 manager）、`test_rebuild_factory_failure_cleans_entry`（重建 factory 失败后
 `entries==0`、`busy==0`）、`test_factory_failure_does_not_leak_capacity`。故障矩阵侧还有
-`tests/test_fault_matrix.py::FaultMatrixTests` 的 `test_cancel_during_rebuild_does_not_leak_slot`
+`tests/test_fault_matrix.py::RuntimeFaultMatrixTests` 的 `test_cancel_during_rebuild_does_not_leak_slot`
 与 `test_idle_release_racing_with_new_request`（回收与新请求竞争）。
 
 ## 四条回收路径与显式失效

@@ -17,9 +17,6 @@ sources:
   - id: openwiki-source-0786a713333709c8a98e0cf0
     resource: repo://tests/test_handoff.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 上下文交接：TaskContext、append_turn 与滚动摘要
