@@ -107,11 +107,11 @@
       "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da"
     },
     "/openwiki/quickstart.md": {
+      "gitHead": "141e6f3d8c52725952c6a9a09a50ba1873795d5d",
+      "sourceFingerprint": "sha256:cb87e216beca03566ee36001b445ebefac82ff3e9f330ae38f150ecd232f4cc2",
       "pageVersion": "sha256:c140aee5c314a80c5f5ccfe5c2194215ad1209a4e7bc2f8f7141cf68997dd62b",
       "completedBy": "openwiki/0.9.0",
-      "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da",
-      "gitHead": "141e6f3d8c52725952c6a9a09a50ba1873795d5d",
-      "sourceFingerprint": "sha256:cb87e216beca03566ee36001b445ebefac82ff3e9f330ae38f150ecd232f4cc2"
+      "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da"
     },
     "/openwiki/testing/contract-guards.md": {
       "gitHead": "09496939d4d6e8f60e0f4c2e9609ad4b686887f4",
@@ -142,9 +142,16 @@
       "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da"
     },
     "/openwiki/workflows/pool-scheduling.md": {
-      "gitHead": "77093e6cb81a0e8c69f722582ebf4a373af21e60",
-      "sourceFingerprint": "sha256:6d7c4de0d1553345c7ce34c3410c6803bdae3950fd8ad7026551dc0cca743ed0",
-      "pageVersion": "sha256:f543c2782da65655d23765256e481fdef0f809caf6af5d27e89da4db0a60b5a3",
+      "gitHead": "09496939d4d6e8f60e0f4c2e9609ad4b686887f4",
+      "sourceFingerprint": "sha256:73c46a4fca59c714793970ebefe38fedff581ef6b721c3017efecfe97b7d6ade",
+      "pageVersion": "sha256:393f0286152c49a17e142097d0d612647c1e89f4a597ef0c12e8caa29f03813e",
+      "completedBy": "openwiki/0.9.0",
+      "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da"
+    },
+    "/openwiki/workflows/session-resume-and-handoff.md": {
+      "gitHead": "09496939d4d6e8f60e0f4c2e9609ad4b686887f4",
+      "sourceFingerprint": "sha256:73c46a4fca59c714793970ebefe38fedff581ef6b721c3017efecfe97b7d6ade",
+      "pageVersion": "sha256:1cf2515c540954b0047fdd915f84c34ca74cdbddeaeaa96984d5dd4da43741f1",
       "completedBy": "openwiki/0.9.0",
       "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da"
     },
@@ -161,6 +168,13 @@
       "pageVersion": "sha256:a967db70c926e40d9293ef6cbdf845cf18772ffb2c3a443f9e3572504f5b46a3",
       "completedBy": "openwiki/0.9.0",
       "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da"
+    },
+    "/openwiki/workflows/turn-replay-and-cancel.md": {
+      "pageVersion": "sha256:7c49a021c5184988c06c5bf126c4840d18740113a5e66a0c804c0e4c81b05bab",
+      "completedBy": "openwiki/0.9.0",
+      "completedRunId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da",
+      "gitHead": "09496939d4d6e8f60e0f4c2e9609ad4b686887f4",
+      "sourceFingerprint": "sha256:73c46a4fca59c714793970ebefe38fedff581ef6b721c3017efecfe97b7d6ade"
     },
     "/openwiki/workflows/turn-replay.md": {
       "gitHead": "77093e6cb81a0e8c69f722582ebf4a373af21e60",

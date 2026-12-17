@@ -21,6 +21,9 @@ sources:
   - id: openwiki-source-a4705dd60ff1ea0de46fa087
     resource: repo://tests/test_v040.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.9.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 集成：技能收敛与 MCP 清单注入

@@ -15,9 +15,6 @@ sources:
   - id: openwiki-source-604258050ac626a2f402fe05
     resource: repo://tests/test_user_input.py
 generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
