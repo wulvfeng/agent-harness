@@ -95,15 +95,15 @@ def create_default_registry() -> HarnessRegistry:
     """注册内置两家。惰性 import SDK，避免装 codex 时被 dsh 依赖拖累。"""
     reg = HarnessRegistry()
 
-    def _codex(*, config=None, logger=None):
+    def _codex(*, config=None, logger=None, **kwargs):
         from .backends.codex import build_codex_agent
 
-        return build_codex_agent(config=config, logger=logger)
+        return build_codex_agent(config=config, logger=logger, **kwargs)
 
-    def _dsh(*, config=None, logger=None):
+    def _dsh(*, config=None, logger=None, **kwargs):
         from .backends.dsh import build_dsh_agent
 
-        return build_dsh_agent(config=config, logger=logger)
+        return build_dsh_agent(config=config, logger=logger, **kwargs)
 
     # 能力声明（Phase 5）：只声明，不改变任何默认行为。
     # codex 仍默认 Sandbox.full_access；dsh 仍默认 danger-full-access。

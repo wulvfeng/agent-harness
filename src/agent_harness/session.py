@@ -196,6 +196,34 @@ class SessionManager:
         )
         return result.chat
 
+    async def _get_runtime(
+        self,
+        backend: str,
+        config: dict[str, Any] | None,
+        user_input_handler: Any = None,
+    ) -> Any:
+        """取（必要时构建）基座 runtime，并把用户输入处理器挂上去。
+
+        ``user_input_handler``（1.1.0，可选）是管理器级稳定路由（见
+        ``user_input.UserInputRouter``）：首次构建时随工厂 kwargs 下发，
+        已构建的 runtime 则通过可选的 ``set_user_input_handler`` 动态同步。
+        不传时行为与历史逐字一致（无人值守任务不会启用提问/审批）。
+        """
+        kwargs: dict[str, Any] = {}
+        if user_input_handler is not None:
+            kwargs["user_input_handler"] = user_input_handler
+        runtime = await self._scope.get(backend, config=config, **kwargs)
+        if user_input_handler is not None:
+            setter = getattr(runtime, "set_user_input_handler", None)
+            if callable(setter):
+                try:
+                    result = setter(user_input_handler)
+                    if hasattr(result, "__await__"):
+                        await result
+                except Exception:  # noqa: BLE001 - 处理器同步失败不阻断会话打开
+                    logger.warning("同步用户输入处理器失败", exc_info=True)
+        return runtime
+
     async def resume_detailed(
         self,
         key: str,
@@ -206,6 +234,7 @@ class SessionManager:
         model: str = "",
         skills: Any = (),
         sandbox: str = "",
+        user_input_handler: Any = None,
     ) -> ResumeResult:
         """恢复（或新建）会话并返回 :class:`ResumeResult`。
 
@@ -226,6 +255,7 @@ class SessionManager:
             chat = await self._new_session(
                 key, backend=backend, config=config, cwd=cwd, model=model,
                 skills=skill_tuple, sandbox=sandbox, reason=reason,
+                user_input_handler=user_input_handler,
             )
             return ResumeResult(
                 chat=chat, resumed=False, reason=reason,
@@ -250,7 +280,7 @@ class SessionManager:
         if mismatch:
             return await _fresh(mismatch)
 
-        runtime = await self._scope.get(backend, config=config)
+        runtime = await self._get_runtime(backend, config, user_input_handler)
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skill_tuple,
             sandbox=sandbox, runtime=runtime,
@@ -297,6 +327,7 @@ class SessionManager:
             # 会话内逐轮 apply_skills（传进去反而让不同技能组合互相冲突）。
             skills=(skill_tuple or state.skills or None) if cap.skills_at_session_start else None,
             sandbox=sandbox or state.sandbox or None,
+            allow_user_input=user_input_handler is not None,
         )
         await chat.__aenter__()
         self._emit("resumed", key, f"session_id={state.session_id}")
@@ -311,9 +342,9 @@ class SessionManager:
     async def _new_session(
         self, key: str, *, backend: str, config: dict[str, Any] | None,
         cwd: str, model: str, skills: tuple[str, ...], sandbox: str,
-        reason: str = "",
+        reason: str = "", user_input_handler: Any = None,
     ) -> Any:
-        runtime = await self._scope.get(backend, config=config)
+        runtime = await self._get_runtime(backend, config, user_input_handler)
         cap = self._capabilities(backend)
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skills,
@@ -323,6 +354,7 @@ class SessionManager:
             thread_id=None, cwd=cwd or None, model=model or None,
             skills=(skills or None) if cap.skills_at_session_start else None,
             sandbox=sandbox or None,
+            allow_user_input=user_input_handler is not None,
         )
         await chat.__aenter__()
         self._emit("new", key, reason)

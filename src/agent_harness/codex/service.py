@@ -381,6 +381,26 @@ class CodexAgent:
             await codex.__aexit__(None, None, None)
             self.log.info("codex agent closed")
 
+    def set_user_input_handler(self, handler: Any) -> None:
+        """动态挂载 / 卸载用户输入处理器（1.1.0）。
+
+        SessionManager 在 runtime 已启动的情况下用它把「管理器级路由」同步到
+        底层 SDK 的审批回调上。handler 为 None 时恢复 SDK 默认处理器。
+        """
+        self._user_input_handler = handler
+        client = self._codex
+        if client is None:
+            return
+        sync = getattr(getattr(client, "_client", None), "_sync", None)
+        if sync is None:
+            return
+        if handler is not None:
+            sync._approval_handler = handler
+        else:
+            default = getattr(sync, "_default_approval_handler", None)
+            if callable(default):
+                sync._approval_handler = default
+
     # ---------------- 会话状态（P0，包内通用会话抽象用） ----------------
 
     @staticmethod
@@ -538,6 +558,7 @@ class CodexAgent:
         developer_instructions: str | None = None,
         cwd: str | None = None,
         skills: Any = None,
+        allow_user_input: bool = False,
     ) -> "CodexSession":
         """创建一个多轮会话上下文。
 
@@ -585,7 +606,8 @@ class CodexAgent:
                             sandbox=sandbox,
                             approval_mode=approval_mode,
                             developer_instructions=developer_instructions,
-                            cwd=cwd)
+                            cwd=cwd,
+                            allow_user_input=allow_user_input)
 
     # ---------------- 流式调用 ----------------
     def stream(
@@ -1249,9 +1271,13 @@ class CodexSession:
         approval_mode: ApprovalMode | None,
         developer_instructions: str | None,
         cwd: str | None = None,
+        allow_user_input: bool = False,
     ) -> None:
         self._agent = agent
         self._thread_id = thread_id      # 待恢复的会话标识；None = 新建
+        # 交互式会话（1.1.0）：审批策略改为 on-request + 用户审批人，
+        # 命令/文件改动需要权限时经 _approval_handler 停下来问用户。
+        self._allow_user_input = bool(allow_user_input)
         # 统一 is not None：避免把「合法但 falsy」的枚举成员静默换成默认值，
         # 让显式传参被无声吞掉
         self._model = model if model is not None else agent._default_model
@@ -1289,6 +1315,8 @@ class CodexSession:
         if self._thread_id:
             # 恢复已有会话（返工续接）：上下文原样回来，本地参数一律不透传
             thread = await self._resume_thread(codex, self._thread_id)
+        elif self._allow_user_input:
+            thread = await self._start_thread_user_approval(codex)
         else:
             thread = await codex.thread_start(
                 sandbox=self._sandbox,
@@ -1444,6 +1472,73 @@ class CodexSession:
             "reason": "",
         }
 
+    # ---- 交互式审批线程（1.1.0）------------------------------------------
+
+    async def _start_thread_user_approval(self, codex: AsyncCodex) -> Any:
+        """新建线程：审批策略 = on-request，审批人 = user（停下来等用户决定）。
+
+        公共 ``ApprovalMode`` 枚举只有 deny_all / auto_review 两档，没有
+        「交给用户审批」这一档；这里按 SDK 生成的 wire 参数直接创建线程
+        （与 ``AsyncCodex.thread_start`` 同一条底层 RPC），SDK 未暴露时回退
+        到常规 thread_start（保持旧行为，不阻断对话）。
+        """
+        try:
+            await codex._ensure_initialized()
+            from openai_codex._sandbox import _sandbox_mode
+            from openai_codex.api import AsyncThread
+            from openai_codex.generated.v2_all import (
+                ApprovalsReviewer,
+                AskForApproval,
+                AskForApprovalValue,
+                ThreadStartParams,
+            )
+
+            params = ThreadStartParams(
+                approval_policy=AskForApproval(root=AskForApprovalValue.on_request),
+                approvals_reviewer=ApprovalsReviewer.user,
+                sandbox=_sandbox_mode(self._sandbox),
+                model=self._model,
+                cwd=self._cwd,
+                ephemeral=False,
+                developer_instructions=self._developer_instructions,
+            )
+            started = await codex._client.thread_start(params)
+            return AsyncThread(codex, started.thread.id)
+        except Exception as exc:  # noqa: BLE001 - 私有接口变动时回退旧行为
+            self._agent.log.warning(
+                "创建用户审批线程失败，回退常规审批档位: %s: %s",
+                type(exc).__name__, exc,
+            )
+            return await codex.thread_start(
+                sandbox=self._sandbox,
+                model=self._model,
+                approval_mode=self._approval_mode,
+                ephemeral=False,
+                developer_instructions=self._developer_instructions,
+                cwd=self._cwd,
+            )
+
+    async def _resume_thread_user_approval(
+        self, codex: AsyncCodex, thread_id: str,
+    ) -> Any:
+        """恢复线程并显式覆盖为「用户审批」策略（否则沿用线程旧设置）。"""
+        await codex._ensure_initialized()
+        from openai_codex.api import AsyncThread
+        from openai_codex.generated.v2_all import (
+            ApprovalsReviewer,
+            AskForApproval,
+            AskForApprovalValue,
+            ThreadResumeParams,
+        )
+
+        params = ThreadResumeParams(
+            thread_id=thread_id,
+            approval_policy=AskForApproval(root=AskForApprovalValue.on_request),
+            approvals_reviewer=ApprovalsReviewer.user,
+        )
+        resumed = await codex._client.thread_resume(thread_id, params)
+        return AsyncThread(codex, resumed.thread.id)
+
     async def _resume_thread(self, codex: AsyncCodex, thread_id: str) -> Any:
         """恢复已有会话线程（返工续接用）。
 
@@ -1476,8 +1571,18 @@ class CodexSession:
         Raises:
             Exception: 线程确实不存在等不可恢复的异常会原样上抛（重试时暴露）。
         """
-        try:
+        async def _resume_once() -> Any:
+            if self._allow_user_input:
+                try:
+                    return await self._resume_thread_user_approval(codex, thread_id)
+                except (ImportError, AttributeError) as exc:
+                    self._agent.log.warning(
+                        "用户审批恢复接口不可用，回退常规恢复: %s", exc,
+                    )
             return await codex.thread_resume(thread_id)
+
+        try:
+            return await _resume_once()
         except Exception as exc:  # noqa: BLE001
             # 最常见成因是线程处于归档态；其他成因（如线程不存在）会在重试时
             # 如实抛出，不会被这里吞掉
@@ -1496,7 +1601,7 @@ class CodexSession:
                     thread_id, unarchive_exc,
                 )
                 raise exc from unarchive_exc
-            return await codex.thread_resume(thread_id)
+            return await _resume_once()
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
         thread_id, self.thread_id = self.thread_id, None

@@ -21,6 +21,9 @@
     tool.completed    工具完成            data={"kind","name","summary","detail","ok", ...}
     tool.failed       工具失败            data 同 tool.completed，ok=False
     usage.updated     用量快照            data={"usage": {input/output/total/cached..., >0}}
+    user.input.request   需要用户回复 / 申请权限  data={"request_id","kind","question",
+                                              "options", "detail", ...}
+    user.input.resolved  用户已回复 / 已决  data={"request_id","approved","answer","answers"}
     turn.completed    本轮成功收尾        data={"text","status","duration_ms","usage"}
     turn.failed       本轮异常            data={"error","error_type"}（随后仍向上抛原异常）
     turn.cancelled    本轮被取消          data={"reason"}（随后仍抛 CancelledError）
@@ -76,6 +79,8 @@ class EventType(str, Enum):
     TURN_COMPLETED = "turn.completed"
     TURN_FAILED = "turn.failed"
     TURN_CANCELLED = "turn.cancelled"
+    USER_INPUT_REQUEST = "user.input.request"
+    USER_INPUT_RESOLVED = "user.input.resolved"
     SESSION_CHECKPOINTED = "session.checkpointed"
 
 

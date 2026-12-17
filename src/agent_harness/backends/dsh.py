@@ -91,6 +91,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -388,6 +389,74 @@ class DshRuntime:
         if slots:
             self.log.info("dsh 运行时池已关闭（%d 个）", len(slots))
 
+    async def set_user_input_handler(self, handler: Any) -> None:
+        """动态同步用户输入处理器（1.1.0）。
+
+        问答 / 审批能力是 dsh 子进程**启动握手**时的参数（``on_user_question``
+        与 ``approvalRequests``）。处理器「有无」发生变化时，关闭空闲槽位的
+        子进程让下次会话按新能力重建（运行中的槽位不打断，等它自然释放）。
+        """
+        old = self._user_input_handler
+        if old is handler:
+            return
+        self._user_input_handler = handler
+        if (old is None) == (handler is None):
+            return
+        async with self._pool_lock_ensure():
+            idle = [slot for slot in self._slots.values() if slot.inflight == 0]
+        for slot in idle:
+            await self._close_slot(slot)
+
+    def _start_approval_pump(self, harness: Any, ui_handler: Any) -> None:
+        """启动 dsh 审批请求泵线程（1.1.0）。
+
+        ``approval_requests=True`` 时运行时的 ``approval/request`` 服务端请求
+        进入 ``client.next_request()`` 队列，必须在独立线程里持续取走并应答，
+        否则运行时会一直等回执（表现为轮次卡死）。没有处理器 / 关闭时运行
+        时交付异常 → 线程自然退出。
+        """
+        client = getattr(harness, "client", None)
+        if client is None or not callable(getattr(client, "next_request", None)):
+            return
+        approver = getattr(ui_handler, "dsh_approval_handler", None)
+
+        def pump() -> None:
+            while True:
+                try:
+                    request = client.next_request()
+                except BaseException:  # noqa: BLE001 - 运行关闭（TransportClosedError 等）
+                    return
+                method = str(getattr(request, "method", "") or "")
+                request_id = getattr(request, "id", None)
+                try:
+                    if method == "approval/request" and callable(approver):
+                        payload = getattr(request, "payload", None)
+                        result = approver(payload if isinstance(payload, dict) else {})
+                    elif method == "approval/request":
+                        result = {"outcome": "rejected"}
+                    else:
+                        client.respond_error(
+                            request_id, code=-32601,
+                            message="Unsupported client request",
+                        )
+                        continue
+                    client.respond(request_id, result)
+                except Exception:  # noqa: BLE001
+                    self.log.warning(
+                        "dsh 审批请求处理失败（method=%s）", method, exc_info=True,
+                    )
+                    try:
+                        client.respond_error(
+                            request_id, code=-32603,
+                            message="approval handler failed",
+                        )
+                    except Exception:  # noqa: BLE001 - 连接已断
+                        pass
+
+        threading.Thread(
+            target=pump, name="dsh-approval-pump", daemon=True,
+        ).start()
+
     # ---- 会话状态（P0，包内通用会话抽象用） -----------------------------
 
     def _session_home(self) -> Path:
@@ -426,6 +495,7 @@ class DshRuntime:
         model: str | None = None,
         skills: Any = None,
         sandbox: Any = None,
+        allow_user_input: bool = False,
         **kwargs: Any,
     ) -> "DshSession":
         """创建（或续接）一个 dsh 会话。
@@ -767,6 +837,17 @@ class DshRuntime:
             # key 走声明里 apiKeyEnv 引用的环境变量注入子进程，绝不写进覆盖文件
             env[ENDPOINT_API_KEY_ENV] = api_key
 
+        # 用户问答 / 审批（1.1.0）：处理器存在时才向 SDK 声明能力 ——
+        #   - on_user_question：模型调用 ask_user_question 时回调（独立线程执行）；
+        #   - approval_requests=True：运行时把 approval/request 发到 next_request()
+        #     队列，由下面的审批泵线程应答（需并行线程，否则会卡住轮次）。
+        # 没有处理器（无人值守任务）时两项都不出现，行为与历史逐字一致。
+        ui_handler = self._user_input_handler
+        ui_kwargs: dict[str, Any] = {}
+        if ui_handler is not None:
+            question_handler = getattr(ui_handler, "dsh_question_handler", ui_handler)
+            ui_kwargs["on_user_question"] = question_handler
+            ui_kwargs["approval_requests"] = True
         harness_cfg = DeepSeekHarnessConfig(
             provider=cfg["provider"],
             # 模型是运行时级参数（坑 1）：槽位自带（session 传入）；空 = 配置默认
@@ -792,15 +873,7 @@ class DshRuntime:
             # 所以顺序不影响结果；insert 层放最后便于排查 dump-config。
             patches=tuple(p for p in (patch_path, skills_patch, mcp_patch) if p),
             env=env,
-            # 用户问答（可选注入）：**不传 handler 时连这个 kwarg 都不出现**，
-            # 这样旧版 SDK（<0.2.2，无该字段）照常工作；给了 handler 才要求新版。
-            # ⚠️ 刻意**不**传 approval_requests=True：那会改变工具审批的既有兜底路径，
-            # 与「最大兼容」冲突；问答本身不依赖它（client 只按 handler 是否存在分发）。
-            **(
-                {"on_user_question": self._user_input_handler}
-                if self._user_input_handler is not None
-                else {}
-            ),
+            **ui_kwargs,
         )
         if patch_path:
             self.log.info(
@@ -809,6 +882,8 @@ class DshRuntime:
             )
         harness = DeepSeekHarness(config=harness_cfg)
         harness.start()
+        if ui_handler is not None:
+            self._start_approval_pump(harness, ui_handler)
         return harness
 
 

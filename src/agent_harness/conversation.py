@@ -57,6 +57,10 @@ from .handoff import TaskContext, append_turn
 from .journal import TurnJournal
 from .pool import RuntimePool
 from .terminal import DEFAULT_CLOSE_TIMEOUT, DEFAULT_DRAIN_TIMEOUT, TerminalPolicy
+from .user_input import (
+    UserInputBridge,
+    UserInputRouter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +129,85 @@ async def _next_cancellable(stream_iter: Any, cancel_event: asyncio.Event) -> An
     return next_task.result()
 
 
+class _TurnEventPump:
+    """合并 SDK 原始事件流与用户输入队列（1.1.0，可取消）。
+
+    ``next()`` 返回 ``("raw", AgentEvent)`` 或 ``("ui", {...})``；取消时抛
+    ``_UserCancelled``（与 ``_next_cancellable`` 同语义）。
+
+    关键点：**未完成的 ``__anext__`` 任务跨调用复用**。当 SDK 线程阻塞在
+    用户输入 handler 上时，事件流不会产出新事件；此时等到了用户输入请求
+    也绝不能取消那个 ``__anext__`` 任务（取消会关掉业务流）。等用户回答后
+    事件流恢复，同一个任务继续产出剩余事件。
+    """
+
+    def __init__(
+        self, stream_iter: Any, cancel_event: asyncio.Event,
+        ui_bridge: UserInputBridge | None = None,
+    ) -> None:
+        self._stream_iter = stream_iter
+        self._cancel = cancel_event
+        self._bridge = ui_bridge
+        self._raw_task: asyncio.Task | None = None
+        self._ui_task: asyncio.Task | None = None
+
+    async def next(self) -> tuple[str, Any]:
+        if self._raw_task is None:
+            self._raw_task = asyncio.ensure_future(self._stream_iter.__anext__())
+        if self._bridge is not None and self._ui_task is None:
+            self._ui_task = asyncio.ensure_future(self._bridge.next_event())
+        cancel_task = asyncio.ensure_future(self._cancel.wait())
+        waits: set[Any] = {self._raw_task, cancel_task}
+        if self._ui_task is not None:
+            waits.add(self._ui_task)
+        try:
+            done, _pending = await asyncio.wait(
+                waits, return_when=asyncio.FIRST_COMPLETED,
+            )
+        except BaseException:
+            cancel_task.cancel()
+            try:
+                await cancel_task
+            except BaseException:  # noqa: BLE001
+                pass
+            raise
+        if self._cancel.is_set() and cancel_task in done:
+            cancel_task.cancel()
+            try:
+                await cancel_task
+            except BaseException:  # noqa: BLE001
+                pass
+            await self.aclose()
+            raise _UserCancelled()
+        cancel_task.cancel()
+        try:
+            await cancel_task
+        except BaseException:  # noqa: BLE001
+            pass
+        if self._ui_task is not None and self._ui_task in done:
+            task, self._ui_task = self._ui_task, None
+            return ("ui", task.result())
+        if self._raw_task in done:
+            task, self._raw_task = self._raw_task, None
+            return ("raw", task.result())
+        # 理论上不可达（至少一个任务完成）：保守重等一次
+        return await self.next()
+
+    async def aclose(self) -> None:
+        """取消未完成的任务（终态后 / 异常 / 取消时收尾）。"""
+        for name in ("_raw_task", "_ui_task"):
+            task = getattr(self, name)
+            setattr(self, name, None)
+            if task is None:
+                continue
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except BaseException:  # noqa: BLE001 - 已退出主流程，结果一律丢弃
+                pass
+
+
 @dataclass
 class TurnRequest:
     """一轮对话的结构化输入（业务层只组装字段，不拼提示词）。"""
@@ -140,6 +223,12 @@ class TurnRequest:
     # 轮次 ID（0.8.0）：由调用方（网页/任务系统）生成并贯穿全链路，用于
     # 主动取消与事件回放；留空时 runner 自动生成一个仅本进程可见的 ID。
     turn_id: str = ""
+    # 允许向用户提问 / 申请权限（1.1.0，默认关闭）：
+    #   True 时向基座注入 user_input_handler 桥，本轮可能在事件流中途产出
+    #   user.input.request 事件并**阻塞等待**调用方通过 answer_user_input()
+    #   提交回答（user.input.resolved）；无人值守任务必须保持 False，否则
+    #   遇到提问会被无限期挂起直到取消。
+    allow_user_input: bool = False
 
 
 @dataclass
@@ -294,6 +383,11 @@ class ConversationRunner:
         )
         # 活跃轮次：turn_id -> {"owner","key","event","loop","created_at"}
         self._active: dict[str, dict[str, Any]] = {}
+        # 用户输入桥（1.1.0）：
+        # - _ui_by_turn: turn_id -> 本轮 UserInputBridge（回答提交用）
+        # - _ui_routers: (owner, key) -> 管理器级稳定路由（绑定在 runtime 上）
+        self._ui_by_turn: dict[str, UserInputBridge] = {}
+        self._ui_routers: dict[tuple[str, str], UserInputRouter] = {}
 
     # ---- 对外 API ------------------------------------------------------
 
@@ -354,6 +448,32 @@ class ConversationRunner:
             "created_at": time.time(),
         }
         self.journal.start(turn_id, owner_s, key_s)
+
+        # 用户输入（1.1.0）：allow_user_input 时为本轮建桥，并挂到会话级
+        # 稳定路由上；runtime 回调始终经路由找到「当前轮」的桥。
+        ui_router: UserInputRouter | None = None
+        ui_bridge: UserInputBridge | None = None
+        if request.allow_user_input:
+            ui_router = self._ui_routers.get((owner_s, key_s))
+            if ui_router is None:
+                ui_router = UserInputRouter()
+                self._ui_routers[(owner_s, key_s)] = ui_router
+            ui_bridge = UserInputBridge(loop, turn_id)
+            ui_router.set_bridge(ui_bridge)
+            self._ui_by_turn[turn_id] = ui_bridge
+
+        def release_ui() -> None:
+            """中止并注销本轮输入桥（幂等；取消/结束/异常路径都调用）。"""
+            nonlocal ui_bridge
+            bridge = ui_bridge
+            if bridge is None:
+                return
+            ui_bridge = None
+            bridge.abort()          # 先唤醒可能阻塞在 handler 里的 SDK 线程
+            if ui_router is not None:
+                ui_router.clear_bridge(bridge)
+            if self._ui_by_turn.get(turn_id) is bridge:
+                self._ui_by_turn.pop(turn_id, None)
 
         def detach_active() -> None:
             active = self._active.get(turn_id)
@@ -450,6 +570,9 @@ class ConversationRunner:
                 manager = lease.manager
                 roots = tuple(str(s) for s in (request.skills or ()) if str(s).strip())
                 phase = ExecutionPhase.RESUME
+                resume_kwargs: dict[str, Any] = {}
+                if ui_router is not None:
+                    resume_kwargs["user_input_handler"] = ui_router
                 result = await manager.resume_detailed(
                     key,
                     backend=backend,
@@ -458,12 +581,14 @@ class ConversationRunner:
                     model=model,
                     sandbox=sandbox,
                     skills=roots,
+                    **resume_kwargs,
                 )
                 chat = result.chat
                 policy = TerminalPolicy(
                     drain_timeout=self.terminal_drain_grace, close_timeout=self.close_timeout,
                 )
                 stream_iter: Any = None
+                pump: _TurnEventPump | None = None
                 stream_session_id = str(
                     getattr(chat, "thread_id", "") or ""
                 )
@@ -502,16 +627,43 @@ class ConversationRunner:
 
                     phase = ExecutionPhase.STREAMING
                     # 终态规则统一交给 TerminalPolicy（0.9.0）：首个终态生效 +
-                    # 事件过滤 + 一致异常 + 限时 drain + 显式关闭。这里保留
-                    # _next_cancellable 取数，是因为本 Runner 需要可取消取数。
+                    # 事件过滤 + 一致异常 + 限时 drain + 显式关闭。取数走
+                    # _TurnEventPump（1.1.0）：合并 SDK 事件流与用户输入队列，
+                    # 支持在流中途「停下等用户回答 / 授权」。
                     stream_iter = iter_session_events(
                         chat, effective_prompt, backend=backend, **stream_kwargs,
                     )
+                    pump = _TurnEventPump(stream_iter, cancel_event, ui_bridge)
                     while not policy.settled:
                         try:
-                            raw_ev = await _next_cancellable(stream_iter, cancel_event)
+                            kind, item = await pump.next()
                         except StopAsyncIteration:
                             break
+                        if kind == "ui":
+                            op = str(item.get("op") or "")
+                            payload = (
+                                dict(item.get("data"))
+                                if isinstance(item.get("data"), dict) else {}
+                            )
+                            if op == "request":
+                                ui_type = EventType.USER_INPUT_REQUEST
+                            elif op == "resolved":
+                                ui_type = EventType.USER_INPUT_RESOLVED
+                            else:
+                                continue
+                            ui_ev = AgentEvent(
+                                type=ui_type,
+                                session_id=stream_session_id,
+                                turn_id=turn_id,
+                                sequence=next_seq(),
+                                timestamp=time.time(),
+                                backend=backend,
+                                data=payload,
+                            )
+                            record(ui_ev)
+                            yield ui_ev
+                            continue
+                        raw_ev = item
                         if raw_ev.session_id:
                             stream_session_id = str(raw_ev.session_id)
                         if not policy.accept(raw_ev):
@@ -705,6 +857,11 @@ class ConversationRunner:
                     cleanup_ok = False
                     try:
                         try:
+                            # 先中止用户输入桥：阻塞在 handler 里的 SDK 线程必须
+                            # 被唤醒，否则关流 / 关会话可能被它卡住。
+                            release_ui()
+                            if pump is not None:
+                                await pump.aclose()
                             if stream_iter is not None and not policy.close_failed:
                                 await policy.close(stream_iter)
                         finally:
@@ -754,7 +911,50 @@ class ConversationRunner:
                     yield ev
             raise
         finally:
+            release_ui()
             detach_active()
+
+    # ---- 用户输入（1.1.0）----------------------------------------------
+
+    def answer_user_input(
+        self,
+        turn_id: str,
+        request_id: str,
+        *,
+        approved: bool | None = None,
+        answer: str = "",
+        answers: list[dict[str, Any]] | None = None,
+        owner: str = "",
+        key: str = "",
+    ) -> bool:
+        """提交用户对提问 / 权限申请的回答（线程安全；HTTP 线程可调用）。
+
+        Returns:
+            bool: 找到并成功落答返回 True；轮次已结束 / 归属不符 / 请求不存在
+            或已回答过返回 False。
+        """
+        tid = str(turn_id or "").strip()
+        rid = str(request_id or "").strip()
+        if not tid or not rid:
+            return False
+        active = self._active.get(tid)
+        if active is None:
+            return False
+        if owner and active.get("owner") != str(owner):
+            return False
+        if key and active.get("key") != str(key):
+            return False
+        bridge = self._ui_by_turn.get(tid)
+        if bridge is None:
+            return False
+        return bridge.answer(
+            rid, approved=approved, answer=answer, answers=answers,
+        )
+
+    def has_pending_user_input(self, turn_id: str) -> bool:
+        """该轮当前是否有等待回答的请求（未启用 / 已结束返回 False）。"""
+        bridge = self._ui_by_turn.get(str(turn_id or "").strip())
+        return bool(bridge is not None and bridge.has_pending())
 
     # ---- 取消 / 事件回放 ----------------------------------------------
 

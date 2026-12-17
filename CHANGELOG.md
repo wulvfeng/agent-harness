@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.1.0 (2026-12-17)
+
+### 新增：用户输入（权限申请 / 提问）
+
+- **统一事件协议新增两个事件类型**：
+  - `user.input.request`：Agent 需要权限或有问题要问用户，事件流**暂停等待**
+    回答（`data` 含 `request_id` / `kind=approval|question` / `question` /
+    `detail` / `options` / `questions` / `tool` / `allow_session`）。
+  - `user.input.resolved`：用户已提交回答（`request_id` / `approved` /
+    `answer` / `answers`）。两者均写入 TurnJournal，可回放。
+- **`TurnRequest.allow_user_input`（默认 False）**：仅显式开启时才向基座注入
+  用户输入桥；无人值守任务保持关闭，行为与旧版逐字一致。
+- **新增 `agent_harness.user_input` 模块**：
+  - `UserInputBridge`：每轮一个，SDK 线程阻塞 `request()` 等回答，事件循环线程
+    （或 HTTP 线程）用 `answer()` 提交，轮次结束/取消 `abort()` 唤醒；
+  - `UserInputRouter`：挂到 runtime 上的稳定回调，按当前轮查找桥；无桥时
+    fail-closed（审批拒绝 / 提问驳回）；
+  - 归一化函数：`codex_approval_payload` / `codex_decision` /
+    `codex_question_payload` / `codex_question_response` /
+    `dsh_question_payload` / `dsh_question_response` /
+    `dsh_approval_payload` / `dsh_approval_response`。
+- **`ConversationRunner`**：
+  - `stream()` 在 `allow_user_input=True` 时创建桥并经 `SessionManager` 把
+    路由传给 runtime；新增 `_TurnEventPump` 合并 SDK 事件流与用户输入队列
+    （可取消；等待用户期间不打断上游事件流）；
+  - 新增 `answer_user_input(turn_id, request_id, approved=?, answer=?, answers=?,
+    owner=?, key=?)`（线程安全）与 `has_pending_user_input(turn_id)`；
+  - `SessionManager.resume_detailed(..., user_input_handler=?)` 把处理器随
+    runtime 构建下发 / 动态同步，并传 `allow_user_input` 给 `runtime.session`。
+- **codex 基座**：交互式会话以 `approval_policy=on-request` +
+  `approvals_reviewer=user` 创建/恢复线程（新建与续接都覆盖）；审批请求
+  （commandExecution / fileChange）与 `item/tool/requestUserInput` 都经桥
+  提问，支持「允许一次 / 本会话允许 / 拒绝」（`acceptForSession`）。
+  `CodexAgent.set_user_input_handler()` 支持运行中动态挂载 / 恢复默认处理器。
+- **dsh 基座**：处理器存在时以 `on_user_question` + `approval_requests=True`
+  启动子进程，并启动 `dsh-approval-pump` 线程消费 `approval/request` 队列；
+  提问/审批都经桥；中止时按原生语义返回 `{"cancelled": true}` /
+  `{"outcome": "cancelled"}`。`DshRuntime.set_user_input_handler()` 在处理器
+  有无变化时重建空闲槽位。
+
+### 测试
+
+- 317 OK（新增 `tests/test_user_input.py`：负载/回答归一化、桥与路由的
+  阻塞/取消/fail-closed、ConversationRunner 回答后继续、等待中取消、
+  默认关闭不下发处理器、dsh 审批泵）。
+
 ## 1.0.2 (2026-12-17)
 
 ### 修复
