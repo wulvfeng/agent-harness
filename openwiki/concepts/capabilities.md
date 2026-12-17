@@ -3,9 +3,34 @@ type: concept
 title: 能力模型与沙盒档位：声明代替分支
 description: agent-harness 如何用 HarnessCapabilities 与 SandboxLevel 把 codex / dsh / 第三方基座的能力差异与降级策略「声明」出来，而不是让调用方按厂商写 if——包含流式 / 中断 / 问答 / 技能 / 沙盒 / 会话恢复各能力位的语义、两家基座支持矩阵、SandboxLevel 到两家 SDK 沙盒参数的翻译、注册表与 SessionManager 的消费链路，以及 StreamChunkSpec / UsageRecord / SkillReport / UserInputRequest 等跨基座数据结构。
 tags: [capabilities, sandbox, registry, harness, contracts, defaults]
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-23775c3de52f3ab95a13cb8b
+    resource: repo://README.md
+  - id: openwiki-source-730afcb9bc96c9407cbf00aa
+    resource: repo://src/agent_harness/__init__.py
+  - id: openwiki-source-a255bd6ba6812a1aa2440a24
+    resource: repo://src/agent_harness/backends/codex.py
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-2d90a9771871e69c96e36691
+    resource: repo://src/agent_harness/capabilities.py
+  - id: openwiki-source-a6fffa38aeed357d72644704
+    resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-a2c9eda5adea7140a038c2f4
+    resource: repo://src/agent_harness/contracts.py
+  - id: openwiki-source-0f9a08ed2b5b8544662505af
+    resource: repo://src/agent_harness/effort.py
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-6d74e98815ab4c67b0241218
+    resource: repo://tests/test_capabilities.py
+  - id: openwiki-source-a4705dd60ff1ea0de46fa087
+    resource: repo://tests/test_v040.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 能力模型与沙盒档位：声明代替分支
@@ -237,6 +262,7 @@ from .capabilities import HarnessCapabilities
 return HarnessCapabilities()   # 保守默认，而不是 None
 ```
 
+<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 配套规则（详见 [架构总览](../architecture/overview.md) 的注册表与契约分层一节）：名字做
 `strip().lower()` 规范化；重复注册同名要显式 `replace=True`，防止第三方包覆盖内置基座；
 `get()` 未命中抛 `ValueError` 并列出已注册名。`create_default_registry()` 惰性 import SDK，
@@ -512,9 +538,13 @@ README 还列了**第 4 步（0.9.1）：跑一遍契约测试**——继承 `ag
 
 ## 相关页面
 
+<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [架构总览](../architecture/overview.md)：分层 Harness 抽象、`HarnessSpec` / `HarnessRegistry` 的解析顺序与契约分层。
+<!-- openwiki: broken internal link [contracts.md] file "contracts.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [核心契约](contracts.md)：`AgentRuntime` / `AgentSession` 协议成员与鸭子类型约定。
+<!-- openwiki: broken internal link [registry-and-scope.md] file "registry-and-scope.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [注册表与作用域](registry-and-scope.md)：基座注册、名字规范化与 `TaskAgentScope` 的缓存 / 关闭。
+<!-- openwiki: broken internal link [event-protocol.md] file "event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [事件协议](event-protocol.md)：`event_stream` / `stream_items` 声明位背后的 `AgentEvent` 归一化与终态严格契约。
 - [会话恢复](../workflows/session-resume.md)：`resume` / `resume_requires` / checkpoint 的端到端流程。
 - [codex 基座](../integrations/codex-backend.md)、[dsh 基座](../integrations/dsh-backend.md)：能力声明背后的适配层实现。

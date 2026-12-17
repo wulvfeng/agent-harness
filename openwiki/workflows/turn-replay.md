@@ -3,9 +3,20 @@ type: workflow
 title: 工作流：断线重连与 TurnJournal 回放
 description: 讲清 TurnJournal 如何支撑断线重连——start/append/finish 记账、after_seq 游标回放、三类 reset_required 判定、容量截断与 running 保护、深拷贝快照隔离，以及消费方（GET /v1/chat/turns/{turn_id}/events 与 ConversationRunner.turn_events）与 Journal 状态机的对应。
 tags: [turn-journal, replay, reconnect, after-seq, reset-required, snapshot-isolation]
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
+  - id: openwiki-source-90cc13fbc66c2f4d3c13d9df
+    resource: repo://src/agent_harness/journal.py
+  - id: openwiki-source-631fedd033aa8e75060835bd
+    resource: repo://tests/test_conversation.py
+  - id: openwiki-source-844b0c61648534bfab5dfe60
+    resource: repo://tests/test_fault_matrix.py
+  - id: openwiki-source-fedd8e7044407c7c5053e7d3
+    resource: repo://tests/test_journal.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 工作流：断线重连与 TurnJournal 回放
@@ -25,6 +36,7 @@ GET /v1/chat/turns/{turn_id}/events?afterSeq=4
 （[conversation.py](../../src/agent_harness/conversation.py) `#L1001-L1012`），
 它是对 `TurnJournal.get()` 的薄封装。轮次整体编排见
 [ConversationRunner 轮次编排](conversation-turn.md)，事件字段口径见
+<!-- openwiki: broken internal link [../concepts/event-protocol.md] file "../concepts/event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [统一事件协议 v1](../concepts/event-protocol.md)。
 
 ## Journal 在轮次编排中的位置
@@ -143,6 +155,7 @@ sequence=next_seq())` 用本轮的请求 `turn_id` 与单调计数器重新赋�
 
 因此「Journal 内序号连续」是编排层的**不变量**而不是尽力而为；`get()` 的缺口
 判定（规则②）只防意外，正常回放永远命中连续路径。字段级口径见
+<!-- openwiki: broken internal link [../concepts/event-protocol.md] file "../concepts/event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [统一事件协议 v1](../concepts/event-protocol.md)。
 
 ## 容量、淘汰与 running 保护

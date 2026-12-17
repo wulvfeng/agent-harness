@@ -3,6 +3,29 @@ type: integration
 title: 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
 description: dsh 基座适配层（src/agent_harness/backends/dsh.py）的五个实测坑与对策：(cwd, model, 技能根, 权限档) 运行时池、asyncio.wait_for 接管整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、启动期技能根，以及共享 DSH_HOME 的启动串行化、session home 的 export/import 迁移与 on_user_question 问答注入。
 tags: [dsh, integration, backend-adapter, runtime-pool, timeout, skills, provider-routing, sdk, session-home, user-input]
+sources:
+  - id: openwiki-source-05ccef8d4cf1698187f20464
+    resource: repo://pyproject.toml
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-2d90a9771871e69c96e36691
+    resource: repo://src/agent_harness/capabilities.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-de9a14d9675c538ef8510216
+    resource: repo://src/agent_harness/session_home.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-f65ca95c20c9a2ee4b472617
+    resource: repo://tests/test_lazy_import.py
+  - id: openwiki-source-7c0a71fb8199967e13f16f71
+    resource: repo://tests/test_session_home.py
+  - id: openwiki-source-a4705dd60ff1ea0de46fa087
+    resource: repo://tests/test_v040.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.9.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
@@ -34,6 +57,7 @@ dsh 的 `cwd` / `model` 都是运行时级参数，所以它实际维护的是�
 SDK import 全程**惰性**且只出现在本适配层内部：`deepseek_harness` 只在
 `_validate_environment()` / `_spawn_blocking()` 函数体内 import，模块顶层不碰任何
 SDK；注册表 `create_default_registry()` 对 dsh 也是工厂闭包惰性 import（见
+<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [架构总览](../architecture/overview.md) 的「惰性加载机制」一节）。`tests/test_lazy_import.py`
 用子进程实证：只 `import agent_harness` 不会拉进 `deepseek_harness` / Django，无 SDK
 环境下注册表与能力查询照常可用。
@@ -358,6 +382,8 @@ dsh 支持运行时向用户提问：0.2.2rc2 起 `DeepSeekHarnessConfig` 提供
 ## 相关页面
 
 - [能力模型](../concepts/capabilities.md)：`HarnessCapabilities` 各字段的语义、dsh 支持矩阵与降级策略、SessionManager 的恢复决策。
+<!-- openwiki: broken internal link [../concepts/contracts.md] file "../concepts/contracts.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [契约与注册表](../concepts/contracts.md)：基座契约（start/session/close）与注册机制。
 - [集成：codex 基座](codex-backend.md)：会话期技能热改、逐轮技能收敛、结构化输出等 dsh 缺失能力的对照面。
+<!-- openwiki: broken internal link [../architecture/overview.md] file "../architecture/overview.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [架构总览](../architecture/overview.md)：SDK 惰性加载与适配层依赖规则。

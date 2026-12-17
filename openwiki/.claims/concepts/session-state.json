@@ -1,170 +1,74 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:b19945fe829790a8183e8196ef77b4a4d64b38a146b6c9cfd44c53a04f61d9ec",
+  "pageVersion": "sha256:2538548cf6b10554323aaa3ee7894c71f846d176564015afac66278f66f858d6",
   "claims": [
     {
-      "id": "claim_615cbcb998e94b3c974e08ac144a4285",
-      "statement": "SessionState 是冻结数据类（frozen dataclass），字段分三组：指纹字段（backend/session_id/model/cwd/skills/sandbox，session_id 归一 codex thread_id 与 dsh session_id）、交接字段（context 摘要 + task_context 结构化任务上下文）、opaque payload（bytes，默认空）；指纹比对哪些字段必须一致由 HarnessCapabilities.resume_requires 决定（codex 只要求 session_id+model，dsh 要求全部五项）。",
+      "id": "claim_8d7126383d5044d788fab89ea445b9ac",
+      "statement": "SessionState 是冻结数据类，把会话身份收为统一字段（backend/session_id/model/cwd/skills/sandbox 指纹、created_at/last_active_at 时间戳、context 与 task_context 业务上下文），payload 为 bytes 类型默认空，opaque 语义由产出它的适配器解释，系统侧只搬运不解析；零 SDK、零 Django 依赖，只依赖 stdlib。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/registry.py#L131-L166",
-          "version": "repo-lines-v1:sha256:5db7eae1615c678d158a458edd573515ef11d745e9bce8b90c9e6fe290de03ff:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhkZjlkNjQ2NThmOWM1YzUxMWQwOWY2YzMzZjVhMzQxNWY1ZDkxNGUwOGFlYzEwYTA4ZTdjOTFiMzc3NGExMjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiM2U5ZDkyZDc2MzRiNzIzMThhNzgwYTYwNDg3MmQ5ZTkxYTljZDFlNzEwYjQ3MGZhOGY2YzNlODRiY2I0YWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZlMzk5MWM1YTdkMTIzMmVmYmY0NWRmZWYyYjIxM2MzZmZlMDYxMjZmMjkwM2YwMmM1YWU3ZGJkNjMxMzE0NTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZhNjFmMDEwMGEyN2I2OTE4MzNmZjExNjEyMzA5ODNkMGVkMTYzZTU3MGUyNWQ3YmVmMDZlNTQzZmFiMGQwYzAifQ"
+          "resource": "repo://src/agent_harness/session_state.py#L1-L22",
+          "version": "repo-lines-v1:sha256:502a1daee5bec02c5a4866147b9bab80354de89271c655301ccff2b20c1310dc:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3NGZjYWEwMzg4YmI5N2MzMjY2MWM2ODk4ODg0ODY4YTY2NWZiNjM0NmY3NTllMjgxNzc3MzBiNWY5Y2E3NDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMDNlY2RkNGE0ZDEwZjE5YzczZmQ0MmZkMTI0MzdmZDMzNTRhODI2ODE2MDVkYTUyNTVhOTdhMzkwNjhkYmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1YjZlODcwNmI0MzA0N2YyYTZkYjY3ZjEzMjYzODU5NTYwNGU2N2YzNjk2Njg3NmNlMDE1OGYwMDUzZTZiZDEifQ"
         },
         {
-          "resource": "repo://src/agent_harness/session_state.py#L30-L55",
-          "version": "repo-lines-v1:sha256:9eb2e65f13a1af40b9da54f130971bd9a14a9f8be835823ca6cac881dc2eb673:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFkNWM3ZTViOGZjZDNlOGM1OGFlMzVlN2IwNzRlYjc5MjhjOTlhNjg2ODMzNmY0YTRiNTZmYjMxN2RiNDQ1MDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijc2ODM0NDE0YTNmOWIwZTlhYTljMzNmZWY1ZTI4ZjEwOGU3MTVmMTNhNGRlMmVhMmQwNjdhMTAzYjdmZWQ0YjkifQ"
-        },
-        {
-          "resource": "repo://tests/test_session_state.py#L17-L20",
-          "version": "repo-lines-v1:sha256:6f5e2bb4ec5c0e0bde0a16ee3f462685b6545874b4243e9766fe8f3d9accfd18:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzExMjU5MjQzYTJjZDYxZGJjMjVmODBkNzZlMzliOGNmMDdlNTUzYjIyMmNhZTlhYTQzOTY1OTdlYmZkNTBhNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzAwNzRmOTI1YzQ3YmEzMjI2NzJmYmRlM2YzYTlkYjQ0MjUyN2E3MjdjYzc4NGZhNWYwODRhNThiNDgyMzZjYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDUwOTg3ZjBmYTZkYzNkYTFkY2M1YzA0YmIyMjhjOThhNDZmMDYyN2VlOTVhN2UwNzFlZTY4YjAxZmJjOWE2OSJ9"
+          "resource": "repo://src/agent_harness/session_state.py#L29-L52",
+          "version": "repo-lines-v1:sha256:27b9f9484a612e833d91f318e1eee126540da46f4024ebf891b68772c8b4d402:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgxOTgxYTNiODk1OGQ4NjBlOTFmYjdjNzk0NDgzNzc0YzYxNzBjYzEyOWM5OGM1YjAwMTRhZGM2ZGRhOTQ3MzkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZmYjZlNTcxMjYzZjgxNDZkNGJiNTdlNjVjNjIwMTdlNGI1OGE3MWJmYjQ2ZWNmZWE1MmNjMGEzNzA4NTU2OGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ3MzAzMmM1NzcxOTBhMjUxZmVjNmRiODMxZTFiOGQwOTcwMzQyZDdlN2ViMTFkOTZiZWUzYjAwNzVkOGVkMDIifQ"
         }
       ]
     },
     {
-      "id": "claim_cdd8e1573dd345e1a556cfd2e19848b7",
-      "statement": "SessionState.payload 类型是 bytes 而非 str（各家 home 打包后是二进制 zip）；base64 只在 json 落盘时做（to_dict 输出 payload_b64），from_dict 对坏 payload_b64 静默回落 b\"\"，不让坏 payload 拖垮整个会话状态的读取；from_dict 对缺失字段一律回落默认值保证向后兼容。",
+      "id": "claim_f1150e184b4446a0953f29175b750532",
+      "statement": "SessionState 序列化契约：to_dict 把 payload base64 编码为 payload_b64（base64 只在 json 落盘时做）；from_dict 对缺失字段回落默认值、空 dict/None 返回 None、base64 解码失败时静默回落空 payload，不让坏数据毁掉整个会话状态读取。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/session_state.py#L53-L99",
-          "version": "repo-lines-v1:sha256:77a0dedeb8fd8b00301e90be091b9ba6b91761ef3c785d16aad97884784b9097:eyJzZWxlY3RlZExpbmVDb3VudCI6NDcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVjODU3MzhiNzM1ZmVmMmZhN2ExZjE4MmEyNmJmMmU1MmY1NWMzYTM2ODhlYzQ2NmQ1ODBkODI4MDYwY2NmMWIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ5ZThjZmFiOGYwMzVkOGI0NDQ3MzEwYjhhYjBkMmE1YTBmMzJhZjM0YTBiYWIzNjUzNzQyMmQyOGNkYmZiZDYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFkNWU5OWU3NjEzMzdmNjlkNDA4NTFiNjNmMDY5NDVjYzQ5ZGQ0YTRiMDM1Y2U2ZDZjOGE1NzQxMGM1ZDlhNTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY0NmJlNzlkZWMwNWYwYTM2NWE3MWI0MGRlOTk4MTYwOWM4M2IzZDQyNjIxOTcwODdkOTlkYmY3NzNkMjAwZjQifQ"
+          "resource": "repo://src/agent_harness/session_state.py#L56-L101",
+          "version": "repo-lines-v1:sha256:7c16051577e23cae1138ea000a48b5dc9fa638a9a8a27d0e136f01a44c4a5966:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ5NzVkNWJkZTJhNmZlMmNjMDcxMjVjZDhiOWFmYmQwZDM0Mjg1Yjk1OGJiNDU2ZjcwM2NjMzA5OTk2Yzk5OTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ3MzAzMmM1NzcxOTBhMjUxZmVjNmRiODMxZTFiOGQwOTcwMzQyZDdlN2ViMTFkOTZiZWUzYjAwNzVkOGVkMDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2OWY5MzE0NGM2NGQ1MzA1MGMwZDE4ZWZjNzBmZGM1NjBmYzIwNjk4OGQ3NWNjYTMyNTU0ZmUwNzRlZjgwZDMifQ"
         },
         {
-          "resource": "repo://tests/test_session_state.py#L44-L47",
-          "version": "repo-lines-v1:sha256:82dbefcbdee3a27ebafda9d25a8df827c11c6f5c762838f356a692d9078cfca1:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTMxNGY3OGFjZTQxZDRmNzEyZTgzY2RhOGVmNjgyMDJhMWUwMzNlZmEyODU4OWI0NTFjOWMwZTRlMDJhMWJjYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNmQ2YmY4MTIzZTU5ZWIxZGY2YWFjMTNiNGRmODgwNGNiYzNhNTI0ZDEyZDVkZmFjNTZiM2ZlNThmNjhhMDNmNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzk1YTkxMjdiZGM1Y2YwMzE5MmIwMjAyOGUzODM3NDBjYjE0NjJhNGEyYTQyNTY1MmExZTIxYTgwMjgxNTE3YSJ9"
+          "resource": "repo://tests/test_session_state.py#L24-L55",
+          "version": "repo-lines-v1:sha256:467af5bcc742ba7f5082380b6baa3ecb681f89c4f113f6369aabfc9a349c83f3:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3NjY4NDUzMWU2YTRiMzY0M2U0MzFlYWFmZWRmOTMxODA2ZGU2N2Q5ZmYxNWI1NmQ1Zjg0OTA3OWM0NmU2ODYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYzkzNWRkNDFjZTk5MDE1YzJmODBjMjk5YjZiY2ViMzE0ZDVmZmM0YmM1ODg0ODg2OWM1ODUyZTUzMDRjY2IiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ1MDk4N2YwZmE2ZGMzZGExZGNjNWMwNGJiMjI4Yzk4YTQ2ZjA2MjdlZTk1YTdlMDcxZWU2OGIwMWZiYzlhNjkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIzMTZiZGJmNDJiNDFlZTUzMzlhY2UxNjZlMjU3NWYyNjYzYmY3MTBlYmFjMDk1OWY2NjAxMDBjZTUwYTBjMDQifQ"
         }
       ]
     },
     {
-      "id": "claim_cf2593809faf49479ced405e0d1577d4",
-      "statement": "SessionEvent 是恢复路径的可观测事件（不混进 StreamChunk 流式通道），五种 kind：new/resumed/fallback/state_missing/created，reason 携带原因串。",
+      "id": "claim_4bb4463d99eb4a8fb34c533eef08779f",
+      "statement": "SessionStore 是只定义 load/save/delete 三个异步方法的 Protocol，包内提供三档默认实现：InMemorySessionStore（进程内 dict，测试/离线 POC）、FileSystemSessionStore（推荐默认，json+可选 payload.bin 落盘）、NullSessionStore（显式 no-op，一次性任务/老链路）；SessionManager(store=None) 时 create_default_session_store 返回 FileSystemSessionStore，根路径来自环境变量 AGENT_HARNESS_SESSIONS，默认 ~/.agent-harness/sessions。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/session_state.py#L101-L118",
-          "version": "repo-lines-v1:sha256:5b856fc009a2a88452d7187223cfc2b4e39da515cd0447bab879fae7d560014f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNhNjgyNzBjYmYxMDg4YWFmZTkxNTRmOGE1OTdkMjdiMWFlODc3Yjg4YmIwNWQxMDYwMWQzN2IzNzUxMDg2M2EiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgyZDBhNGZlYTIwMjFlOTM5NDE0NjM4OTI5M2ExOGUxYzYzMDRjYTg2ZmU3ODY0ODY2OGNiZTUzOWM0NTYyMWUifQ"
+          "resource": "repo://src/agent_harness/session_store.py#L1-L48",
+          "version": "repo-lines-v1:sha256:e9ceb27f1112d86aee40eb7311282ea35e6ab747573c2fa204f93146032a1a3b:eyJzZWxlY3RlZExpbmVDb3VudCI6NDgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4ZDY0MWE1YWYyYzliZTMxNjA0NWE5YjAxN2Q3NTIzZDVhMDkzOGU5MTdkN2Y3MTg0Yjc0ZjNkMDk3ZDA5ZTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQzYjg5N2M3MDI5NDliMDIwZDdkZTRiZjdjZDk3M2VhNzMxN2JlMGU5Y2M5MWMyM2ExNmI1MjFkZjNmYzk2YWMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNjMzU0ODRlODA5Njk4ODAwNDZiZGViYmYwYzM3ZTRkMTllZmIwZWRjNWI0OTE5OWJmNmFlYjg5N2NkYmRmZDQifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session_store.py#L194-L199",
+          "version": "repo-lines-v1:sha256:8fad9f9d0d66da5798dbdb0dd8a90ed9943b1c390a44637daf2d6c10511a49b2:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzRmODg5MGIyYjA5N2Y1MmQxNTQ1NGUyNGFhNWIyM2Y3OGZlMmY3ZTMzYTQ4ODZlMGI2NDc4OTZmZThjYzc1OSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjE1NGY3N2M5NjJmMGQ5ODllYTI3YmI3Mzg2ZTRlNWEyYzMxYjU0NzZkNDkzZTg5OGZkOTk1YjZhMDIyNWVkMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZjEwNTMxOWRhYjNjM2Y4MjYyNjNiZTYwNDNkN2FkZDZjNDMwNzNhYmQ5NWIzYmNlNTY2YmFmYzQ3ZGQxZGU3NyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjEsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODcyZDk4M2RlYWQ1ZjQwNDg1OTE2NWRkMDVmMWMzMTIzMjAyZmE5ZGZlNzY3MTE1NDYyODk3NjMzZmYzZDUxNiJ9"
+        },
+        {
+          "resource": "repo://tests/test_session_store.py#L104-L114",
+          "version": "repo-lines-v1:sha256:272d379fe887c5620b6c3d6c69b7a6260acdfd8ab4d70df76fb4e562600761a6:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUxZTQxZDllNzM5MDJiOGNiMDliOTU2MGZlMGExOTVhYmFhZDM2ODk2ZTgwMDUwZjFjM2JlOWIwOGU0MmNiMTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY0ODZmZjVjZjkzNjNiNDQyOTMzNjgwM2IyYzk2MGU3M2RhOGM0N2ZhMGM2ZjY3NjU4ZDE0YjMyM2NkMjJkMzQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJlMjhiNzA5Mjg5ODExZWEzMmJjMjE4MDBjMmY1YWE0MmU4YmQ1MzU3ZDlhMWM4YzVjM2ZhNmFjZGQzNmJjNWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRlOTNkODkzOTA2ZWVhZjJjYWRjYzY1NTg1OTdiZDkzMzBlMmViNjlkZmI2MGE5YzgxNzUyMTg1MjdlNzI2ODEifQ"
         }
       ]
     },
     {
-      "id": "claim_79243921cf0e4de2a5ff956a642e2f90",
-      "statement": "SessionStore 是只定义 load/save/delete 三个 async 方法的 Protocol，三档默认实现：InMemorySessionStore（进程内 dict，测试/离线 POC）、FileSystemSessionStore（json + 可选 payload.bin，推荐默认）、NullSessionStore（显式 no-op）；SessionManager(store=None) 时调用 create_default_session_store() 返回 FileSystemSessionStore，根目录来自环境变量 AGENT_HARNESS_SESSIONS，默认 ~/.agent-harness/sessions。",
+      "id": "claim_181bb8a34576475892c14242971f6e29",
+      "statement": "FileSystemSessionStore 落盘细节：key 经 _safe_key 取 sha256 前 24 位十六进制作为文件名（明文 key 不进文件名，防信息泄漏与路径穿越），形态为 <root>/<hash>.json 加可选 <root>/<hash>.payload.bin；原子写用同目录临时文件 + fsync + os.replace；save 时从 json 摘掉 payload_b64 省体积、payload 单独写二进制文件；load 无条件检查 payload.bin 存在并覆盖；状态退回空 payload 时删除旧 payload.bin 防残留；文件不存在或 json 损坏均记 warning 返回 None；save/delete 在 per-key asyncio.Lock 下执行。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/session.py#L86-L95",
-          "version": "repo-lines-v1:sha256:1b763ef818b4d77d04fa591077e36e4fd07923099f6de083492ed3090a8a0e4b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmY2NWM2ODY3YjhlN2ViY2RjYmEyMTkwZjE1NzQ1ODFhMDRiM2ZmOGI0OTBmODRmZGVjYTQyM2M1YTI2OTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBiMGUzMTU5NjkwZTZlOGFiMTlhMmJhOTYyYzlhMmNlYjkxNzc5ZTA4OTdjMmU3OTJlYzVhZjJmNTM5YTk3ODgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjMGVlNDIyZGEwYWM5NjA2OWZmZjBhZDcyYjk3OTAwYTI5NThhYmY4MTJiMWIxMDhlYzdjNWUwOTUzMTBjYTMifQ"
+          "resource": "repo://src/agent_harness/session_store.py#L91-L190",
+          "version": "repo-lines-v1:sha256:b830c6a5c5438a2925c0f6ac05e45ed46b64ab63f14b240add010da96da78311:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJjNzlkNjk1ODRmZWRhMDNiOGFiYzVjMGQxYzVkM2ViM2JjNGMxNDhkMTdhYzE2ODhmNWEwNGQ3NzJkOWQzMGI0IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI4MWVmN2YyMTc3ZDdjNGZiZDA4YThmOGY2YzVhNmFjNjNmMGE3ZGVjY2JiNWU1NTg4NTVmMTJiYTU2ZTY5ODU1IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI1ZDE2ODU4MzNhMDE3MGE3NTUxMjNiYjE3NTMwN2NlZjczYmJjZjIwOTBlYWFhNTQzYjhjOGMzNDBiOGZlZmUwIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJmMTA1MzE5ZGFiM2MzZjgyNjI2M2JlNjA0M2Q3YWRkNmM0MzA3M2FiZDk1YjNiY2U1NjZiYWZjNDdkZDFkZTc3In0"
         },
         {
-          "resource": "repo://src/agent_harness/session_store.py#L196-L200",
-          "version": "repo-lines-v1:sha256:6d079f29226e19256589f9c6287c3ff712a250728ffe16e668776667db255a55:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODcyZDk4M2RlYWQ1ZjQwNDg1OTE2NWRkMDVmMWMzMTIzMjAyZmE5ZGZlNzY3MTE1NDYyODk3NjMzZmYzZDUxNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTEyYTZmMzgxMDliNzRjNWE0MDU4NWQ3NjU5Yjk5OTZmOTQzYmVhZmUwMGFjYTQ3ZmE5MGRiY2Q4YmViMGU4ZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
-        },
-        {
-          "resource": "repo://src/agent_harness/session_store.py#L36-L43",
-          "version": "repo-lines-v1:sha256:ec38e52a098a6dc88e2a93d596c905f9f6d4c8280db3b5df0e0dce0d59eeec8e:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDg1MTNiMzRkNDUyYTY3NTljMDBmMjRmYWEwZTI3OWQ3MjE2MGYwN2U1NDg1MDZmNjdkYmI0ZjJiYmFmY2NjYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzYwNWVlMjNjNTQ1OTRkZTFjYjBhZWQ5OWVlOWZiZWQ4ODA0MDY4NTk2ODZhNjg2ZTExZWY1YmFkM2QyNzhlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWJiN2M0MThjNzhjNzYyMDk0MzUwNmJlNDgyYjYxYzlkNmM2NjJjYzk4YWM5NmVmNDFmZjRlOTBjOGRjOGRiYSJ9"
-        },
-        {
-          "resource": "repo://tests/test_session_store.py#L104-L115",
-          "version": "repo-lines-v1:sha256:12c29bf3ed30b8771751b6077c952f4cac017f990b3bcc6d8ec45e5f5d3d836f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUxZTQxZDllNzM5MDJiOGNiMDliOTU2MGZlMGExOTVhYmFhZDM2ODk2ZTgwMDUwZjFjM2JlOWIwOGU0MmNiMTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRlOTNkODkzOTA2ZWVhZjJjYWRjYzY1NTg1OTdiZDkzMzBlMmViNjlkZmI2MGE5YzgxNzUyMTg1MjdlNzI2ODEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJlMjhiNzA5Mjg5ODExZWEzMmJjMjE4MDBjMmY1YWE0MmU4YmQ1MzU3ZDlhMWM4YzVjM2ZhNmFjZGQzNmJjNWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://tests/test_session_store.py#L69-L102",
+          "version": "repo-lines-v1:sha256:837b849f5621f08dfd7a065b6414107e9d0bdfdfed74965bdc05ebe8d7042ea9:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE1OGQwYTc3MGI2NWM1NzlhZjlmNGMyNDBjNzNmM2RiY2ZjMGJiYTdhZTJjYTRkMTViMTVjY2IyMmEzMzI2NzciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYwOWIzZTg1OGZiYTEyNmM0YWU5MTAyM2Q2Njg0ZWZmYTgyMGE0YmUzYTgxNDAzZDA3OTJlMTgyNjBjNWZmMGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYwMTY1NTk4ZmE0YzZiNWRkZmNmMmFlMTkxOGMzMmZiYWRhOTdkNjE1NDYxODFjNmFhMjllMWMwYmJhYTM4OTYifQ"
         }
       ]
     },
     {
-      "id": "claim_cb11f157a5c24e12981e13afa6f126ac",
-      "statement": "FileSystemSessionStore 把任意 key 经 sha256 前 24 位 hex 压成 opaque 文件名（<hash>.json + 可选 <hash>.payload.bin），文件名不含明文 key，防标识泄漏与路径穿越（key 可能是 user:xxx/邮箱/带 ../ 的路径）。",
+      "id": "claim_f66563e35d8e4966974ffb976848ec6a",
+      "statement": "session_home.py 提供适配器专用的三个函数：home_has_session 先按文件名包含 session_id 匹配，未命中时回落扫描 jsonl 内容前 64KB；pack_home 只打指定会话子目录，不打 config.toml/installation_id/skills，避免凭据与机器绑定信息跨机搬运；unpack_home 逐条校验 zip member，拒绝绝对路径与 .. 分量（命中抛 ValueError），防 zip slip，与 executor_server 的 _safe_member 同款防线。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/session_store.py#L92-L113",
-          "version": "repo-lines-v1:sha256:a588327e56237a5354a34b286ce67b746b107c89f209aa6dee5ad8a50aa310d7:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE1NThjZTg5MDBkYjM2ZDM1OTAzNmYzNjZkMDliYWM3MDYyZWM0MDdhYWMyMmVhYzU2YTBiNGMyMjkxZmU2NGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE5MmUwMzMwOWU4ODhmMTEzZjcxZThhZjQ2MGU3YzAyNzk3MThkMzIxNDJmZTBlZjM1ZmRkMTY1N2MwZWUzZGUifQ"
-        },
-        {
-          "resource": "repo://tests/test_session_store.py#L70-L78",
-          "version": "repo-lines-v1:sha256:18548f92f1fe5c42484883b4c7c6060f6c293053ba59f99e32d4508de4e6dde5:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDc5YzBjOGVkY2EzZGI5MTdmMDYzZGQ4ZTc2OWQ0NTQyYWM2YzMwZDI4ZGM0ZDIzZGU0MjYyNDI3NjdkZDU1ZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOTUyZTM5ODc3NTQ5OWJlZmY4NzkyMTdhMjBlZDQ0NWVkN2Y2M2Q0Y2EyZDA2OTZiNTQ3MThiNGFhYjJmM2NiOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTA3ODc5YmJiOTZlZmY5ZWNmOTdiNmIzMDU3OWQ4OWU0ZGM3YzEzMTIzZWVjOGMzNGM0OWViNWY5M2NkOTgxMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGRkYTE4NzIxYWY3OTI4ZmM4OWIwMWUzZDNkYjBhNDUyOWU1NmI0MzkxOWQyMmMyNjM2NzA4YzU3MjcyMTFkYyJ9"
-        }
-      ]
-    },
-    {
-      "id": "claim_ec79939383df4474930f9941fc61e7ae",
-      "statement": "FileSystemSessionStore 的写盘是原子的：同目录 .tmp- 临时文件 + flush/fsync + os.replace，失败清理临时文件；save/delete 走 per-key asyncio.Lock 串行化。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/session_store.py#L115-L128",
-          "version": "repo-lines-v1:sha256:3c7f05a6cd116ed2cc3ebb04e222dfdf1ee482aa5f934894a9f8c7a7fa9d1f45:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE0M2ZlYTIzNzY3NWUxNGI3OTE4ZTZlZTI3OGFmNzU0YzdmMzM3ZWNlZDJiMTQ3ZWZkNjgzMDQzN2Q0MGY5NWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjliOGU0YWI2MTA3YzViYzQ3ZWE2MzQzODQ4YzNmNTExOGE2NzRkMTMwNWFjOGY2ZjhiZDc3NTM3ZTE3OTJhNDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM0OWQ2ODI0MjI2ZTYwMmM1MWYyOTJiNjUzZDZhM2NjMDhjZGQyZTdkYTdmN2QxNjcxNDc3NTlhYTg2MTYxZDgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhlM2U2OTc2MjQ4OTE1MGRiZmZlZDNmOTljNDk5NGIwNmRlOTYyOGQxMTgzMDA4ODFiNjYwMTRkZTY1Y2RiNDQifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/session_store.py#L163-L186",
-          "version": "repo-lines-v1:sha256:b8e94afbc8dc9f2e6672b0af8febdebf0472e07b59428faba6d11eab7d924504:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIwNjIzMzE0OGFhNTRmZTYyMmM4ZGU4ZWE4ZTcyZmVlNzdhYTkzMjFmODUyMzU4ZDFhMjcxYmFkY2E5MmI5MTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM0Zjg4OTBiMmIwOTdmNTJkMTU0NTRlMjRhYTViMjNmNzhmZTJmN2UzM2E0ODg2ZTBiNjQ3ODk2ZmU4Y2M3NTkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImExMmVhNmEyNzc5OTY4MWZmN2ExNTc4ZTljYWRhNThhNDU5NmNjMmI4NWYzMTI4YTRjOWM4ZGEyY2YxMjcwMzgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU1NDAxODRiZGFkNWYwNWVlOGJhMmQ1MGZmNWEwNmQ4NmFjOTIwODY2MDUyYmYxMjI4NTY0MjJkZTEyZjJiNDMifQ"
-        }
-      ]
-    },
-    {
-      "id": "claim_4669857ecfed4ae79e69ffeb7a9a37ea",
-      "statement": "FileSystemSessionStore 把 payload 从 json 里摘掉（省 1/3 体积）单独存 <hash>.payload.bin；payload 变空时主动删除旧 payload 文件防残留；load 端无条件检查 payload.bin 存在性并覆盖（不能用 state.payload 判断，本 store 的 json 恒无 payload_b64）。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/session_store.py#L146-L181",
-          "version": "repo-lines-v1:sha256:b19dee62c89afcb4fed1699ba706c14249b0f3604ecd4af5ce23d7b3059ccf11:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQyMDc4MzkyZmZlOTM1MTNhNGNlYzA2MjQ2ODZhOTcyM2Y4MzgxYjM4YTNjNjBmYWQ0NmYzYjEwYTc2NjVlN2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYTJkZmQ5YTY5ZjQ4ZTU3NDBkODk4MDJhOTI5NWUzM2IyMDViNzRkMjkyZWUwMmI4NTRkN2IyODE3ZTRmNzQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1NmIzZTljNDc3OTI1YmQxZTQxNmQ3Zjc3OWYwNTQxM2RhMjcwZjUxOWM0NTRiYjEyMjg1NzcyNzVkYjY5Y2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU4ZWM4MjE5MWUwODQzMjA5ODFiZjE0YjBmNjkwOTlhMTliNTQ1MzVjZmVjNDZmZDQxYzhjYzkwZjg3YjhjMmYifQ"
-        },
-        {
-          "resource": "repo://tests/test_session_store.py#L79-L85",
-          "version": "repo-lines-v1:sha256:ce643866d49c814fc82cd3036038bc25c77c80c5823af99df85313180ed495f2:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDdlNTgxNzFjMzIwZGM2NzA1OGI1YTI5MjY1OGZiZGYxMGFhNGRlZGI4OTMyMTQ1NTdiMzI5NTBhNzkzMTBiMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTY5NDdkMTU3NGI0ZWNlNTYxODUyYmE1ZmU0NDYxYjM1NTYzNmYxYjllODVhY2RlMjhhMzMzZmZlNzY2NjE5NyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDcxYWNhYTU1YTUxYjViODVhMzI0MGQ5Y2E0MDExOWU2ZmI1YzE2MjcyODI3NTFiOGRiNDIzM2FjZTJkNWRlZSJ9"
-        }
-      ]
-    },
-    {
-      "id": "claim_336e2565b71b4c448a1c877358ce4287",
-      "statement": "FileSystemSessionStore 读端容错：文件不存在、OSError、json 损坏、payload 读失败都回落 None 或部分状态 + warning 日志，不抛给调用方；delete 同时删 .json 与 .payload.bin 两个文件。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/session_store.py#L130-L144",
-          "version": "repo-lines-v1:sha256:f1c2c43b7bb660a7b0622993eb7ddb29511af937d08bec51c1f737c1330ff087:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJlNDA3ZmQ1MDYwN2Y3MjFlMzliNDI2ZTk3ZDljZDNlNzNmMjA1OGJlM2VkODE3NDlmZGQ5NmQxNDQ4Yzg3YTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5N2JjNmRhMzk3OTJlYjVhMzgxOTVmZjZlMDlkZjI4NTgzYTVmYThiOWMyMTlhMTJlM2ZiNjQ0MDQxNWQxYWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFjMjY2MGRhZmU5MjNlYmVkYWFlY2YwNGE5ODY5NTkzNzQwM2EwZDc4NGQ0OTg5MWRkYjk2OTA1OGIzNWJjYTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYzMjk2OWFkOGI1OTgxOWU1ZjA5NmIwYjMwYTc2YjQ4MDllMjQyM2UzMWM2YThkNTlkNTgwMDQwYTExMWYyNTQifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/session_store.py#L189-L196",
-          "version": "repo-lines-v1:sha256:3344fcad12a56a979fc70882a3dab194b53d9a461661a598edf16d953974432e:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZWU3ZDFmY2U2NWFlMjVkMzQ5NTE1OTRmMjJkNDNmN2EwOWIyODMzODgzMTliOWE5ODVmM2MzMDUwOTU0ZDQ1MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjg3YzRkMjllNjk1YTFlODc3OTY4NTRlMDNkOTk2NzZhZDI0ZDY4ZDI2ZjA1YTRmZTIwM2I4MDQzZGRjYmEzZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODY0ZTg3MmRlYzYxOWRlNmM5Y2FkNDRkYmRiM2UyOTE2NjNiYWEwYWZkYjM2MjQ4NDg4MDQ3MjhlMmE1NDNmOSJ9"
-        },
-        {
-          "resource": "repo://tests/test_session_store.py#L95-L103",
-          "version": "repo-lines-v1:sha256:02582aa9e2455cf0a4aea8234f754b343977148db578498bd38be8d86e633811:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDZlYmZkY2Q2MGE4NjMzMWFlODU3MDdjZWRmOWFmZDdhOTFmZTVmYTFmNDgwYjBkODEyZjQ5NTdlODE3YjMyZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTIwYTE3NzA1MGYzOTg3NmJlMTNiYThiNmQwNjg2Y2Q2YjcwNGE0NzViMjA1NDhkNTk2ZTAyYTk2MjQ5ZjRhMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjM2ZjI5Zjk4ZDQ3Y2E2YjU5OTM1NWE3NjBiY2Q4MTc3YzJlNzQzYWZmOGQzOTBmYzAxNTk1OTcxMzU1NDc0OCJ9"
-        }
-      ]
-    },
-    {
-      "id": "claim_7d0415571cdb4021bf5fd7ac6107a185",
-      "statement": "session_home.py 是适配器专用的 home 打包/检测工具（home_has_session/pack_home/unpack_home），stdlib-only，业务/系统侧看不到各基座 home 的路径与文件格式；codex 的检测与打包均委托子目录 (\"sessions\", \"archived_sessions\")，dsh 的检测只扫 (\"sessions\", \"session\", \"sessions_store\")、打包额外追加 profiles 与 patches。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/backends/dsh.py#L390-L414",
-          "version": "repo-lines-v1:sha256:0c1b4c6d35fe0410a220e93d3e2ce4577e70d91142de0884805a18a6a7a6409e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgxODI3YWIxMzYyYmU0MzMyYzQ5NjEwZTViYzExZjI2MGFiNjcwYmY2MmJkN2EyYzdlZDExOGE5OGNlZWU1YTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiN2YxMGZiMDRkZWE4ODA1NGNlYTE4YWE1NjFjNjc5MjQxZDI2MjcwM2I2MDEzMDFmNTg5YmFiMmVjZmEzZmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEzNWZiOWU2MmZjZDJhNjJhMjIyNDRjYWU2ZTA3MDcxNjhhNTU3OGIwZGJkM2FhYzE5MGFlZWQwNTE4ODdmMDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNhNDE1MjEzNGIzOGJmZjQ5NDgxY2Q1MmY5ZmJjZmZlODU1NzAxMWYwYmFiYmYzMmFiNTVkODc2ZGQ5NDFkYTAifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/codex/service.py#L386-L414",
-          "version": "repo-lines-v1:sha256:5664e965ef1aa1864a20417d34b0e3273afebb549aafb5d11edc17adef68b9d5:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4N2Y4MjUyN2E3NjA1ZTBmZWFlNWExYmE3ODBjNDY0ZjEyYjhkZDA3YTY0NjE5OGE4NGFiMjY0NzY5ZGY1ZDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiN2YxMGZiMDRkZWE4ODA1NGNlYTE4YWE1NjFjNjc5MjQxZDI2MjcwM2I2MDEzMDFmNTg5YmFiMmVjZmEzZmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNlZWU2NWZhNjcwMWMxODY4YmQ1NzI5N2FjMjhkMmIxNDdmNjZmYzU1MmY3YmYzNzBkYTc3MTg3MmFmNDcwMjkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4M2MyMGUzYzA0ZWYwOGZjMzFmMmQ3NDNhYmQ5NGQ0MDdjMWJjMTBmZTQzNmUwMDg0YjA2MTA3YzZhMDcxNTMifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/session_home.py#L1-L22",
-          "version": "repo-lines-v1:sha256:fa8d30743fc6ff459e81866fb424d16960d2ad7f77d03fa77318d797bba361c6:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA3YTk5OTFhMzY4YzIyMGQ0ZTg4YWYzMzQ4Yjk0ZDllOWQyMGQxNDY2NDU0Y2FiYTJlYWI2Y2FlMzE5NWJhZjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYyMDA5N2U0YWE1MDA2OGJhMTU3ZjlhMjczOWZhZDg2OTk1ZTFlMGNkY2NkYWRjNTg5N2MyMDM0Yzc0ZDNlZmEifQ"
-        }
-      ]
-    },
-    {
-      "id": "claim_4786d23db56049d593756f0dc6d31a69",
-      "statement": "home_has_session 按两级匹配检测持久化记录：先按文件名包含 session_id，未命中时回落扫 jsonl 文件内容首 64KB 是否含 session_id；空 session_id 直接返回 False，防止 SDK 改名后误判丢失。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/session_home.py#L25-L56",
-          "version": "repo-lines-v1:sha256:f55d04696be1e621e5e54bd31a312300a919d628caadb64df2dd773f4d218712:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU1YmM0NzExZWNjYTA0NTBhZmM4MzI3NzlhODg2NzZhN2M2OTYwZmEzZGE1YWY0MTBlZTAyZDFlMDE1MTU5MWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU1YzFjNDYyZTJhMzlkNzQ3NTlmNWUxYjEyNmY3NjgzYTJiNzMwMTE4ZTE4ZjUxMjJiMDhjZWRlZWI2NTBlMjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ3MDc3NTBlNTJhMThkMjE0ZmI1OTE2MzRhNzE5NDA2MzAxY2E3NGE0MmUwMWJlMWJkNmU3MTVlOTIwNjg2NDEifQ"
-        },
-        {
-          "resource": "repo://tests/test_session_home.py#L21-L34",
-          "version": "repo-lines-v1:sha256:13d3fa021bc8b6f561e44f90d2136541e452bd8452bb063d803b4df0e804f7bc:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVlNWQ0ZTg2YjQ2Mzc4OTUzNzdlZGQ4YTQ3MThiZTNkNTRiY2YwMWViYzg4NDVlMmI2NjkyZmYzOTAxZTU5ZTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRjZTIxZjBiY2NlMjEwMDc4NWJiN2NkOWZhMGU5YWY2MjYzODcyOGQ2ODY0YjMwN2Y3ZWVlNTkzNTVkOWY4MzQifQ"
-        }
-      ]
-    },
-    {
-      "id": "claim_249bbdf141d74d028b826bdc906e4350",
-      "statement": "unpack_home 有 zip slip 防线：每个 member 的路径反斜杠归一为 / 后，拒绝绝对路径与 .. 分量，违规抛 ValueError；pack_home 只打指定子目录，不打 config.toml/installation_id/skills，避免把凭据与机器绑定信息跨机搬运。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/session_home.py#L59-L110",
-          "version": "repo-lines-v1:sha256:1940680c1078edaa9b6c109eb64d5e44addb7e8fb367b4596ef1108db9f54f0d:eyJzZWxlY3RlZExpbmVDb3VudCI6NTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZmNzM1OGE4M2ZmYmE4NjZmMDgzZDE5Y2ExYmQ0NmYxMWVhMTIyNTZjYjZlNTgzY2ExMTkxYWI5OTZiYzNhYzciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhjM2RiZjY1NmQ0MmFhOTM2ZGVkZDU1NDFjY2Q4MDgxZmFiNTdmNDY0N2NiNzZkN2Y3NWVmZTg5NWJlZjQ1OTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUwYjIxYmY4OTVmYWUyZDczOTIwZDkzMTc4Y2ZkNTg0MWNkZjhmOTUyNDUxNmM4YTU2NTg0MzZhNGFjNDhmM2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://src/agent_harness/session_home.py#L1-L110",
+          "version": "repo-lines-v1:sha256:12ea05c621fa26ab83cdb17e81c8d85e15b3a100b5e605a11b0cf7956a2f135b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIwN2E5OTkxYTM2OGMyMjBkNGU4OGFmMzM0OGI5NGQ5ZTlkMjBkMTQ2NjQ1NGNhYmEyZWFiNmNhZTMxOTViYWYyIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI4YzNkYmY2NTZkNDJhYTkzNmRlZGQ1NTQxY2NkODA4MWZhYjU3ZjQ2NDdjYjc2ZDdmNzVlZmU4OTViZWY0NTk2IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
           "resource": "repo://tests/test_session_home.py#L50-L71",
@@ -173,48 +77,58 @@
       ]
     },
     {
-      "id": "claim_031560bbe8d04071be2684774849c03e",
-      "statement": "快慢路径安全语义：payload 默认空（快路径零搬运，基座 home 在时直接 session(thread_id=...) 原地续接）；只有 checkpoint(portable=True) 且能力声明 portable_export=True（codex/dsh 均声明）才 export_session 打包 home；恢复端 home 不在但 payload 非空走 import_session 解包，import 失败发 fallback 事件降级新会话；home 不在且 payload 空发 state_missing 事件 + 新会话，不静默降级。",
+      "id": "claim_83db77c98d7644108d17dd0dd3117318",
+      "statement": "codex 适配器接线示例：session_home_exists 调 home_has_session（sessions + archived_sessions），export_session 在 portable=True 时调 pack_home、否则返回空 bytes，import_session 调 unpack_home 把 payload 解回 CODEX_HOME。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/capabilities.py#L60-L65",
-          "version": "repo-lines-v1:sha256:909ffe8e93878b01594cbf06d3e37e8fe0478d6a732b0837816067a59254b49f:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjQyMzU0ZDc5MjczNjUwZDMxZWQ5OGVlZGU0ZTg2NmYyMDNiMDk5ZmUxNzcxOGJiYWY5ZGQ4Yzg3YmM2Nzk3ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjE1ZGU3NjY4NmFkMzA0YWE3ZjFjMGQzNjA5ZTI2OGEyOTg2MTQ4Y2UyMDdhMjQ2YTA1YmIwOWJkOWVkNzJhNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjEwMWM0MjJmNTJlZGU5YjFmNWZlOTUzMTU4ZWVjOWI4ZmQyM2M1ZGZhYjI2ZmE2M2Q0ZmVkZTJlYjI5ZmY2OCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTMyZTBlYWM1NGNlZDFmMzk5ZmE0MjlmYjgyNWU2ZmQ4MDQ5ODZiOTY3YjYzYjUwOGZlM2JmYmI1YzhjMjNlOCJ9"
-        },
-        {
-          "resource": "repo://src/agent_harness/codex/service.py#L402-L408",
-          "version": "repo-lines-v1:sha256:b910288234b3ce97e1f07d17cc8e0e9885b8e40d08b50df813c9f227e68c9cf1:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTAxYmIzYzgwZjdjNTYxNjQ3MmFkOTNmMjFlMTY3YzcwMzI2MTg4ZjVjZWVhMDY3YmQ3NmVmOGY2MjE1ZWM5ZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjk3NDUyNGIxNmNhNmI2NjFmNGU0NDMyMDViOTEzYTRkOGU3NWQ1ZDVkYTc0NTJhNGQ0MDdkZDJiN2FmMjc4OSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjkxNWJmMDQzMjEzMDk3YThkMDU2ZTkwY2VlOTFmZmY1ZWJkNjFiZDExNWIxNWMxYWI1ZmQzZDMyNjEzMGFkZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzI4NzQ5ZjdkZDM5ZjQ3MzE4NWI2OTkxNmMxY2E4ODYyNmFjYWZlZjkyYTI5Y2NjYWFlMGI0Yjg0MzE5MTVjOSJ9"
-        },
-        {
-          "resource": "repo://src/agent_harness/session.py#L262-L300",
-          "version": "repo-lines-v1:sha256:63327fef58a9cd3097196844e5283b6b27485d8ddf389c79ad9da08eb8ce5eb9:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyYzkyY2MwYjJmNDNhN2RlYzllOTAxZmZmNTlmNzk2MTE1ZGVlNDMyMzA4NTI0YThjZGM5MDYwODY5ZmI0ZTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJjMGVkMzUyYTI0NmVjMDFlZTM4MGZjMDlhYzU2NzdmNDkwMjRlZjhjMjM3OWE3YTNjMjE5NWQ0MTMwNzc1NmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY4YjQyZmQ3NDk1MDExMjUyZWRmY2QzMzE4ZmFkNTY3ZDMzMTJlNjgxODUxZjY0NjhkMmQ0OGQxZGUzOWJjMjEifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/session.py#L305-L345",
-          "version": "repo-lines-v1:sha256:5d3b06fe064e5ea836919538151e2eab05a77c798b604ca65af71e39be758471:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ4YjM5MzNkMjE3YmZhOTU3MmZlMDIzZTYyYmY5Yjg2MGYxMWMyODUyNGE3MzA4YjAyNmFhZTlmNjk5NjdjODEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZlNDI2YTcyZDFmMDI4MTQ5ZDU3ZjQyNTM3Zjk2NGE3NzFjYThhZjkwMDFmNjg3MTI2YzY5MmNhZWEyMGFlMmQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFjMjQ5YmFhYjlkMTVmZDNkODQ5MGRmZWMxMGM1MzY1OGY0MTc5ZDA0ZGRkYmUxZjYzZDhiMzI5ZDA0NTkyYWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU3NTA5YTM1OGY5YmExODc4M2UwYTk5MTIxYTNiZmQ4MTA2ZDVlN2ViODE4YmZlMjIxZGNjMmI0M2M4NTE1MDcifQ"
+          "resource": "repo://src/agent_harness/codex/service.py#L384-L414",
+          "version": "repo-lines-v1:sha256:dd81ea875fd35bc3acb4f36ba4a982d92bc1d0a783587e5ca1b8965771329efd:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA4MWIzZTM0Y2RlZTIzMjIzMmE5NGQxZjY2ODg2M2Q1YjU5YmZjOGY4YjJjMTkzZWE0ZTRjNmNjOTE0YWE1NzAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiN2YxMGZiMDRkZWE4ODA1NGNlYTE4YWE1NjFjNjc5MjQxZDI2MjcwM2I2MDEzMDFmNTg5YmFiMmVjZmEzZmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUyMThmYzVmMWYwYjU1ZWFmYzgxNzA5YmRiNGQ0OGVlYjM5MGUyZTQyODljNWMxZjdhYTFkZDFhZDFhNjc3YjgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4M2MyMGUzYzA0ZWYwOGZjMzFmMmQ3NDNhYmQ5NGQ0MDdjMWJjMTBmZTQzNmUwMDg0YjA2MTA3YzZhMDcxNTMifQ"
         }
       ]
     },
     {
-      "id": "claim_ac93bd408ec0490a914fdc87f5205c26",
-      "statement": "指纹比对中 skills 是特例：空元组是「本轮不选任何技能」的有意义值，必须参与比对（否则 dsh 取消全部技能后仍会命中带 customSkillDirs 的旧会话）；其余指纹字段空值不参与比对（与平台存量兼容一致）。",
+      "id": "claim_f6f1244585584457962de5b16ff0ad6a",
+      "statement": "快慢路径契约：payload 默认为空，状态就地引用各家 home（快路径零搬运）；仅 checkpoint 显式 portable=True 且 capabilities.portable_export=True 才打包 home 进 payload（慢路径跨机迁移）；HarnessCapabilities 的 resume/portable_export 默认全 False，第三方基座不声明即不支持恢复。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/session.py#L130-L165",
-          "version": "repo-lines-v1:sha256:231eeb2ac6ca4b3ff6e2435a1909dace2fcb969e149ff65192788805d2d26076:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMjhhOTg4ODM2ODM1ZTYzNTJkZGM4ODY0OTIwZmIwYmNjMjRhZTk5MTJlNjQ3NmY5ZGJmNDA5ZGI0MjIzOWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRiMDRmNDk3OGQ3NThjMWMzZmIxNWVhOWViYmJmZWFhNWVhNWM1MGUxZWEwYmQ0MzIwNzM1NzdiNTkzMzIzMjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFhNmM2YzMyYWM0NjI1NjFjM2I3Mjc1NzE0YTA0NjU0YmI1MmQzZDhiMzcxMTJiZGFmNDhkOTU2OGRjYjA3MWMifQ"
+          "resource": "repo://src/agent_harness/capabilities.py#L58-L66",
+          "version": "repo-lines-v1:sha256:244a1ce9902e75a2ada252c56ff7f3e989d78be8ee0a52ad8b82b3ea892ea584:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWIwNzA5MmRhY2UzYzlhNWE0ZjM3YjFjYzc0YjRiZTY2NDM1ZDgzMTNjMWIwZmU3MWE3MTZkMTkwNjNjYzI4NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzFmZDFiMzM1NTRjOGMyMWFjN2UyYjc5YzAxNjA5M2ViYzM1MjFlYzJiNjA4YTZlZWNmMjA1ZTFjYzI0YzNlMyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiN2FkZGQxYmZhY2I0N2Q5MTNjMTcyOWY5OThlNjI3YTgyOWZkNTY4YzQ0YzYzYThhOWQ0MWRmNGIwZWYzM2NmNyJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/session.py#L358-L380",
+          "version": "repo-lines-v1:sha256:da0b64ec519b361726e62bfdab3b38eb32a5d8d685e2e702f0a4aea33f951556:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhlYTY0NjdmYTNkZjEyOTc1ZTlmZjlhYWJkM2JkZGEwNjA4ZDA3YWRhZjUxYjhkY2ZjNTMyNTQwMmU3NGM2MDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc2NDljY2ZhNGJmZTFjNDYyMTQ4NzY4ZTJkNmYzNTg4OTgyOWM1ZTIxYjVhMmE3NTRmMDNkNWIxMjk2MzM5ZTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE1YjM1OTU0OGI0MWU5MDBiZTQxY2MzY2EwNjZjNDYxMjk3MTg0OTUzNjYwYjNjNmYwM2Y1ZGM4OWZkZDI1MmEifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session_state.py#L15-L18",
+          "version": "repo-lines-v1:sha256:fd5164ede16ecb9ffa042407ab43c0770ed683ac54b57d278e5fd8d5f39a10ab:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDkyNjZmYmE4OGZjMmJjYTBiZGRkN2EwOTFmOWE2NDk1NGM1YWE2MGFiYmRjNTQxYmMyYzVlMjBmN2M0OGRkOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjJjMDJkOWU0N2U0MjNlOTI2NzZkYzcxMGRmYTg1ZjJjZDAxZTIxOGM0Y2E2OThmOWM2ZThlNzcyMTMzNzlmYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZGM3ZjI1ZDI0Y2YzYWIyMDMzYjU1MzMyODczOWRhOGYwZGQ1ZDg2MGE1ZmFhMTdlNzQzNWVjZGFhNjk2MDUxZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGM5Njc2ODIwNTQxNzk3NDM3YzVhZTFmNzBkMGIyYzU5ZjZjZWZjZmEzNmEyYzhhNjI0Njg4Y2ZiZWY0MDQ3NiJ9"
         }
       ]
     },
     {
-      "id": "claim_ca766b85db934b728269931aca58b44c",
-      "statement": "第三方基座的能力声明保守默认（resume=False、portable_export=False）；SessionManager 对所有基座交互用鸭子类型 + 能力声明降级：session_home_exists 未实现按「在」处理（fail-open），import_session 未实现发 fallback 事件，不会 AttributeError。",
+      "id": "claim_ec20047119de41478cb37c7870a0e8e4",
+      "statement": "SessionManager.resume_detailed 判定顺序：无状态/能力不支持/指纹不符则新会话（skills 空元组是有意义的值，不参与空值豁免，其余字段空值不参与比对）；session_home_exists 未实现按 fail-open 视为在、调用抛异常按丢失处理；home 在则快路径 runtime.session(thread_id=...) 恢复并发 resumed 事件；home 丢失但 payload 非空且能力允许则 import_session 慢路径，失败发 fallback 事件降级新会话；home 丢失且 payload 空则发 state_missing 事件新会话，不静默降级。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/capabilities.py#L58-L65",
-          "version": "repo-lines-v1:sha256:92e6a828b4701d5426332b76550e2f1fcbb3d897370bc51eac3fa84e0d450939:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWIwNzA5MmRhY2UzYzlhNWE0ZjM3YjFjYzc0YjRiZTY2NDM1ZDgzMTNjMWIwZmU3MWE3MTZkMTkwNjNjYzI4NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjE1ZGU3NjY4NmFkMzA0YWE3ZjFjMGQzNjA5ZTI2OGEyOTg2MTQ4Y2UyMDdhMjQ2YTA1YmIwOWJkOWVkNzJhNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzFmZDFiMzM1NTRjOGMyMWFjN2UyYjc5YzAxNjA5M2ViYzM1MjFlYzJiNjA4YTZlZWNmMjA1ZTFjYzI0YzNlMyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTMyZTBlYWM1NGNlZDFmMzk5ZmE0MjlmYjgyNWU2ZmQ4MDQ5ODZiOTY3YjYzYjUwOGZlM2JmYmI1YzhjMjNlOCJ9"
+          "resource": "repo://src/agent_harness/session.py#L120-L160",
+          "version": "repo-lines-v1:sha256:8afb74f454a1165fcb108654e4d649b83fb86e6c584571a1215ad17c329cf8a0:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxYWJjZDBjYzY5MTNkNGY1MWViMjFlNGY1YWZjMmU5MGY4NmQzNmE0NTBiYjQyY2IwNWM2ZjNlMGQ3MDZmOGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVmNWM3NzNjZWU4MjE2YTYwMTU2ZTU1MDYyYmZkNWRkZTgwZGNhM2RiZjE0YzYzZjNjMGE0YmUzZGEwMDNhYzMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEzNTNlMmIxZTg0NzI5NzVhMDcwZTcyNzI1NjMzZmMxM2I2MmRlOGJmMjExNDFlMjkwMGJiYmJhYzgyNzIyMTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE1NjI1MDI3NjJhOTdjMTI5OTk0ODI0N2FhN2M4MGVkMTViNDFjNmE2MzY0OGJhZDNlNzZjNTJiMmYzMmZkZWYifQ"
         },
         {
-          "resource": "repo://src/agent_harness/session.py#L248-L280",
-          "version": "repo-lines-v1:sha256:606cfae14ae4eaacefd6104530bd0905e867436206805feb17a18b71afb2281d:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE3MGFjZDlkMTU3NGE3NGU2NGE5Y2NhYzg3NWU4ZThhYzAyZWRlYzE5ZGFmODM3ODZjZjNlNTJiMDNkN2EzMGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlkMjVjNGJiMTg0NWZjNzRlN2QwMTkyZTliOTI3YWUzY2E4NWFkOGM5OWI3NTgwNGJlOTJlMTZkMGE4NDU3MmEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM0ZjI5OGEwYjdlNzBkODFkMWJmMzU1YWI1NDliY2RlYjQ3ZWM2YzQ5YmNjYWU1ZDQ3ZjQ4YmM1ZmEwOGQ3M2MiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE4NzZmYzVhZWE4ZTg5MjliOTA5MDRjYTA3MjNiZWJiNmI2ZWMxMjcxZTdlNzU5MjMwMjdkYTAzZWVjY2Q4NDUifQ"
+          "resource": "repo://src/agent_harness/session.py#L219-L305",
+          "version": "repo-lines-v1:sha256:acf2e2612d6c7a0ed57289be2b2091160c5b906cc7fd09f67090a42862328974:eyJzZWxlY3RlZExpbmVDb3VudCI6ODcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwNGI4YzlmZjdmM2I5N2Q1YjAwNDViYzViMWVhODNlZWNiOTU3NTI0ZTEzMDY5NmUyYzU5ZGNmZDE4ZTYzYjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ4YjM5MzNkMjE3YmZhOTU3MmZlMDIzZTYyYmY5Yjg2MGYxMWMyODUyNGE3MzA4YjAyNmFhZTlmNjk5NjdjODEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU3MTM4MjE1M2M5M2RhOTI4OTc2NGQ1OGZlMzVmMjFlNDJhNWZlMzAzOTMxNmY3MjUyOTk5MWI3Zjk5ZjhhZmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFjNDMxOGM2ODMyMzA4YWJkYjA4YWY4NDJhMzBjN2ZkYTFlMjBkNDEwZjcyY2ZhYjNmMGIwMzdlNDJkY2ZhMWYifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session_state.py#L103-L119",
+          "version": "repo-lines-v1:sha256:81771fc960dd97afeaeb77a5701b9ee859ad7742aa44c30332d356a42749301e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2NGFiNDJjMTgwNGE3YTQ1ZTdhZGQxNTljYzliYTdlNjQzMmY2M2MxYjNjNjBmOTRjNDYzM2RiNmM3NDZkYWYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY0NmJlNzlkZWMwNWYwYTM2NWE3MWI0MGRlOTk4MTYwOWM4M2IzZDQyNjIxOTcwODdkOTlkYmY3NzNkMjAwZjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNiNDI4OTg5YjMyYzI4MTY0Mzg5ZDEwZjg1MWRkZGU2YTQ0Yjk3MjZlM2E4ZmE1NTZlZGMxMDkwNGQ5ODVhMzIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_035c22a5c4a1426d9abf7c5ad3e31106",
+      "statement": "checkpoint 语义：指纹字段取自 chat 或 resume 时记录的 _LiveContext 回退值，技能记录调用方传入的原始值而非适配器归一化后的形式（避免下轮指纹误判）；portable=True 时尝试 export_session，导出失败只记 warning 退回就地引用；context/task_context 传 None 保留旧值不覆盖；首次落盘发 created 事件。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/session.py#L309-L404",
+          "version": "repo-lines-v1:sha256:ddbd71b217b4032b1f5fedbc783d977f69180287923ff58c8cbc673575f3aba2:eyJzZWxlY3RlZExpbmVDb3VudCI6OTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4ZGQ2OGZhYjVhMGVlM2FmYTYyNDA2NWE4MTlkZGY2NWM0NzgyZGU4ODVlMWEyYzc1NjJiNTEzMjM5YWZiZjIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFjNDMxOGM2ODMyMzA4YWJkYjA4YWY4NDJhMzBjN2ZkYTFlMjBkNDEwZjcyY2ZhYjNmMGIwMzdlNDJkY2ZhMWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmNmQ2YjliMDdhZjA4MzU2MjI4MjNiMDZlZGVlYjY3MWVkY2Q3YjkyYzE1YzBhMWVkMjQ3NmQ0MTcwMDA0ODQifQ"
         }
       ]
     }

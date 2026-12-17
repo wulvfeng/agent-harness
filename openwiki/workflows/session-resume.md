@@ -3,6 +3,26 @@ type: workflow
 title: 工作流：会话恢复与 checkpoint 交接
 description: SessionManager 的端到端会话恢复判定流程——store.load → resume_requires 指纹比对 → home 检测 → 快路径/慢路径/state_missing——与 checkpoint 落盘链路（export_session → SessionState → store.save），各结局对应的 SessionEvent 与 ResumeResult 字段，以及上下文交接在其中的位置。
 tags: [session-resume, session-state, checkpoint, handoff, session-manager, session-store]
+sources:
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-2d90a9771871e69c96e36691
+    resource: repo://src/agent_harness/capabilities.py
+  - id: openwiki-source-a6fffa38aeed357d72644704
+    resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-fa736a64d1841a6d4d26cc71
+    resource: repo://src/agent_harness/session_state.py
+  - id: openwiki-source-b247ec997259ca0dece9eef4
+    resource: repo://src/agent_harness/session_store.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-2beb2029195dc98dd55300d0
+    resource: repo://tests/test_session_manager.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 verified:
   - by: openwiki/0.9.0
     at: 2026-12-16T16:17:32.625Z
@@ -24,14 +44,15 @@ verified:
 `SessionManager` 与任何基座 SDK 都不耦合，所有基座交互都走
 `getattr(runtime, name)` + `HarnessCapabilities` 能力声明：
 
-- 可选方法（`session_home_exists` / `export_session` / `import_session`）用
-  `_runtime_method()` 探测，`callable` 才调用；第三方适配器**不实现**这些方法时
-  按能力声明降级，不会 `AttributeError`。
+- 可选方法（`session_home_exists` / `export_session` / `import_session` /
+  `set_user_input_handler`）用 `_runtime_method()` 探测，`callable` 才调用；第三方
+  适配器**不实现**这些方法时按能力声明降级，不会 `AttributeError`。
 - 能力布尔默认保守 `False`（`resume` / `portable_export` 等，见
   [能力模型](../concepts/capabilities.md)）：第三方未声明 `resume=True` 即走
   新会话路径，绝不尝试恢复。
 - 基座能力未注册到 registry 时，`_capabilities()` 捕获 `ValueError` 回落默认
-  `HarnessCapabilities()`（不支持恢复）。
+  `HarnessCapabilities()`（不支持恢复）；连 `registry` 都没注入时同样回落
+  `create_default_registry()`。
 - `session_home_exists` 的探测结果语义有明确约定：**未实现 = 按「在」处理**
   （fail-open，避免第三方基座因没实现可选方法被误判成 `state_missing`）；
   **实现但抛异常 = 按丢失处理**（记 warning，走慢路径/state_missing 判定）。
@@ -46,16 +67,22 @@ verified:
 ```python
 result = await manager.resume_detailed(
     key, backend=..., config=..., cwd=...,
-    model="", skills=(), sandbox="",
+    model="", skills=(), sandbox="", user_input_handler=None,
 )
 # result: ResumeResult(chat, resumed, reason,
 #     previous_backend, previous_session_id, context, task_context)
 ```
 
-简版入口 `resume()` 只返回 `result.chat`（已 `__aenter__`，调用方负责退出）；
-需要知道「续接还是新建、为什么、上次上下文是什么」时用 `resume_detailed()`。
+简版入口 `resume()` 是对 `resume_detailed()` 的薄包装，只返回
+`result.chat`（已 `__aenter__`，调用方负责退出）——旧调用零改动，恢复逻辑
+完全共用；需要知道「续接还是新建、为什么、上次上下文是什么」时直接用
+`resume_detailed()`，它额外带回 `context` / `task_context` 等字段。
 `ConversationRunner` 在 `ExecutionPhase.RESUME` 阶段调的就是后者
-（`conversation.py`）。
+（`conversation.py`）。两个入口都接受可选的 `user_input_handler`
+（管理器级稳定路由，见 `user_input.UserInputRouter`）：它经
+`_get_runtime()` 随工厂 kwargs 下发或动态同步到已建 runtime，并以
+`allow_user_input=handler is not None` 传给 `runtime.session()`；不传时
+行为与历史逐字一致（无人值守任务不启用提问/审批）。
 
 判定按以下**固定顺序**执行：
 
@@ -241,7 +268,8 @@ portable 回退清理）见[会话状态抽象](../concepts/session-state.md)。
 
 - `touch(key)`：只更新 `_LiveContext.last_seen`（系统 idle 计时用；真正的时间
   戳在 checkpoint 写盘时更新）。
-- `detach(key)`：丢 `_LiveContext`、留 runtime（短期离开的快恢复）。
+- `detach(key)`：丢 `_LiveContext` 记录、留 runtime（短期离开的快恢复；下一轮
+  checkpoint 的指纹字段回退到空 `_LiveContext`，chat 属性优先）。
 - `close_all()`：清 `_live`；仅当 scope 是 SessionManager 自建（构造未注入
   `scope`）时才 `scope.close()` 真关 runtime。`SessionManager` 自身是 async
   context manager，`__aexit__` 即 `close_all()`。

@@ -3,9 +3,30 @@ type: concept
 title: 会话状态抽象：SessionState、SessionStore 与 home 交接
 description: 解释 agent_harness 中跨基座会话身份的统一抽象——SessionState 冻结数据类、三档默认 SessionStore（内存/文件/Null）的文件落盘与安全细节、session_home 打包与 zip slip 防线，以及快路径（就地引用 home）与慢路径（portable payload 跨机迁移）的区别。
 tags: [session-state, session-store, persistence, portable-payload, resume]
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-2d90a9771871e69c96e36691
+    resource: repo://src/agent_harness/capabilities.py
+  - id: openwiki-source-a6fffa38aeed357d72644704
+    resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-de9a14d9675c538ef8510216
+    resource: repo://src/agent_harness/session_home.py
+  - id: openwiki-source-fa736a64d1841a6d4d26cc71
+    resource: repo://src/agent_harness/session_state.py
+  - id: openwiki-source-b247ec997259ca0dece9eef4
+    resource: repo://src/agent_harness/session_store.py
+  - id: openwiki-source-713a3c1614256d77398f1f66
+    resource: repo://src/agent_harness/session.py
+  - id: openwiki-source-7c0a71fb8199967e13f16f71
+    resource: repo://tests/test_session_home.py
+  - id: openwiki-source-ca6e3dc6cbe3cb4ae1e553aa
+    resource: repo://tests/test_session_state.py
+  - id: openwiki-source-859e92497f5aca89da9cc850
+    resource: repo://tests/test_session_store.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 会话状态抽象：SessionState、SessionStore 与 home 交接
@@ -20,8 +41,10 @@ Django、只依赖 stdlib** 的会话恢复基础设施（编排逻辑在
 `src/agent_harness/session.py` 的 `SessionManager`）。
 
 恢复工作流的完整时序见[会话恢复工作流](../workflows/session-resume.md)；存储
+<!-- openwiki: broken internal link [configuration.md] file "configuration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 根目录等环境变量约定见[配置](configuration.md)；`context` / `task_context`
 字段承载的上下文交接语义见[上下文交接](context-handoff.md)；整体编排位置见
+<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [会话编排架构](../architecture/conversation-orchestration.md)。
 
 ## SessionState：一份可序列化的会话身份

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:b0049343db9cb162187233403ca4b48f0aad0bac85529f55f273e9376fec1347",
+  "pageVersion": "sha256:aa1f17a69beb9d6c8db20c5568189eb0afa8b6565030f94ba3ff63cef2a36734",
   "claims": [
     {
       "id": "claim_20b7f5285fe44a00abe89b60ef9d8e44",
@@ -21,44 +21,12 @@
       ]
     },
     {
-      "id": "claim_ba3017659a2a467fa3dd3eb0e1cf0e65",
-      "statement": "本包要求 Python >=3.12,<3.13，且 SDK 版本在 extras 中以 == 硬钉（如 openai-codex==0.172.0、deepseek-harness-sdk==0.2.2rc2），因为适配器依赖 SDK 内部结构，版本漂移会静默失效。",
-      "evidence": [
-        {
-          "resource": "repo://README.md#L440-L448",
-          "version": "repo-lines-v1:sha256:4855fc4cf2c842e77f580f0784bd8007f277919af9e21bddb36b3ded4916fb8f:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjczZjUzM2JhMTgyYzgzMDM1NDNkN2YyYjk0YzM4OTA3YzNlZTIwMjFjM2NkMjZjOTZmYTdlZjZhNjRiYjA0ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOWQ3Y2U5MWU4MTdmMDYwNzU1ZTk2NmM5MWI0ZjhhNWVkM2Q2MjUxYWZkMmJiNTY0YWEwYjg4ZjI5MzhmZTk0YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzUxZjMxNGQ2YWU0N2Q5YmJiZmQ1ZWQ2OTkzZDQ1MDViZGY0NTA4NTY4NzU2OGQ1YzcxYzFmYTcyYzkzYWZkNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGU3MjEwOTc5YTA4Y2FlY2ZiZjJiNDFhYmVkZTNhNDkwYmE5YzcwZGExZjUwMTk0NGE1MGQyZjU5NGMxMDU3MiJ9"
-        },
-        {
-          "resource": "repo://pyproject.toml#L11-L55",
-          "version": "repo-lines-v1:sha256:f06ad2395672ffd31259a7f4eaf78656c962aebe3874320084fbad60e52d7239:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI4OGZhMjQ1NDgzM2YwMTg1Nzg0N2M4ZWViNTQ2YjY1YTIyOGNlYTYzNzA3MjJiMmNjMWIwNzFlMTEzMjBkNTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ2MTE0Y2VhZGE3NGQwNDc3NTIzNzEwODhkMjgwNDQzNjJkNTMwMzk0YWYzMjkyMDJmZjA1ZTA2ZDNiNDMyMjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFiMWEzODgzMDZmNWFiYTkwYTU4NDMzZDVmNzljZDZlNWMwMDRjM2NmZWY0NWVmN2EyZDA1YzI0YTRiZGI2N2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcwM2JmNTRiYjRhMTM4MDVhMGQ1YjZhMjc2ZTFlZTdjOTIxOWIxZDFlYjlhOGIyMmIxOGE1MWFhOTU5NDNjN2IifQ"
-        }
-      ]
-    },
-    {
       "id": "claim_e883e8d4289c49aba0264f67f7d4c37c",
       "statement": "examples/quickstart.py 是包的最小可运行示例入口：设置 LLM_API_KEY 后以 python examples/quickstart.py 运行，通过 TaskAgentScope 取基座、开会话并消费 stream() 的 delta/tool/done 块；换后端只需改 scope.get 的基座名，调用写法不变。",
       "evidence": [
         {
           "resource": "repo://examples/quickstart.py#L1-L72",
           "version": "repo-lines-v1:sha256:f4e42a91b4102a7c88691093f6117515a0831918e1223dd8c815b90cca05f888:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZmMzMyOWFlMjZlZmI3YjM3NTk4OGQ5NTcyOWJmZmY4MDgxZTYyZmZlZGY3MGNhNzdiZDFmOWIzNzc3MDE5YzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2YTI0YThmMTQ4ODQ1OTNjYmEyYThkZjBjNTVmMzdkZWRmMmUwYTAzNzNkZjViMmEyN2I2OTIxYmFjYWMwZTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
-        }
-      ]
-    },
-    {
-      "id": "claim_865b688298164a119add494fc254aebb",
-      "statement": "跑全量测试必须用 python -m unittest discover -s tests -t . -v：-t . 使 tests/__init__.py 被执行，从而把 src/ 插到 sys.path 前面；否则测试可能 import 到环境里已安装的其它副本。tests/test_lazy_import.py 的 test_imported_package_comes_from_this_project 断言 import 到的 agent_harness 来自本仓库 src/ 下，专门守护此坑；且整个测试套件不依赖任何 SDK。",
-      "evidence": [
-        {
-          "resource": "repo://README.md#L427-L438",
-          "version": "repo-lines-v1:sha256:da5b17184cea5cd07e1f92a7eadd64d249c2649a26ba7de8f027078a6370f007:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjOTZlZDVmMGM0NmQ5NTljMTM1YTEzNWNjMjM3YmExZDc5MGFmNzgyMTA4YzVmNDNmNzQyYmY5NDhjZGU1YzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE3NzE1ZWRhZTY4YjZlMGY4M2NmOTE3NTZkMDU4ZWQyZTY4ODNjOGFlYzY4NDY5MjM2OWY4ODMxMTMyZDE5MGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQxMGQ1NTMxZjdjZDY4N2ViYmExOGZkMmRiNmNlMWU2ZmFkYjFhZDIyNGM4ZDc0ZTA1NmU3ZTJlMWIyZmZiNTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljYzZjYmJiYzYyMzc0MGY3MDZjNWMxYWRmN2FjMjkyNzk2NTVmMzM2MTEyZDU5YTQ5ODFlMDY3MWNhN2QyMTEifQ"
-        },
-        {
-          "resource": "repo://tests/__init__.py#L1-L14",
-          "version": "repo-lines-v1:sha256:23454f42d725ae6ebc16780bd02f353eecc445971e023d0bd32b0dd927a27e54:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4YzU0NjMxNDRiM2RhMzc3ZTgxYzJjNmM4NDVmZDZmOGVkZWFhYzcyYzM3OTE3NGQyNDMwMTg2MTM2MzRhZmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVjNjZhNWUxMmYxYjg4YWMxMDBiYjRkYzg5YmViNmE0M2M4ZmY3YWU1NGViNWQyZTY1ODNhOTk4ZThiYmY5ZWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
-        },
-        {
-          "resource": "repo://tests/test_lazy_import.py#L74-L88",
-          "version": "repo-lines-v1:sha256:08fb05cce41d7aa7c5fd34fb64085cc5de1061df5d9ebea3ce62d6b719d7b472:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRlNzk3ZDllNzUyOTEwNjUxNWRiZDFjMmE1Yzk4NDdjYzVlZWY0YWNjMTI3NjlhNTZkOGI0YzE4NDgyNDk4ZDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2YTVjMTNkMmI0NjBmYTZhYjg4ODFmODE4YzM4ZTkyZDBlNDMwMDIzYWIyZWM2ODI1Y2VlMDk1ZDY4ZGI0NmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNkNDEzNDBjYzIzOWExNTljZTliNjAyMmU5ZjYzMjI4MzJlMmVhZDc2Y2FlOWU0NzU0ZDIxMGViOGZiNmQ1ZTgifQ"
         }
       ]
     },
@@ -93,6 +61,60 @@
         {
           "resource": "repo://src/agent_harness/testing.py#L62-L120",
           "version": "repo-lines-v1:sha256:404953cbe69ee5cff26aaca0c0be48bd5bd97da4139c25fdf19f19814221952a:eyJzZWxlY3RlZExpbmVDb3VudCI6NTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNTVkZTM1NDYzZDBiODAzZTA5MzE3NjhlYTQ4Zjk0MDdhMjg2NTMyYWQ2ZmExZjE4ZTJiZWIwNjJkN2EwODYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ3YWQyMTRiYzMwNDAwOGUzYTBiMGVlZjhkNjFhOWQzMzlkOTFmNjg5ZTg1MTA2Y2JlMTgzYTgxNjljNDJmYmQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE5OGIwNjNkOWI0N2U2NTM3OTYyNTU3MmNjZTE5NzY2OWQ1NzY3ZTEyYzE4YmUwNzU2NTJiOGNkOTgxY2U4ZDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJhZjU1NjU2OTJjNjg0ZDRjZmVhMGI2MDIwN2NmOGVmNGQzNjhkM2I2ZTc5ZjgyZjBmMjA1ZjdlYTQ3ZThkMWQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d31bc500a0fa4750bef6065ef2ea4655",
+      "statement": "仓库级硬约束：核心层零依赖仅 stdlib（pyproject.toml 的 dependencies 为空）；SDK import 只允许出现在适配器内部且必须惰性，由 tests/test_lazy_import.py 以子进程守护（import agent_harness 不得拉入 openai_codex / deepseek_harness / django）；公共 API 自 1.0 起纳入兼容性承诺，tests/test_public_api.py 是其可执行守卫（Stable 导出缺失、异常 kind 漂移、wire 往返有损、终态语义破坏都会使测试变红）。",
+      "evidence": [
+        {
+          "resource": "repo://pyproject.toml#L30-L33",
+          "version": "repo-lines-v1:sha256:2462f1cb730881786c855c21d4ef20351cf5945dc8aa854f9c18930245318860:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZThiYjc4MjAzMDA4ZGRjMWNmNTQyMTY0NzMwZGU1NjhiMzJjMjQxYTZjMjQ0NzI1YjRhYWE3ODQyZTEyZWFlZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjI3YzJiZTYxMDE0ZGIyMDY5YWNiMjhhMDc0MzUyMjY1ZGU1YTgzMjM2MDE1MDlmNmYyY2RhZTdkZDg2OTVkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTNhYjQxYTU3ZWNhMzM1ZjI3NTQzNzg3MDhiMzcwYjMzYTc2OGI2YTcxNTdiYzAyMGNjMWQ5ZGYxMDIzNjNiNyJ9"
+        },
+        {
+          "resource": "repo://tests/test_lazy_import.py#L33-L55",
+          "version": "repo-lines-v1:sha256:6f98e0d8a5e11ee6f255c8627c9c2a762ee2a1157c7381040f31329e159756c1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxYTRlOWFhMGI4YzNkY2EzMWU0MDY2NmZlYzViYzc3NzlkMjNkZTBkMjU5ODkwYjAyOGJmODM2ZTc2MGVkY2YiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg5MmFlYjYxZWNjMzE2MGM1YzFhMzQzM2YxMmEwNDYxMzc1YmE2ZDI3ZjQ3YThhZmEyOWI0OTMxNGY1ZWY2MmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA0Y2FlNjcxYzJkYjVlMTVlNDQ4NzEyZWZhOThkNTNkZGU4OTFlMDY3MDdhNGMwMWIxYzBiOWIwNTM1ZDM4MGQifQ"
+        },
+        {
+          "resource": "repo://tests/test_public_api.py#L1-L20",
+          "version": "repo-lines-v1:sha256:4addb2f3f350654a019f66cea3e1e1f54e9e9c26263c509ed0b0594685079305:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJkMGIyMGQxNTUyYmI1OGUyMzM3YjMzYWJlYTUyYmI5YTEzZWU1NTI3MDYwNGRiNTU1NDcwODhkOWVjNjc4YWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc5NTBjYzg2ZDMwMDBiNzk0MzBjMjk1NTdhNDA4ZTJkNTk1NTNmNGI5NzcxZmRkNGFmYzIyOWEwMzQxZTc0NTgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRkYjgxOGI2ODdjMjBjNDAyNzUyNTlkNDJmNTQzN2FhZWY0NThkZjgwMzFmZTMxZjEwOGE5NmFiOTZmYjcyZTIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_51e5a486c15a48b8b26632f5d7ab99a6",
+      "statement": "ConversationRunner 的 done 顺序为硬约束：checkpoint 成功后才发 session.checkpointed，最后才发 turn.completed（生成完成 ≠ 会话已保存）；终态走 strict 契约，iter_session_events(strict=True) 下第一个终态事件即定案，失败/取消/缺失终态抛异常且不进入 checkpoint。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L20-L28",
+          "version": "repo-lines-v1:sha256:8929d13fd1c5808baf11bb1d726f1b7af9556974247c6518b7248182067754bf:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZWUwMDMzN2NiYzA3MGQxN2M0MzIxMjNjYzhhNDk0NWJkOGM0N2ZjZDVhNTQ5YTE5ODhjMTg2MDBiNDRmZGQzNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWI1NzM5YWY1YWRiNzg4NDMxZGQwMDkyYTY5NzcyMDk2N2NkMWMxN2Y5YjQ0ZjJmYzg3YTM2NDUzZmU0ZmQzNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzRlZTAxMTFhY2JmNmI0MWIxNTRjMzczYmVhY2JkOGFkNGU0MDM1MzU5NTVkYTdhZjQwMzlkODU1MzUzMDYyYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzI4NzQ3Y2MwMDA0OTUwZGQ2OTQwYzQwZTk1NjRlYTM1NWQxYTM2ODIzYjZkMzM0MTU3Njk1NzAwNGJmMGFiMCJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L405-L415",
+          "version": "repo-lines-v1:sha256:93ea76dd8bf756843fd92c8d9d708d4545b9894ec7477a8b6c23567250160f84:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIxZTIwMDlmMmQ3OGJhMGUzMzU4NzQwZmNmYzFhODFmY2FmY2JiNjhjOGFhYWVhZmQ2NTRlNTNhN2JmNTE1MjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZkNGJjMzQ3MmZkYTI3OTYwYjgyMmFiNzRiZTc5NzgxMWZiNWM2NzM1MGM5NmE2ZGMwZGUyMDQwMWNhNTU0MzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZlZmZlN2QyMDE3MWE2NmQ1NDg4ODJkMWExMzQ1M2M2YTMyMzU2NTRjZDBiYmJmMWJkN2VlOGQ4MGVkNTg4NTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRhM2EwN2I1ZjZjNTNmNGZlYTQ2MWVlNjg0OTYyOGM0MDY0NWVmOTgzNzg2YzY3MTc0MWFmZDE3NjI5MDU3MWQifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/terminal.py#L20-L30",
+          "version": "repo-lines-v1:sha256:5a19a3fbbc4f1afa0329ce90903a8235b64ae38da0e267dab7471930fc54b274:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU4MWNjZDYwZmJhNzlhNjFmODc5ODE0NDc4MzMwMzY4Mjk1ODQyNDYzNzM0NmQ2MWRkZjE4YTJmYTczNTQ2ZWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImViNWRhMjJhMjdiY2FhOGY4Njk5YzI0YzMyZWFlNjExZTE4ZDgxMTc1NjNhYmUzNmYxZTE5YTE2OTYzYzA1MTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk0OWFhMjI4Zjk4MmEyYWQzY2UxYzdkOGE3N2VhMTUwMThhMTY5ODM5ZWNlYWY1YWJiOGI3NmRiMWYzODg3NTIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_cfc9d4d20e354ab2b753463afd2ddb2c",
+      "statement": "跑测试无需 pip install -e .：tests/__init__.py 在 import 时把项目 src/ 插到 sys.path 最前面；但 -t . 不可省，只有顶层目录为项目根时 tests/__init__.py 才会被执行，否则可能 import 到环境里已安装的其它副本；tests/test_lazy_import.py 的 test_imported_package_comes_from_this_project 断言 import 到的 agent_harness 来自本仓库 src/ 下。",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L427-L438",
+          "version": "repo-lines-v1:sha256:da5b17184cea5cd07e1f92a7eadd64d249c2649a26ba7de8f027078a6370f007:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjOTZlZDVmMGM0NmQ5NTljMTM1YTEzNWNjMjM3YmExZDc5MGFmNzgyMTA4YzVmNDNmNzQyYmY5NDhjZGU1YzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE3NzE1ZWRhZTY4YjZlMGY4M2NmOTE3NTZkMDU4ZWQyZTY4ODNjOGFlYzY4NDY5MjM2OWY4ODMxMTMyZDE5MGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQxMGQ1NTMxZjdjZDY4N2ViYmExOGZkMmRiNmNlMWU2ZmFkYjFhZDIyNGM4ZDc0ZTA1NmU3ZTJlMWIyZmZiNTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljYzZjYmJiYzYyMzc0MGY3MDZjNWMxYWRmN2FjMjkyNzk2NTVmMzM2MTEyZDU5YTQ5ODFlMDY3MWNhN2QyMTEifQ"
+        },
+        {
+          "resource": "repo://tests/__init__.py#L1-L14",
+          "version": "repo-lines-v1:sha256:23454f42d725ae6ebc16780bd02f353eecc445971e023d0bd32b0dd927a27e54:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4YzU0NjMxNDRiM2RhMzc3ZTgxYzJjNmM4NDVmZDZmOGVkZWFhYzcyYzM3OTE3NGQyNDMwMTg2MTM2MzRhZmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVjNjZhNWUxMmYxYjg4YWMxMDBiYjRkYzg5YmViNmE0M2M4ZmY3YWU1NGViNWQyZTY1ODNhOTk4ZThiYmY5ZWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://tests/test_lazy_import.py#L76-L88",
+          "version": "repo-lines-v1:sha256:caa33be9e73e31ec0f46c8b517da6cb34c48a578db0e3acd8ac311e20f40604b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUzNmI5OGJjM2VmZDU1YTgyNDBiOWZkNzlhZmM0ZDAxNmNmOWI5NDI4MmU1MGQ0ODE2ZDJiNWIzMTVjMTdlNmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNkNDEzNDBjYzIzOWExNTljZTliNjAyMmU5ZjYzMjI4MzJlMmVhZDc2Y2FlOWU0NzU0ZDIxMGViOGZiNmQ1ZTgifQ"
         }
       ]
     }

@@ -3,6 +3,20 @@ type: workflow
 title: 工作流：池调度与租约生命周期
 description: 跨系统工作流页——RuntimePool 租约从 session() 进入到释放的完整生命周期：同会话串行/异会话并行、容量 LRU 淘汰、config_fp 变化重建、崩溃判 stale、健康检查、busy 等待与取消安全、空闲回收，以及 stats() 指标口径与轮次计数守恒。
 tags: [runtime-pool, session-lease, lru-eviction, config-fingerprint, crash-invalidation, idle-reclaim, pool-metrics, cancellation-safety]
+sources:
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-5741d26d4a4fcfa18b53ed26
+    resource: repo://src/agent_harness/config.py
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-43c961228ae312ef1ef715de
+    resource: repo://src/agent_harness/pool.py
+  - id: openwiki-source-04bd42d13652df0726ce38dc
+    resource: repo://tests/test_pool.py
+  - id: openwiki-source-a4705dd60ff1ea0de46fa087
+    resource: repo://tests/test_v040.py
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 verified:
   - by: openwiki/0.9.0
     at: 2026-12-16T16:17:32.625Z
@@ -21,7 +35,7 @@ verified:
 容量、失效、取消、回收与观测的口径。轮次编排如何使用租约见
 [ConversationRunner 轮次编排](conversation-turn.md)；租约之后的基座构造与
 恢复判定见 [会话状态](../concepts/session-state.md) 与
-[架构总览](../architecture/overview.md)。
+[会话恢复流程](session-resume.md)。
 
 ## 为什么是 (owner, key) 粒度
 
@@ -133,7 +147,7 @@ flowchart TD
 
 `config_fp` 的口径是 `config_fingerprint(config)` 的 16 位十六进制摘要
 （非 dict 返回空串 = 不参与判定），完整字段清单与算法见
-[配置指纹（config_fingerprint）](../concepts/configuration-and-fingerprints.md)。
+[配置体系](../concepts/configuration.md)。
 `ConversationRunner.stream()` 里 `fp = config_fp or config_fingerprint(config or
 {})`——调用方显式传入优先（见 [conversation.py](../../src/agent_harness/conversation.py)）。
 
@@ -230,7 +244,7 @@ flowchart TD
 `release_idle()` 遍历条目，**跳过 busy**（正在跑的绝不能关），出表
 `last_active` 早于 `idle_timeout` 的槽位、锁外关闭，计 `idle_releases`，返回
 被回收的 `(owner, key)` 列表；`idle_timeout <= 0` 直接禁用返回空。
-`touch(owner, key=None)` 刷新活跃时间推迟回收（`test_touch_delays_idle_release`）。
+`touch(owner, key=None)` 刷新活跃时间推迟回收（`test_touch_delays_idle_release_and_stats`）。
 `ConversationRunner` 默认 `sweep_idle=True`：每轮开始前顺带调一次
 `release_idle()`，失败只告警不影响本轮。
 
@@ -306,11 +320,18 @@ turns_interrupted + turns_running`（`turns_running = len(_active)`）。
 指纹公式本身的守护（16 位摘要、effort 敏感、非 dict 返回空串）在
 [tests/test_v040.py](../../tests/test_v040.py) 的 `TestConfigFingerprint`。
 
+单元级之外，[tests/test_fault_matrix.py](../../tests/test_fault_matrix.py) 的
+「运行时」故障组用慢关闭 manager 制造真实竞态窗口做端到端回归：
+`test_idle_release_racing_with_new_request`（空闲回收与新请求并发不破坏池）、
+`test_acquire_timeout_when_pool_saturated`（容量满时等待超时且之后可恢复）、
+`test_cancel_during_rebuild_does_not_leak_slot`（重建期取消后槽位不残留 busy、
+下次请求可重建）——与 test_pool.py 的对应单元用例互为补充。
+
 ## 相关页面
 
 - [ConversationRunner 轮次编排](conversation-turn.md)：租约在轮次生命周期中的
   使用位置、排队阶段取消、Runner 层指标汇总。
-- [配置指纹（config_fingerprint）](../concepts/configuration-and-fingerprints.md)：
-  指纹字段清单与算法、池与任务级 Scope 两个消费点。
-- [配置体系](../concepts/configuration.md)：接入点 dict 约定键与「换配置 vs 换
-  模型」的两条生效路径。
+- [配置体系](../concepts/configuration.md)：接入点 dict 约定键、
+  `config_fingerprint` 字段集与算法、池与任务级 Scope 两个消费点。
+- [会话状态](../concepts/session-state.md)：被淘汰/回收会话的磁盘状态与
+  resume 快路径。
