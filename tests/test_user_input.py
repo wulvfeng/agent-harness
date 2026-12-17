@@ -818,8 +818,8 @@ class DshApprovalMultiTurnTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(box["out"]["answers"][0]["custom"], turn)
             router.clear_bridge(bridge)
 
-    async def test_approval_pump_reads_current_handler(self) -> None:
-        """处理器被替换后，已运行的审批泵改用新处理器（动态读取）。"""
+    async def test_approval_pump_uses_spawn_handler(self) -> None:
+        """1.1.5 P1：旧进程的审批请求必须由启动期处理器应答，不能被新 Handler 接管。"""
         from agent_harness.backends.dsh import DshRuntime
 
         class _Req:
@@ -834,16 +834,31 @@ class DshApprovalMultiTurnTests(unittest.IsolatedAsyncioTestCase):
         runtime._user_input_handler = old_router
         runtime._start_approval_pump(SimpleNamespace(client=client), old_router)
         runtime._user_input_handler = new_router
-        bridge = UserInputBridge(asyncio.get_running_loop(), "t-new")
-        new_router.set_bridge(bridge)
+        loop = asyncio.get_running_loop()
+
+        # 新处理器挂了桥：旧进程的请求不得落到它上面（新桥收不到请求）
+        bridge_new = UserInputBridge(loop, "t-new")
+        new_router.set_bridge(bridge_new)
         client.push(_Req(9))
-        item = await asyncio.wait_for(bridge.next_event(), timeout=2)
-        self.assertTrue(bridge.answer(item["data"]["request_id"], approved=True))
         for _ in range(200):
             if client.sent:
                 break
             await asyncio.sleep(0.01)
-        self.assertEqual(client.sent, [(9, {"outcome": "allowed-once"})])
+        self.assertEqual(client.sent, [(9, {"outcome": "cancelled"})])
+        self.assertFalse(bridge_new.has_pending())
+
+        # 旧处理器有桥时由旧处理器回答（仍是 A 的归属）
+        bridge_old = UserInputBridge(loop, "t-old")
+        old_router.set_bridge(bridge_old)
+        client.push(_Req(10))
+        item = await asyncio.wait_for(bridge_old.next_event(), timeout=2)
+        self.assertTrue(bridge_old.answer(item["data"]["request_id"], approved=True))
+        for _ in range(200):
+            if len(client.sent) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(client.sent[-1], (10, {"outcome": "allowed-once"}))
+        self.assertFalse(bridge_new.has_pending())
         client.close()
 
     async def test_set_handler_closes_idle_slots_on_identity_change(self) -> None:
@@ -897,6 +912,67 @@ class DshApprovalMultiTurnTests(unittest.IsolatedAsyncioTestCase):
             await runtime.set_user_input_handler(None)
         close.assert_not_awaited()
         self.assertTrue(slot.stale)
+
+    async def test_close_closes_retired_busy_slot(self) -> None:
+        """1.1.5 P1：被摘除的过期忙槽位进入退役登记，Runtime.close() 必须关闭它。"""
+        from pathlib import Path
+
+        from agent_harness.backends.dsh import DshRuntime, _Slot
+
+        runtime = DshRuntime({"dsh_home": "/tmp/unused"}, logger_=mock.MagicMock())
+        cwd = "/w"
+        key = (str(Path(cwd).resolve()), "m", (), "read-only")
+        old = _Slot(
+            cwd=cwd, model="m", permission_mode="read-only",
+            lock=asyncio.Lock(), inflight=1, stale=True,
+        )
+        runtime._slots[key] = old
+        with mock.patch.object(runtime, "_ensure_started", new=mock.AsyncMock()):
+            fresh = await runtime._acquire(cwd, "m", (), "read-only")
+        # 旧槽位已从活跃池摘除，但仍在退役登记里
+        self.assertIs(runtime._slots.get(key), fresh)
+        self.assertTrue(any(s is old for s in runtime._retired_slots))
+        with mock.patch.object(runtime, "_close_slot", new=mock.AsyncMock()) as close:
+            await runtime.close()
+        closed = [call.args[0] for call in close.await_args_list]
+        self.assertTrue(any(s is old for s in closed), "close() 遗漏退役忙槽位")
+        self.assertTrue(any(s is fresh for s in closed))
+        self.assertEqual(runtime._slots, {})
+        self.assertEqual(runtime._retired_slots, [])
+        # 关闭后再释放旧槽位不报错（harness 已空，收尾为空操作）
+        await runtime._release(old)
+        self.assertEqual(old.inflight, 0)
+
+    async def test_close_closes_stale_busy_slot_after_handler_switch(self) -> None:
+        """1.1.5 P1：切换处理器后忙槽位标 stale，close() 在释放前即关闭旧进程。"""
+        from pathlib import Path
+
+        from agent_harness.backends.dsh import DshRuntime, _Slot
+
+        runtime = DshRuntime({"dsh_home": "/tmp/unused"}, logger_=mock.MagicMock())
+        old_router, new_router = UserInputRouter(), UserInputRouter()
+        runtime._user_input_handler = old_router
+        cwd = "/w"
+        key = (str(Path(cwd).resolve()), "m", (), "read-only")
+        old = _Slot(
+            cwd=cwd, model="m", permission_mode="read-only",
+            lock=asyncio.Lock(), inflight=1,
+        )
+        runtime._slots[key] = old
+        with mock.patch.object(runtime, "_close_slot", new=mock.AsyncMock()) as close:
+            await runtime.set_user_input_handler(new_router)
+        close.assert_not_awaited()
+        self.assertTrue(old.stale)
+        # 新会话不复用旧槽位 → 旧槽位退役、新槽位接管 key
+        with mock.patch.object(runtime, "_ensure_started", new=mock.AsyncMock()):
+            fresh = await runtime._acquire(cwd, "m", (), "read-only")
+        self.assertIs(runtime._slots.get(key), fresh)
+        self.assertTrue(any(s is old for s in runtime._retired_slots))
+        with mock.patch.object(runtime, "_close_slot", new=mock.AsyncMock()) as close:
+            await runtime.close()
+        closed = [call.args[0] for call in close.await_args_list]
+        self.assertTrue(any(s is old for s in closed))
+        self.assertTrue(any(s is fresh for s in closed))
 
     async def test_stale_slot_closed_after_release(self) -> None:
         """1.1.3 P1：失效槽位在最后一个会话释放后摘除并关闭。"""

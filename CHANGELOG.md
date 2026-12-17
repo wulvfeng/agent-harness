@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.5 (2026-12-17)
+
+### 修复：DSH 退役槽位关闭遗漏、旧进程审批归属（1.1.4 审查 P1）
+
+- **P1 `Runtime.close()` 遗漏退役忙碌槽位**：新增 `_retired_slots` 统一登记
+  「已从活跃 `_slots` 摘除但仍被进行中会话占用」的过期槽位；`_acquire` 跳过
+  stale 槽位时登记，`_release` 释放归零时移除，`close()` 同时关闭活跃槽位与
+  退役槽位（此后旧会话再释放为空操作）。池淘汰关闭改走 `_schedule_close`，
+  统一纳入 `_closing_slots` 等待。
+- **P1 旧进程审批请求被新 Handler 接管**：`_start_approval_pump(harness,
+  ui_handler)` 在**启动时**绑定 `ui_handler.dsh_approval_handler`，不再每次请求
+  动态读取全局 `_user_input_handler`。旧进程 A 的 `approval/request` 始终交给
+  启动期处理器 A；A 已解除桥 / 关闭时 fail-closed 返回 `cancelled`（未绑定
+  处理器时 `rejected`）。与 `on_user_question` 的进程级绑定语义一致。
+- 测试：更新 `test_approval_pump_uses_spawn_handler`（旧进程请求不落到新桥），
+  新增 `test_close_closes_retired_busy_slot`、
+  `test_close_closes_stale_busy_slot_after_handler_switch`；全量 **343 OK**。
+
 ## 1.1.4 (2026-12-17)
 
 ### 新增：交互可观测性与文档（1.1.3 审查 P2 / 设计细节）

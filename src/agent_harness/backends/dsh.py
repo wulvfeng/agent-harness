@@ -363,6 +363,10 @@ class DshRuntime:
         self._user_input_handler = config.get("user_input_handler")
         # 已从池中摘除、正在后台关闭的槽位任务（1.1.3；close() 时一并等待）
         self._closing_slots: set[asyncio.Task[Any]] = set()
+        # 退役槽位（1.1.5）：已从活跃 `_slots` 摘除但仍被进行中会话占用的
+        # 过期槽位。统一登记后 `close()` 才能关闭它们（否则只在释放时关闭，
+        # Runtime.close() 之后旧子进程仍然存活）。最后一个会话释放时移出。
+        self._retired_slots: list[_Slot] = []
 
     # ---- 契约：start / close -------------------------------------------
 
@@ -384,11 +388,19 @@ class DshRuntime:
         self._validate_environment()
 
     async def close(self) -> None:
-        """关闭池中所有运行时子进程（幂等）。任务级 scope 结束时调用。"""
+        """关闭池中所有运行时子进程（幂等）。任务级 scope 结束时调用。
+
+        1.1.5：除活跃槽位外，也关闭已退役但仍在会话占用中的槽位
+        （``_retired_slots``），避免 ``close()`` 之后旧子进程继续存活。
+        """
         self._closed = True
         async with self._pool_lock_ensure():
             slots = list(self._slots.values())
+            for slot in self._retired_slots:
+                if not any(s is slot for s in slots):
+                    slots.append(slot)
             self._slots.clear()
+            self._retired_slots.clear()
         for slot in slots:
             await self._close_slot(slot)
         pending_close = list(self._closing_slots)
@@ -425,16 +437,24 @@ class DshRuntime:
             await self._close_slot(slot)
 
     def _start_approval_pump(self, harness: Any, ui_handler: Any) -> None:
-        """启动 dsh 审批请求泵线程（1.1.0）。
+        """启动 dsh 审批请求泵线程（1.1.0 / 1.1.5）。
 
         ``approval_requests=True`` 时运行时的 ``approval/request`` 服务端请求
         进入 ``client.next_request()`` 队列，必须在独立线程里持续取走并应答，
         否则运行时会一直等回执（表现为轮次卡死）。没有处理器 / 关闭时运行
         时交付异常 → 线程自然退出。
+
+        ⚠️ 1.1.5：审批请求必须由**进程启动时的处理器**（``ui_handler``）应答，
+        不能在每次请求时读全局 ``_user_input_handler``。否则旧进程 A 在处理器
+        已切换为新 B 后发出的审批请求会被 B 处理（跨会话/跨用户错误授权）。
+        旧进程的失效由 ``stale`` 槽位机制处理：它不再接新会话、释放即关闭；
+        启动期处理器已解除绑定（无桥）时 fail-closed 返回 cancelled/rejected。
         """
         client = getattr(harness, "client", None)
         if client is None or not callable(getattr(client, "next_request", None)):
             return
+        # 绑定启动期处理器（与 on_user_question 一样是进程级绑定，不随全局切换）
+        approver = getattr(ui_handler, "dsh_approval_handler", None)
 
         def pump() -> None:
             while True:
@@ -446,10 +466,6 @@ class DshRuntime:
                 request_id = getattr(request, "id", None)
                 try:
                     if method == "approval/request":
-                        # 每次请求动态取当前处理器（1.1.2）：处理器被替换 /
-                        # 关闭时，已在运行的子进程也不会继续回调旧对象。
-                        current = self._user_input_handler
-                        approver = getattr(current, "dsh_approval_handler", None)
                         if callable(approver):
                             payload = getattr(request, "payload", None)
                             result = approver(payload if isinstance(payload, dict) else {})
@@ -601,8 +617,10 @@ class DshRuntime:
             slot = self._slots.get(key)
             if slot is not None and slot.stale:
                 # 1.1.3：已失效的槽位绝不复用（即使它仍被旧会话占用）。摘除后
-                # 另建新槽位；旧槽位由 _release 在最后一个会话释放时关闭。
+                # 另建新槽位；旧槽位进入退役登记，由 _release 在最后一个会话
+                # 释放时关闭，或在 Runtime.close() 时统一关闭（1.1.5）。
                 self._slots.pop(key, None)
+                self._retire_locked(slot)
                 slot = None
             if slot is None:
                 slot = _Slot(
@@ -636,9 +654,17 @@ class DshRuntime:
                     if current is slot:
                         self._slots.pop(key, None)
                         break
+                self._retired_slots[:] = [
+                    s for s in self._retired_slots if s is not slot
+                ]
                 close_after = True
         if close_after:
             self._schedule_close(slot)
+
+    def _retire_locked(self, slot: _Slot) -> None:
+        """登记退役槽位（调用方需持有池锁；按身份去重）。"""
+        if not any(s is slot for s in self._retired_slots):
+            self._retired_slots.append(slot)
 
     async def _evict_locked(self, *, keep: "tuple[str, str, tuple[str, ...], str]") -> None:
         """超出池上限时，按 LRU 淘汰**空闲**槽位。
@@ -665,7 +691,7 @@ class DshRuntime:
             self.log.debug("dsh 运行时池淘汰 %d 个空闲槽位", len(victim_keys))
         # 关闭动作放到锁外执行（close 会阻塞），这里只 pop 出池、异步收尾
         for slot in victim_slots:
-            asyncio.create_task(self._close_slot(slot))  # noqa: RUF006
+            self._schedule_close(slot)
 
     async def _ensure_started(self, slot: _Slot) -> None:
         assert slot.lock is not None, "槽位锁未初始化"
