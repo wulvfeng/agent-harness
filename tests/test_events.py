@@ -478,5 +478,66 @@ class TestDshSessionWiring(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second[0].turn_id, "dsh-1:turn-2")
 
 
+class TestDshUsageContextWindow(unittest.TestCase):
+    """dsh usage 补上 model_context_window（与 codex 同口径）。
+
+    dsh 运行时的 usage 事件不带窗口字段；DshBackend 在 ask() 里按路由声明
+    口径（目录条目优先，回落顶层键）写入 DshCallRecord，归一到 usage 后
+    前端「上下文占用」才能用真实窗口而不是回落档位。
+    """
+
+    def test_resolve_context_window_prefers_catalog_then_top_level(self) -> None:
+        from agent_harness.backends.dsh import _resolve_context_window
+
+        cfg = {
+            "model_catalog": [
+                {"id": "qwen4", "context_window": 521000, "max_output_tokens": 128000},
+                {"id": "no-window"},
+            ],
+            "model_context_window": 258400,
+        }
+        # 目录条目优先（与 _render_route_patch 写进 contextWindow 的口径一致）
+        self.assertEqual(_resolve_context_window(cfg, "qwen4"), 521000)
+        # 目录无该条目次之 / 条目存在但没填 → 回落顶层键
+        self.assertEqual(_resolve_context_window(cfg, "no-window"), 258400)
+        self.assertEqual(_resolve_context_window(cfg, "unknown"), 258400)
+        # 两者都没有 → None（不猜数字）
+        self.assertIsNone(_resolve_context_window({"model_catalog": []}, "qwen4"))
+        self.assertIsNone(_resolve_context_window({}, ""))
+
+    def test_record_window_reaches_normalize_usage(self) -> None:
+        from agent_harness.backends.dsh import DshCallRecord
+
+        usage = normalize_usage(DshCallRecord(
+            input_tokens=10, output_tokens=5, total_tokens=15,
+            model_context_window=521000,
+        ))
+        self.assertEqual(usage, {
+            "input_tokens": 10, "output_tokens": 5, "total_tokens": 15,
+            "model_context_window": 521000,
+        })
+        # 没有窗口时不出现该键（不伪造 0）
+        self.assertNotIn("model_context_window", normalize_usage(DshCallRecord(input_tokens=1)))
+
+
+class TestDshUsageContextWindowAsync(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_events_usage_provider_includes_window(self) -> None:
+        from agent_harness.backends.dsh import DshCallRecord, DshSession
+
+        session = DshSession(runtime=None, thread_id="dsh-2", cwd="/tmp")  # type: ignore[arg-type]
+
+        async def fake_stream(prompt, *, timeout=None, skills=None, yield_items=False):
+            session.last_record = DshCallRecord(
+                input_tokens=2, output_tokens=1, total_tokens=3,
+                model_context_window=258400,
+            )
+            yield {"type": "done", "text": "hi"}
+
+        session.stream = fake_stream  # type: ignore[method-assign]
+        events = [ev async for ev in session.stream_events("p")]
+        usage_ev = next(e for e in events if e.type is EventType.USAGE_UPDATED)
+        self.assertEqual(usage_ev.data["usage"]["model_context_window"], 258400)
+
+
 if __name__ == "__main__":
     unittest.main()

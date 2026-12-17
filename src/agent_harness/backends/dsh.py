@@ -293,6 +293,9 @@ class DshCallRecord:
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    # dsh 运行时 usage 不上报窗口，由 DshRuntime 按路由声明口径补进记录
+    # （目录 context_window 优先，回落顶层 model_context_window；都没有为 None）。
+    model_context_window: int | None = None
 
     finish_reason: str | None = None
     event_count: int = 0
@@ -1049,11 +1052,15 @@ class DshSession:
             else float(default_turn_timeout or DEFAULT_TURN_TIMEOUT)
         )
 
+        # 本会话实际用的模型：session 传入优先，空 = 配置默认（坑 1）
+        model_name = self._model or str(cfg.get("model") or DEFAULT_MODEL)
         record = DshCallRecord(
             prompt=prompt,
             thread_id=self.thread_id,
-            # 本会话实际用的模型：session 传入优先，空 = 配置默认（坑 1）
-            model=self._model or str(cfg.get("model") or DEFAULT_MODEL),
+            model=model_name,
+            # 运行时 usage 不上报窗口；按路由声明口径补进记录，供 usage 消费方
+            # 计算「上下文占用」（与 codex 的 usage.model_context_window 同口径）。
+            model_context_window=_resolve_context_window(cfg, model_name),
         )
         self.last_record = record
         t0 = time.perf_counter()
@@ -1463,6 +1470,20 @@ def _positive_int(raw: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return value if value > 0 else None
+
+
+def _resolve_context_window(cfg: dict[str, Any], model: str) -> int | None:
+    """取与路由声明一致的上下文窗口（目录条目优先，回落顶层键）。
+
+    dsh 运行时不在 usage 里回报窗口，这里按 ``_render_route_patch`` 写进
+    路由声明的同一口径补进 ``DshCallRecord``，让调用方拿到 ``usage`` 的
+    ``model_context_window``；两者都没配则返回 None（不猜数字）。
+    """
+    entry = _catalog_entry(cfg.get("model_catalog"), model)
+    window = _positive_int((entry or {}).get("context_window"))
+    if window is None:
+        window = _positive_int(cfg.get("model_context_window"))
+    return window
 
 
 def _render_route_patch(

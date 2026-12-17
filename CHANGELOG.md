@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.2 (2026-12-17)
+
+### 修复
+
+- **dsh 后端补齐 `usage.model_context_window`**：dsh 运行时 usage 事件不带
+  上下文窗口字段，`DshCallRecord` 也没有该属性 → `normalize_usage` 后
+  usage 缺少 `model_context_window`，平台对话页只能回落档位当分母（与 codex
+  基座口径不一致）。现在 `DshBackend.ask()` 按路由声明的同一口径（模型目录
+  条目 `context_window` 优先，回落顶层 `model_context_window`，都没有则不填）
+  写入 `DshCallRecord.model_context_window`，随 `usage.updated` /
+  `turn.completed` / checkpoint 的 usage 一起下发。
+- 新增 `_resolve_context_window(cfg, model)` 辅助函数（与
+  `_render_route_patch` 写 `contextWindow` 的取值口径一致）。
+
+### 测试
+
+- 308 OK（新增 `TestDshUsageContextWindow` / `TestDshUsageContextWindowAsync`：
+  目录优先与顶层回落、`normalize_usage` 透传、`stream_events` 的
+  `usage.updated` 带窗口）。
+
 ## 1.0.1 (2026-12-17)
 
 1.0.0 发布后自查发现的缺陷修复，公共 API 与承诺范围不变。
