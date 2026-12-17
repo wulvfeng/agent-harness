@@ -422,10 +422,10 @@ python -m unittest test_my_backend.py
 | `AgentEvent` / `EventType` | **Stable** | 字段名、事件类型枚举值、`to_wire()` / `from_wire()` 往返 |
 | `ConversationRunner` / `TurnRequest` | **Stable** | 构造参数、`stream()` / `cancel()` / `turn_events()` / `stats()` 语义 |
 | `StepRunner` / `StepRequest` / `StepOutcome` | **Stable** | 构造参数、`run()` / `run_chat()` 语义与结果字段 |
-| `TurnJournal` | **Stable** | 回放字段（`status` / `events` / `first_sequence` / `last_sequence` / `truncated` / `reset_required` / `result`） |
+| `TurnJournal` | **Stable** | 回放字段（`status` / `events` / `first_sequence` / `last_sequence` / `truncated` / `reset_required` / `result` / `error` / `active` / `event_count`） |
 | `RuntimePool` | **Stable** | `session()` / `stats()` / `release_idle()` / `close_all()` |
 | `ExecutionPhase` | **Stable** | 枚举值与失败事件 `data["phase"]` 口径 |
-| 异常类型 | **Stable** | `HarnessError` 及其子类层级、`kind` 取值、`classify_error()` 返回值 |
+| 异常类型 | **Stable** | `HarnessError` 及其子类层级、各自 `kind` 取值、`classify_error()` 返回值 |
 | 事件序号规则 | **Stable** | 每轮从 1 连续递增；对外事件统一使用请求 `turn_id` |
 | 终态语义 | **Stable** | **首个终态生效**；失败 / 取消一定抛异常；异常类型与已提交终态一致 |
 | `TerminalPolicy` / `TerminalStream` | **Stable** | 终态规则的唯一真相源；`accept()` / `resolve()` / `close()` 语义 |
@@ -434,7 +434,8 @@ python -m unittest test_my_backend.py
 | `_` 前缀的私有实现 | **Internal** | 随时可能变化 |
 
 **不纳入承诺**的：底层 SDK 自身的行为与异常、具体模型的输出内容、性能指标数值、
-`TurnJournal` 的留存条数与事件条数上限（属容量配置，可通过构造参数调整）。
+`TurnJournal` 的留存条数与事件条数上限（属容量配置，可通过构造参数调整）、
+回放结果里的 `owner` / `key` 归属字段（内部字段，传输层通常会剥离）。
 
 ## 开发
 

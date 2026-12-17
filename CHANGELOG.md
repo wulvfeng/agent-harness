@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.0.0 (2026-12-17)
+
+首个稳定版。**自本版起公共 API 纳入兼容性承诺**：同一主版本内不破坏签名与已
+文档化的行为语义；确需变更时走「新增 + 弃用期」，不直接删除。
+
+### 兼容性承诺
+
+- README 新增「公共 API 稳定性（1.0 起）」章节，明确 Stable / Internal 分级：
+  `AgentRuntime` / `AgentSession` / `AgentEvent` / `EventType` /
+  `ConversationRunner` / `TurnRequest` / `StepRunner` / `StepRequest` /
+  `StepOutcome` / `TurnJournal` / `RuntimePool` / `ExecutionPhase` /
+  `TerminalPolicy` / `TerminalStream` / 异常层级与 `classify_error()` 返回值 /
+  事件序号规则 / 终态语义 均为 **Stable**；SDK 适配与 `_` 前缀实现为 **Internal**。
+- **不纳入承诺**：底层 SDK 行为与异常、模型输出内容、性能数值、Journal 容量
+  上限、回放结果里的 `owner` / `key` 内部字段。
+- 新增 `tests/test_public_api.py`（20 项）：把承诺变成可执行守卫——Stable 导出
+  必须存在且列入 `__all__`、异常层级与 `kind` 不得漂移、`classify_error()` 返回
+  值不得超出承诺集合、事件 wire 往返无损、事件类型 wire 值固定、协议版本钉死、
+  回放字段集合固定、首个终态生效、失败终态绝不判成功、Runner 公共方法与签名
+  不得缺失。破坏任意一条即测试变红。
+
+### 修正
+
+- `classify_error()` 文档补全：此前只列了 `cancelled / timeout / not_started /
+  config / parse / harness / fatal`，遗漏了实际会返回的 `failed` /
+  `incomplete` / `duplicate`。1.0 承诺前把文档改准，避免调用方按文档写分支
+  漏判。
+
+### 已知限制（1.0 范围外）
+
+- 真实 Codex / DSH 双基座的长时间运行与并发压测**尚未执行**；本版的正确性
+  建立在 296 项单测 / 故障矩阵 / 契约自测之上。第三方后端可用
+  `agent_harness.testing.BackendContract` 自验。
+- 平台侧（`mydjangovue`）尚未同步 1.0.0 wheel，执行器镜像需手动重建。
+
 ## 0.9.1 (2026-12-17)
 
 ### 第三方后端契约测试工具 + 公共 API 稳定性声明

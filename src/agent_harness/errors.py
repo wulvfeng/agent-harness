@@ -93,9 +93,18 @@ class DuplicateTurnError(HarnessError):
 def classify_error(exc: BaseException) -> str:
     """把任意异常粗分为稳定类别，供重试 / 降级 / 告警分支使用。
 
-    返回值：``cancelled`` / ``timeout`` / ``not_started`` / ``config`` /
-    ``parse`` / ``harness`` / ``fatal``。
-    取消类异常永远不要重试；``config`` / ``not_started`` 重试无意义。
+    返回值（1.0 起纳入兼容性承诺）：
+
+    - ``HarnessError`` 子类 → 各自的 ``kind``：
+      ``config`` / ``not_started`` / ``timeout`` / ``cancelled`` /
+      ``failed`` / ``incomplete`` / ``duplicate``，基类兜底 ``harness``；
+    - ``asyncio.CancelledError`` → ``cancelled``；
+    - 内置 ``TimeoutError`` → ``timeout``；
+    - 其余按类名关键字归类（``cancelled`` / ``timeout`` / ``not_started`` /
+      ``config`` / ``parse``），都不匹配则 ``fatal``。
+
+    取消类异常永远不要重试；``config`` / ``not_started`` / ``duplicate``
+    重试无意义。
     """
     if isinstance(exc, asyncio.CancelledError):
         return "cancelled"
