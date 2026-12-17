@@ -1,19 +1,8 @@
 ---
 type: integration
 title: 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
-description: dsh 基座适配层（src/agent_harness/backends/dsh.py）的五个实测坑与对策：(cwd, model, 技能根, 权限档) 运行时池、asyncio.wait_for 接管整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、启动期技能根、共享 DSH_HOME 的启动串行化，以及 session home 的 export/import 迁移与 on_user_question 问答注入。
+description: dsh 基座适配层（src/agent_harness/backends/dsh.py）的五个实测坑与对策：(cwd, model, 技能根, 权限档) 运行时池、asyncio.wait_for 接管整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、启动期技能根，以及共享 DSH_HOME 的启动串行化、session home 的 export/import 迁移与 on_user_question 问答注入。
 tags: [dsh, integration, backend-adapter, runtime-pool, timeout, skills, provider-routing, sdk, session-home, user-input]
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-16T16:17:32.625Z
-sources:
-  - id: openwiki-source-05ccef8d4cf1698187f20464
-    resource: repo://pyproject.toml
-  - id: openwiki-source-c0fd7a7089969408a2aaedfd
-    resource: repo://src/agent_harness/backends/dsh.py
-  - id: openwiki-source-e9dd9dbbfe900147a9176dea
-    resource: repo://src/agent_harness/registry.py
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
@@ -161,7 +150,8 @@ anthropic / openai / kimi-coding / moonshotai / minimax / xai / google / openrou
   `visibleScope="injected"` 说明口径；传入的清单与启动时不一致则 `supported=False` +
   可操作的 reason。
 - `enforce_skill_selection()` 恒返回 `supported=False`：技能根是启动期参数，dsh
-  不支持逐轮收敛开关。
+  不支持逐轮收敛开关（codex 侧的逐轮收敛见
+  [集成：codex 基座](codex-backend.md)）。
 - `ask(skills=...)` 对 dsh 恒为冗余参数（调用方传的是 codex 语义的 SkillInput），
   `warn_skills_unsupported()` 只记一次 **debug**——降 debug 是因为 info 级日志读起来
   像「技能没生效」，实际一切正常，反而干扰排障。
@@ -218,6 +208,7 @@ flowchart TD
 - token 指标：`RunResult` 无 usage 字段，`_fill_usage` 倒序从事件里尽力挖
   （input/output/total_tokens + duration_ms 四个属性），挖不到记 **None 而不是 0**
   ——0 会被误读成「真的用了 0」；调用方 getattr 鸭子类型取值，None 是合法值。
+  窗口字段另走 `_resolve_context_window`（见下节）。
 
 ## session home 布局与 export/import 迁移
 
@@ -240,8 +231,18 @@ dsh 的会话状态全部在 `DSH_HOME` 下（session 元数据 + profiles + pat
   处理（fail-open，第三方基座不因缺可选方法被误判）；检测抛异常按丢失处理；
   home 缺失且带 payload 时走 `import_session` 再恢复，import 失败降级新建会话。
   恢复能否快路径命中还受 `resume_requires` 指纹约束（session_id / cwd / model /
-<!-- openwiki: broken internal link [../workflows/session-resume.md] file "../workflows/session-resume.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  skills / sandbox 五元组一致），见 [会话恢复](../workflows/session-resume.md)。
+  skills / sandbox 五元组一致），编排见 [能力模型](../concepts/capabilities.md)
+  的「SessionManager 的恢复决策」一节。
+
+## usage 的上下文窗口补齐（model_context_window）
+
+dsh 运行时的 usage **不上报**模型上下文窗口，而前端「上下文占用」需要真实窗口而不是
+回落档位。对策：`ask()` 落账时经 `_resolve_context_window()` 按与路由声明**完全相同**
+的口径（模型目录条目优先、回落顶层 `model_context_window` 键、都没有为 None——
+不猜数字）把窗口补进 `DshCallRecord.model_context_window`，`stream_events()` 经
+`usage_provider` 归一成 `usage.updated` 时随之带出（与 codex 的
+`usage.model_context_window` 同口径；`tests/test_events.py` 的
+`TestDshUsageContextWindow` 实证目录优先、回落与「无窗口不出现该键」）。
 
 ## 沙盒与审批模式
 
@@ -356,13 +357,7 @@ dsh 支持运行时向用户提问：0.2.2rc2 起 `DeepSeekHarnessConfig` 提供
 
 ## 相关页面
 
-<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [能力声明](../concepts/capabilities.md)：`HarnessCapabilities` 各字段的语义与基座声明口径。
-<!-- openwiki: broken internal link [../concepts/contracts.md] file "../concepts/contracts.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+- [能力模型](../concepts/capabilities.md)：`HarnessCapabilities` 各字段的语义、dsh 支持矩阵与降级策略、SessionManager 的恢复决策。
 - [契约与注册表](../concepts/contracts.md)：基座契约（start/session/close）与注册机制。
-<!-- openwiki: broken internal link [skills-and-mcp.md] file "skills-and-mcp.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [技能与 MCP](skills-and-mcp.md)：三层 --patch 声明与 MCP 装配的完整视角。
-- [集成：codex 基座](codex-backend.md)：会话期技能热改、结构化输出等 dsh 缺失能力的对照面。
-<!-- openwiki: broken internal link [../workflows/session-resume.md] file "../workflows/session-resume.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [会话恢复](../workflows/session-resume.md)：home 检测与 export/import 迁移在恢复流程中的位置。
+- [集成：codex 基座](codex-backend.md)：会话期技能热改、逐轮技能收敛、结构化输出等 dsh 缺失能力的对照面。
 - [架构总览](../architecture/overview.md)：SDK 惰性加载与适配层依赖规则。

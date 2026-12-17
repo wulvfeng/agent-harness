@@ -1,14 +1,14 @@
 ---
 type: concept
-title: 能力模型：能力清单与降级策略
-description: agent-harness 如何用 HarnessCapabilities 与 SandboxLevel 把 codex / dsh / 第三方基座的能力差异与降级策略「声明」出来，而不是让调用方按厂商写 if——包含流式 / 中断 / 问答 / 技能 / 沙盒 / 会话恢复各能力位的语义、两家基座支持矩阵与各自的降级动作、SandboxLevel 到两家 SDK 沙盒参数的翻译、注册表与 SessionManager 的消费链路，以及 StreamChunkSpec / UsageRecord / SkillReport / UserInputRequest / ExecutionReport 等跨基座数据结构。
+title: 能力模型与沙盒档位：声明代替分支
+description: agent-harness 如何用 HarnessCapabilities 与 SandboxLevel 把 codex / dsh / 第三方基座的能力差异与降级策略「声明」出来，而不是让调用方按厂商写 if——包含流式 / 中断 / 问答 / 技能 / 沙盒 / 会话恢复各能力位的语义、两家基座支持矩阵、SandboxLevel 到两家 SDK 沙盒参数的翻译、注册表与 SessionManager 的消费链路，以及 StreamChunkSpec / UsageRecord / SkillReport / UserInputRequest 等跨基座数据结构。
 tags: [capabilities, sandbox, registry, harness, contracts, defaults]
 verified:
   - by: openwiki/0.9.0
     at: 2026-12-16T16:17:32.625Z
 ---
 
-# 能力模型：能力清单与降级策略
+# 能力模型与沙盒档位：声明代替分支
 
 `src/agent_harness/capabilities.py` 是 agent-harness 的统一能力模型：对外一套稳定接口，
 底层基座（codex / dsh / 第三方 SDK）的差异全部在适配层消化。它回答两个问题——
@@ -442,9 +442,7 @@ class UserInputAnswer:
 2. **声明能力**——`HarnessCapabilities(...)`，README 在这一步的标题就写明「保守默认：
    没声明的能力视为不支持」，因此**只报真实具备的**。README 示例里的假基座声明三档沙盒、
    `sandbox_scope="per_turn"`、`interrupt=True`、`user_input=True`，并把 `apply_skills` /
-   `stream_items` 显式写 `False`（其余位——`steer` / `structured_output` / `event_stream` /
-   `skills_at_session_start` / `resume` 系列——不写，靠默认 `False` 兜住）；
-   `examples/custom_backend.py` 的 echo 基座只声明两档沙盒
+   `stream_items` 显式写 `False`；`examples/custom_backend.py` 的 echo 基座只声明两档沙盒
    （`READ_ONLY` / `WORKSPACE_WRITE`）+ `interrupt=True`，`user_input` / `apply_skills` /
    `stream_items` 全 `False`；`examples/custom_backend_session.py` 则只声明会话恢复四项
    （`resume=True` / `resume_scope="thread"` / `resume_requires=("session_id",)` /
@@ -518,5 +516,5 @@ README 还列了**第 4 步（0.9.1）：跑一遍契约测试**——继承 `ag
 - [核心契约](contracts.md)：`AgentRuntime` / `AgentSession` 协议成员与鸭子类型约定。
 - [注册表与作用域](registry-and-scope.md)：基座注册、名字规范化与 `TaskAgentScope` 的缓存 / 关闭。
 - [事件协议](event-protocol.md)：`event_stream` / `stream_items` 声明位背后的 `AgentEvent` 归一化与终态严格契约。
-- [会话状态抽象](session-state.md)：`SessionState` / `ResumeResult` 与 `resume_requires` 指纹字段的落盘口径。
+- [会话恢复](../workflows/session-resume.md)：`resume` / `resume_requires` / checkpoint 的端到端流程。
 - [codex 基座](../integrations/codex-backend.md)、[dsh 基座](../integrations/dsh-backend.md)：能力声明背后的适配层实现。

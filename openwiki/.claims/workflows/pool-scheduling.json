@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:f73ea76e9ed9ed852fd697adf1df01dfd87659170da796136d02be520b29b3b7",
+  "claims": [
+    {
+      "id": "claim_8b9f4ef23b364246a8a69b17372cd26c",
+      "statement": "RuntimePool 以 (owner, session key) 为粒度池化 SessionManager：每个会话一个独立 SessionManager（独立 TaskAgentScope 与基座进程），使 codex 的 skills/extraRoots 覆盖式进程级状态与 dsh 的启动参数按会话天然隔离，不同会话真正并行；同 owner 同 key 串行，同 key 的后来者在 asyncio.Condition 上等待。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L1-L55",
+          "version": "repo-lines-v1:sha256:e4cdb1f16eb9b1c04fcc2cc077abe57b5fbda29f7825bc51619314af945870de:eyJzZWxlY3RlZExpbmVDb3VudCI6NTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUxZTFkM2I3ZTkzZTM5NTAyYjk5MTg3MWY3NDJjYzBmNzRjODRmYTk2Zjk3MTA3MjMwMDNhOWFjMGQ1NGE2ODEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc3ZWRiMTgyMDVkODMyODA0ZjgxZTI2Yzk0Nzk3ZTk4OTBjMzZlNjQwODY1NmQwM2MzYTE1YjNkNzE3ZTUzNjIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwODU3NmE1Mjc4ZmZhMzQ0NDIyZjRkN2Q3NjUzY2UyZWNkOWE4ZTFmZTY5YzcxZDQwYTk0NzQ5ZWQ4NzQxZDYifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L53-L98",
+          "version": "repo-lines-v1:sha256:02ca47ea3a131e3477f9142ff539dfed825fbaf9665b2710a318524ebe2a308c:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc3NmYyM2YxNTI4NTNhODYwNjU0MDZiY2M4MGNjYjAzZDQwYmU2ZjhmZjlmZDY3Y2Q1ZDg2NDVkNDk5OGZkNmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkwOWU1OGFlZTllZGUyMTNmNzBhYmI2NjNlMGVlMWJlZjNhMWJhZGJjZTFjNjJmYTkyODZhZDE0MzUxYjcwOTgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVkMmY2MmI1YWE2NWY2Yzc0NzZhYzBjYzIyODI3NzFmMjdmYjE1MWZiNjYyNjRjNDg3NTkxMTJlNDhhMTdhYWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIxMDI1NzNmMmVhYzNjZGE3NmQwYTBmNWM0ODUyZDg2MDRiMmM2OTk3OTA3MDNhZjU0N2NlYTQzNDg0YTMwMTQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ed4c04a4d9e5443abd71f8bd5e967a19",
+      "statement": "容量控制由 max_per_owner 与 max_entries 实现（0 = 不限）：需要腾名额时 _pick_victims_locked 只从空闲（非 busy）槽位中按 last_active 升序（LRU）挑选淘汰对象，先满足同 owner 配额再补全局配额并排除目标 key；腾不出名额则等待，绝不抽掉正在跑的会话。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L211-L247",
+          "version": "repo-lines-v1:sha256:9a5c608d10358edf8006e208b106bf6aefd6cc7f95f84b8512685427c7bc0476:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZlYzU4MDg5NDAwMDQxZDFiNjQ1MTk0OTEwYzFjZTMyMTlkNDBlNDk0ZDg3YzZjYzBjMGI5ZWIwMTJlOTkxMjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJhOWY4YzJiYzdhMTQxYTAyMmFmM2ZlYjhhYjUwMDhlYzI1NzU3ZWYyNGFjZDA0OWY1MDg5YTc0YjdjOWFlODEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYyZDkyYWUyN2Y3YTE5NjJhZmYzYTY1Y2VkN2JmMDIxZDYyMzg3NDQ1NTRmYWE2MWJjYTQyYzYzMzMzNWMyNTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYxOWZlMWRmMjU3M2M1NDA2ZDZiZTA5MWYwN2RmNWVkYWZjYWRiZDkzYmYzZTMyZTI1NGE4N2JlMGVjZWY0ZTIifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L113-L137",
+          "version": "repo-lines-v1:sha256:a4b6f09578d72f2fd9a97209aa7f29419c0ff9d6f0e93b64e780bf4b7763c6a3:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxYTUwODA4ZDc3YjFkMjBkYWFkNzYzZWQ1ZjYzZGFmOTMyZjlhZTNhZDlkYzI0M2Y5MTUzYzllOWNiNTYzYzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYwZjhlNTg3M2RjYzRmMzg5MDI2MjgxZDMwNGE5NGEzNjY3ZjdlYjhkOWE3MTQzZjNhNjY5YWI5ZTNlZTQ5NjEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNiYTczOWVkNjhhNWMwNzRkNWNhMzRmOGEyN2RkNTkyYzI3ZTczMzIwMzYxNmY5MDAyM2UzMzBlMTdlYzUxNGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVmMTMyNjAxYzliZDAxNjRkZGFhOTlmY2JkMDcxZDIyYzk0ODI1ZDYwNGM1MjEzNDE2NzZhODRlNDYxYTU1NGQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_473bcaea788d496bbab7f8f1ba41b65f",
+      "statement": "config_fp 变化触发重建：同 key 条目健康但 config_fp 非空且不同 → 置 busy、锁外关闭旧 manager、工厂新建、重新拿锁装回新 manager 并更新 config_fp/last_active，返回 lease.rebuilt=True 并计 rebuilds 与 rebuild_reasons['config_changed']；config_fp 为空串表示不参与判定、沿用已有实例。磁盘 SessionState 与原生上下文保留，下次 resume 走快路径。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L304-L377",
+          "version": "repo-lines-v1:sha256:2dc4201825d00874964c1b7f8e8a5a999bc5189cf5bb9c18a90094809073cd09:eyJzZWxlY3RlZExpbmVDb3VudCI6NzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU3NzY1NWEyZGIzYWQ1Y2Y0OGU0MjZmNzUyMDg1YTdiMzk4MDU3YzI4NTlmNjRlY2E0NmE2MjdjOTZiY2ZiODciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU2OWRkY2Q5OGNmMmM4MzY3NTM0MWYxOGQ0NThkYjUwYzgyMDI1MTc2MjVhOTlhYWU4MmI0MDFhZWI3YjIzN2MiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ5ZWUzMTU4OWZiOGYzZTU0NDQyMzkyNDhjZGEzNzJhMDU2N2UxOWRlZTBjOTcwYTc4ZmMyMzY2YjFmMDJkNzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU0MmQxODU4MWQyYzI3NTVlOTgzNGUzYmIxOTQ4NzVkZjM0OTczYmFkMjY1NDJmMjdlZDg4NjdiODk3NGVmZjIifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L149-L166",
+          "version": "repo-lines-v1:sha256:4d6fc26c05c009519ac056ac3a558e7dd1da72dc601d6dcb0ea8ab695a1bc80a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgwYjVlNWRmMGQxZjY0MzRlYzYzNjMyZGE5NTMyMTMxYThkYmQwN2Y2N2QwZWM4MGY5OWU3NWViMzQ0ZDFlNGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUyOTMwNmZkMzBiOTNiMzY1MGQ5MjU1YmJkYWJmNDNlMDUwNmRmOGRlNmE4ZTEwN2UyMDI2MmNjMDkyMDVhY2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNiYTczOWVkNjhhNWMwNzRkNWNhMzRmOGEyN2RkNTkyYzI3ZTczMzIwMzYxNmY5MDAyM2UzMzBlMTdlYzUxNGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZhYzExYWQ2OWYwZTQwN2M3ZTkzNzE1N2Q0MzVhMzI3ZTBkMDEzNjU0YjZiMGMyODE1MmQ5MjdlODQ1ZWJhZWIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_632c572586264040929c4384e8d0bf0c",
+      "statement": "config_fp 的口径是 config_fingerprint(config) 的 16 位十六进制摘要，非 dict 返回空串；ConversationRunner.stream 中 fp = config_fp or config_fingerprint(config or {})，调用方显式传入优先。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/config.py#L33-L41",
+          "version": "repo-lines-v1:sha256:cfc6434a2d6336b334ebb15eb925004061bad3cef9572ac7fdae01da38f668c3:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTc2NmFkNTM3NTdkZDdiODAyMDg4MjZiOWY5YmQzMjU1ODIwM2YzZDE5NDU4ZGU2MzQyNzQ5ODQwMmMwOWMxZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzQzZmExNDIzYjQ2YjA1N2Q3MjQ4ZGE5YzliNWM1NWMyMDRkZDJhZGRkMWMyMTgwNzJlNDRjZjY2MDkzZmUwNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTk4YjA2M2Q5YjQ3ZTY1Mzc5NjI1NTcyY2NlMTk3NjY5ZDU3NjdlMTJjMThiZTA3NTY1MmI4Y2Q5ODFjZThkNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L435-L435",
+          "version": "repo-lines-v1:sha256:00bcb535d7f72e3dc347f53b277369d6a21aef02780d6ddf23c456d08e4c2307:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDBiY2I1MzVkN2Y3MmUzZGMzNDdmNTNiMjc3MzY5ZDZhMjFhZWYwMjc4MGQ2ZGRmMjNjNDU2ZDA4ZTRjMjMwNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDBiY2I1MzVkN2Y3MmUzZGMzNDdmNTNiMjc3MzY5ZDZhMjFhZWYwMjc4MGQ2ZGRmMjNjNDU2ZDA4ZTRjMjMwNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDBiNzRjMjBmNmIxMjY0YWJiMTc3YWE0OTVhMWFlOWYzNGFmNDJmNzdmN2YyYTZkY2ZkZjg4OTFhYzg3ZDdkNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzhmMDc5MWZmMzdlZDcyYTQ3MmYwYzFjNjcyNjY3YjMwOWQzNGQ0YWM2NWE5ZGM4ODRmNTViM2NiNDBkMzMxMyJ9"
+        },
+        {
+          "resource": "repo://tests/test_v040.py#L202-L223",
+          "version": "repo-lines-v1:sha256:a0113c7763e27aae7b97624d0201d8051e80a3cb57dbeef50ea2973e5474a5e9:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFjYWQwMTI2OWNjNTc3YmYzYmM4NjMxZTkxYjI4NDA0Yzk3MzkzNTE3MDQ0MTgzMDhjMzdjNWRmMTljYTJlMjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU3MzViYThhNzc4MmI0Y2M1MTA3NTE4M2RkZjQ0ZDQ0MzMwOGI5N2JiYjY4MmYxMWVkMjFlYjRmMzNjYjUwNWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRiYTNiNGRhMmM5ZTcwNjIyMDFkNGZlZTZjODRkOTFmMDJmYjdmNzQ4ZmYyMWZjMjc4OTQ0MTlmNGYwN2M0NzAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b1d4f12767024f49b9d06eb9fb874843",
+      "statement": "lease 体内抛出的异常由 _should_invalidate 判定是否基座崩溃：asyncio.CancelledError 永远返回 False（取消不是基座故障）；HarnessError 且 kind=='not_started' 返回 True；其余按异常类型名小写子串匹配 _CRASH_HINTS（transportclosed/processclosed/brokenpipe/connectionreset/connectionclosed/unexpectedeof/eof）。名单刻意保守，只认明确的传输/进程断裂名，业务错误释放后 runtime 原样保留复用。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L64-L86",
+          "version": "repo-lines-v1:sha256:c3c5240197e67bdeeae5fa9c4f397a3b0a492ef9563b0425f902e45673485c81:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3MWI5OTE1MDU0NjZkYjc2OGM1MWRlNmM3YzYxZjRhNGMxZGQzNzYxYzY0NGMwMjgzNjhhNjRmODgzNjRhZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVmY2RkYjNhNzdlMGUxNjVhODRkN2EyZjA5NWQ2YzQ5NDcxY2NhZDhiNTMyMDU0ZDk2OTI0ZDE0YmExMDMwMjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNiNGM0MTdmY2Y4ZThhYWZkY2E1MGRlNTZiNDExNjIyNGEzZGE3NmQxZjg3N2VkNWViZDNkMjZiOTlkOWFmOTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE5NzYxOWIxNjRiZGRmZDIyOWRiNzJlMjRkY2JhZjkyZGVjNDU0YTc3MjA5MDI0MzUxYmEyMDE2ZWFiNDg3MGEifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L250-L277",
+          "version": "repo-lines-v1:sha256:4e76b972e98ce2c85e2313922ac1ee5ae97067b7b16d702f2f4b2139e9c0d541:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI4N2Q2MmJkY2UyYzgyM2FiZWFlYjNmODQ4MzNmNmY4MjZiZWZkMTQwYzkxZTJlOGJhYTQ3ZWM5NmQ4YjgxZGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2MjNmZjZiNjVkYjIxY2UyOTNjMGM3OWFkMzc2OTczZDA3YTEwZTA3OGExMjQ2MzdjZTFhM2RkZjcwZjMxZjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA3MTZhYmFiZjdlZDU0MWVjNGUwMGQ4MTMxNjE2NTMxZmUyM2EyMTJiMWE1MzVlYjg0YjY3YWI4OGE5MjAwNTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjEwZDQ0NTRjZjk5OWIyZDNlMWU4MmM0MWVhYzg4ZjcyNGZjMDMzZThiZGM0NmJkYjE1OWRjMmE4OTA3ZjI0NmUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b566ba7722be4abda50c776da9d0fbba",
+      "statement": "崩溃判定命中后释放路径 _release(stale=True) 将条目出表、计 stale_releases 并锁外关闭 manager，下次请求重建；invalidate(owner, key=None) 显式失效时空闲槽位立即摘除关闭，在跑槽位只标 stale=True 等释放时回收，不强杀正在跑的会话。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L398-L414",
+          "version": "repo-lines-v1:sha256:f46fd018c4e77930982cdf15d25d0095bb5f0d38475ee7bc40c99c7afcab51c0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0ZGYzYTdlNWY1ZDg0N2RlZDlkMmQyZjNkM2Q0NTg4NWVlZjNjNTJlMjJkNjRmNGM0NWEwMzNhNWIxNDE0ZTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJiM2IwNjgxZjg2MTYwMmViZjZhOTAxYWI4MjhmMzU1MjE3MTg5NmEwM2MyNmYzZjUyNDkyZDJmNGM4MWI2NzciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYyNGZmZWE3ZjE0MmNlOGRlOTc1NjQyNzliYjdlYWU0MjQxYzQwYWM5YjRlODVmYzY0ODQ5NzdkYWJmYWM3N2MiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNiMzlhMzFjNzcyMGFmY2YyNWI1NjVlMTBhYTJkZTgyYjgzODljNjJiZjkxNTk4ZTAwN2JkM2FhNGQyZmQwM2IifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/pool.py#L478-L499",
+          "version": "repo-lines-v1:sha256:5999a68c518c5603212018364657dc1a5132fdcd05504b444813688d888939de:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVjNzhkNDFjNzBjNzliZjI2NjkzMjAwYTY0N2ExZGUwNmYzMjA4ZDdmNmFhMDJiYWY1NGJkNDYyMTM2ZjFkZTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM4ZmFlNzQzYTA5MzA4YzNhNWY5YzVhYTA5NzllNzQ0ZjU4MzE3NThiOGM5NGQ4OTBhOWViMzVlNjc5MWI3M2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEwYzJhODYyYWRkODZjYjM0NDZjZWZlY2UwM2M3OTUwM2FkMDg5MDdjMTNiMWNmMzI3ZGNkY2VmNTY0MzkxOGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVlMTZmYmFhNjdmZTE2MzFiZTY3NmU1MWM1YzdkOTMwNTcxYzAwMzRjNGFkYTYyZGQ3NDc4ZWYzMGYzMmZkZGMifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L206-L235",
+          "version": "repo-lines-v1:sha256:88b356c10d3beb743644746b14eb430cedb045ce0c7daad2031c9d7006d3cd91:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU3ZTYxODMyOGE2MjllMTRkOGU5YjllYjFhYTllZDAwYjUxZjI0YTBmOGQ2ZDViN2UyNjNkMzlkZWVhYjk2NDgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkyZWIxMmUyNTE4NzU3MWU4NzMzODA5NGJkMWQ0M2I5Njc5MDhhZGIzNWYyY2M0NGI4MTdhOWJiOWU2Y2U5OTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE4Mjg3OGYxMmQ0MjMxMzYzZTQ5MzU3MDY1MmY4ODU2ODBkNDVlZjU3N2E1ZGY3MmZmOTgwNjRhN2Q2NWM2NDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRhNTg1MmVjOGYzMTk3NGNiZmY1OWU4MjgwZGQ2YjE2MTU0MzNlMThmOTFkODBmNDRlM2E3MTU5NTMwZDkyMWMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_4f2057799c064dfa8b191446f4529f5c",
+      "statement": "可选同步 health_check(manager) -> bool 在复用空闲槽位前由 _unhealthy() 调用：返回 False 或抛异常均按失效处理（出表、关闭、计 unhealthy 后重建）；传入协程时不 await，关闭协程对象并告警后本次按健康放行。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L189-L209",
+          "version": "repo-lines-v1:sha256:7c4cf2dd046e76725bdd08fe982396084ac30d8214dca09f2a9a8e71532f8e29:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE1ODZiMjBmYTA4ZmQyMGU5ZmJkYjgyYTY1YTMzMWY3N2IwZTg1Y2RmNTVjMmVhZWFjMjI5OTljZGM4NTZlMTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM0ZTI4YjY2OTg3ZmNkYTI4NjBjYjQ5MmUyNDlmMDdmODhjM2U2NTUzMzc3ZDI1NjIzMjQ4NjdjNzEwMWFjOTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjlkYWVjNzRkOWZjYjNmODAwZGFmNDUwMzQ1NzQxZGI1MTkwM2MyMDE1OTg1MTQyMTFiYjdkMDI5YTY3N2RhNmQifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L279-L299",
+          "version": "repo-lines-v1:sha256:981ce4b8393fe94a4666340fe3fc35688ab8f98f034ebd6e004211ff324fd4e0:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk4Mzk1NGEyMTMxN2I2YzdiODMyNWRkMGMxZGRiZDUyNjk1ZTI5YjE1NjljY2EwOGFhOGZhMTJkMTc2YjdkZmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZmZWM1MDdhMTEyZmNjNWEyOTBkMmM2YTU3Yzk4OGFmZGNiMGVmNDM4NzgxOGM2OGJmOTdjNTc1ZTBiOWVmODEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI3YzI1Nzg3OGVjNGU3NjQyZWM1YWJiMGJhZGE1NjRiNGExNjEyMzM0N2E1MjkzYzYwOTc0ZDE1N2ZhMDM0YzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY3YWUxNTY1YTE5Njg3NzRlMGFmMDE2Y2M0ZTZmNGMwMmM4YWNiZmI2MDA5YTVmYTcwNzU2MzljNjJmYmNjODMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f663a2334fd8455d8fad7c70bb2e9975",
+      "statement": "重建期间的取消安全：重建分支的 except BaseException 兜底保证关旧 runtime 被 cancel 或工厂抛错时槽位绝不停在 busy=True——摘除槽位（下次请求重建）、复位 entry.busy=False、notify_all 唤醒等待者、关闭已建的新 manager；否则等待者永远醒不来且 idle 回收跳过 busy 槽位会导致会话永久卡死。守护测试为 test_cancel_during_rebuild_does_not_leak_busy_slot 与 test_rebuild_factory_failure_cleans_entry。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L341-L382",
+          "version": "repo-lines-v1:sha256:49831c54ebd0cb91c8b5d5a1bfd6a0a9ec2fa624c171b1d186f6da22a6be022c:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxNWY3ZTA5ZDYyOTdiODA1NWFkMDdiNTA0MGJlNGZmZTc0MTdkNDI3MmFmOGY2OWQzZTMzNThmODZlYjk4MWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiNGRhNzRjNzdlZThmNTVmNWI4NzZhZTNhMmYyYTExNzkxOTk1YzkzMjBiMDVhOTVjNzgzNTA4ZWZlYzY3YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIzNjdhNzU0MjU3NjUwZWM2NjEzZWI4OTMzZWRmNjJmNGM1OTM1MTJjNTNiMTkyYWE4YTc1NTY3ZGY4MzAyNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjZmUwOWE5MWJiNDNkNjk3YWM1N2Y1ODI4N2NiZjZiYjFkZTQwM2FiNjEyMDhmNWU2MjMxZjczMDQzOGU0ZTkifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L350-L372",
+          "version": "repo-lines-v1:sha256:47dd722fcfe4c0d7f09c357e6dfdd34f48ef76b38d19fc2b6440cffd4ffb57ba:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE1ZmY0OWZmYTYyOGJjM2U2NDI3ZDVlOWMxMWIxOGNiZjVkZjZkOGU5MDQwMzAyNTAxN2FiOTUxYzk4OGIyN2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAwOTg1ODdlMjcyMjlkNGJlNzAzMzlhY2E1ZjMzZjE4M2ZmYzc5MjE2MTgxMTA2MzZjYzk5ZWY3ZWU3MzE1M2IiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIxNDIyYzdiNzExNmFlNjYzNjc4NTRjYTRjZGNkNDYzNjFhMWY2NWU0ZDY5N2MxMjg4MmNjODZmODQzZWQ5ZTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJmOGU5NjEyM2IwZTY0MDQ1NDBjYTZlMDMzMjA1ZTI3ZjFiZGExYjJjZTE2MTc2NzFjNDdhZDFiNDczNjczNTAifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L413-L458",
+          "version": "repo-lines-v1:sha256:712f826e4f5e3ac89c4667f39870bbe467f64e7013b8ede483d202ad173ff9a7:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRkN2FmMzE1OWMyNzE2MDlkNzUwYzI3MGIwMDAwODc4NGVmM2JiZDRhNmMzOTljZTI0MGQ5N2JkMmQ5Mjc5MTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwYjhjYzk2Y2UxYTY1YzEyMDlmYmI1OTE3NGEyNGI1N2FmZTAwMzM3YzEyM2JiM2Y5YjcwODRkYTlkMDFiNjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ1Njk3MGFiM2FmZWE2NzU2OTY5NjE5NjEyZDZkMTk4ODk5NjllYzA5NDg1MDgzODc2YjUxMmFkMDdlOGY4ZjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjZjAzOGVkMmNkMmFjMTczNDU5OWM2YmQ2N2ZiMGE4MGYwZDNiZWI5ZDgxMGRjYTVlMTk4NzZjZDU3NWVjYjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_57ce1d0ffbd14e0dbbd86f3fa264df5f",
+      "statement": "排队/获取阶段的取消安全由 ConversationRunner._acquire_session 保证：把 cm.__aenter__() 与 cancel_event.wait() 放进 asyncio.wait 竞速，用户在排队阶段点停止立即退出；异常路径上 _release_acquire_task 保证 enter 任务已完成（或取消前恰好返回租约）时也必须调 cm.__aexit__ 释放池槽位，否则该会话永久 busy。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L204-L262",
+          "version": "repo-lines-v1:sha256:b22e39456240353dde85bd851262c03f801f59aa66ee1478dff0e076240097ed:eyJzZWxlY3RlZExpbmVDb3VudCI6NTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRhMzAyNWQyZjFlZmI0MzUxNTU3MmNlZWNhMGFhNjg3ZDI0MGJiYmIzZTU2OTcwMTYwMGUwZTQ2OGJkNTIwNDMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNjODM1ZDgzZTg5YmRiM2Y3YzE0NGQ4ZGI3NGE1OWY0OWIwMTBkNDE3Yzg2NDc2NmMyMTdiYTMzOTVjOWRmMDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUwZTc5ZDIyMGI0NWJlMzc3ZjRhY2JlNjRiZmZkZjRhMzZlMjBkNjk4NWQ0N2VjODg5NmE4YmU5ZWRiOTQyZWMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_00a2a36917264816a8ca6740f98e22ff",
+      "statement": "session() 的 timeout（<=0/None = 不限）只约束排队等待：同会话前一轮未结束或容量满等待空闲槽位超时抛 HarnessTimeoutError 并计 acquire_timeouts；超时只放弃本次等待，不影响槽位与后续请求（后续可复用同一 manager）。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L160-L177",
+          "version": "repo-lines-v1:sha256:9ba56f0c327d84198c581b1faaf154f338c3ade5bad7f310dfb38b5fbbbdf63b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZjMTA4Y2U5YjcxZGQ1ZTdiOWU3OGI1YjU3NGY0NzI3OTc0MzY5ZGIxNjhkMDYzOWNhODRjMmRkNTgyZDk3NDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM4NjY0OTBhMjQ3MDgwNDhhN2NkNDY4Yjg1ZWFhY2NmMGVjOTk5YjE5YTZkOTBjOGEyODFlNjZhZmNhNjg1NWMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY3MGFmNjE5YWEzN2MzNGQ3MTY5YTY3ZTdkNzJiMGY1OTc4NzhmZDRhMTEwYmQzZTI4YjhjNzM1Mjc1NzYyZGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU4ZWJkOGJhNTk4YzNiMzIyODA4OGVkNjc3NDM4YmQ2NjQxYTkwMGRmODBhYzM5ZWRhN2I5ZjcxYzg1OGU5ZmIifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L460-L496",
+          "version": "repo-lines-v1:sha256:28ec633820db5efd9a2be855caddfb9496ee28fe88465451f410c7bee9ba5935:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ5NjgxM2U0ZDk5NWVjNzQ5MDY3NDUwOTQ5NWI2NTcwY2YzNTI3OTYwOGEwMGNhZjk1YjA2MTY5NDcwYTU2MGEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwYjhjYzk2Y2UxYTY1YzEyMDlmYmI1OTE3NGEyNGI1N2FmZTAwMzM3YzEyM2JiM2Y5YjcwODRkYTlkMDFiNjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjgxZGFhMDE1NTE3MDQyM2M0ZTkzMjYzNGRlNmE5Y2ZiZjJiZmMxYTdmOTIwYzQzZDc4YTBiOWJjNjQwOWM3YTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmY2E4YWJkNzNiMzhjMzUyN2I5ZWVmYTNiZTlmMDU2YmNjZDBlOTNjN2ZhY2Y1OGZhMTNkY2Y4MmE3OGQ0YjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_61c3785da12b440a8b0888f09119903c",
+      "statement": "release_idle() 只回收非 busy 且 last_active 早于 idle_timeout 的槽位（跳过正在跑的），锁外关闭并计 idle_releases，返回被回收的 (owner, key) 列表；idle_timeout<=0 禁用。touch() 刷新活跃时间推迟回收。回收只关 runtime，会话状态/原生上下文保留在磁盘，被淘汰或回收的会话下次请求重新 resume 不丢上下文。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L451-L476",
+          "version": "repo-lines-v1:sha256:d6ed28f3e694a58f7883452cafb82be8d5c9ac1129b5a4b4896943b6c9029340:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk3YWZlNmZiN2ZkNmRjODg0Y2U1OTJjMWY0Zjc0ODEwY2QyNzIyYTA0M2IzNDQ5Y2MzZWE0NDAwODFmNGJiYzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFhMmY3YjA2MDk2OTA4OWRjMWFiNDAxOTVmYmZlZDAxZjY2MTY3NjEzNTM0NTJhMWQ0YTgyMWY3ZDc4OTYyMGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiYmU3MDllZDJkMzNjMWIxZGM5YTljYzlhMmE4NGY0YzFmMTcwYjczZWFlODY1ZTE5ZjJiZDI2OTc3ODc4MmQifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L168-L204",
+          "version": "repo-lines-v1:sha256:17e7edd3ae98f5ce997063a43b2124417c7d7661fc82c3694e96e7b29e684a42:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYwOGU1YWRhZjQ4YjY0NDNkMjVhZDg3M2EwNTNjYjFhYzc3N2UwZDkyOWM3YThkY2NiZTg4Yjk2MDExMTBkY2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY5ZTU3NTY2ZmY0MzMzY2ZiMjU0YWMyYmZmY2QyZmJjOGE3MTY5Y2FjYTA2ZWFlNGFkNjM0MDIzYjgzZWZjZTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjczYzA1NDc5OTFhNTZiZjVlNzY3MjRmM2I2MTRiOTdhNjUwMTlkMTMzOTVjMTNlMzQ4MGIyZjRkNzdmNmE3ODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZlM2RjNjk2N2FkNmU0MzBjYWE2MWYwNzU3YTgwMDBlMDQ3ODUxYTc4ZDM2MDJjNjE2YjhlMWVlZjdhZWUwYzMifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L374-L389",
+          "version": "repo-lines-v1:sha256:d3b0495f29b99817cd568b35b56682898280afb0577c84f260e87b0e2599746d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRkZjBlZmQ1MzcyYjRhNTQzYzllMzIwYjc1M2MzZDNiMTZiOTIxZTA2ZWE1Y2ZhNWU1Y2VjMjNmMGM1MzAzMTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI1Nzg2YmI3MzllMzJmYjkyMTc2YWU3MWVhMTJmNjc0NjBlMTVlYjY3YTFlMWE0Nzk0ZDUzMjAyZjNmOTlmNTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY2NWMxZjMxNzBiYzMzZjY4ZTIzZjZiMmRmYzdmYzc1NjgwNmJjZTNiMWMwNjNmY2UxZTI5MzE1MDM2NWY1OWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ0ZmUxZDA1NDBhNDRiYmVjZDg0ODc4ZmJjZTZjMzYzMjc3MDMxMmRkMjViM2ZiZDAwZDg2NWU0YWQ5YmU5MTAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_39509e3a63494bacb5fbf4d7a7083455",
+      "statement": "close_all() 置 _closed、摘除全部条目并将其 busy 置 True、唤醒等待者后锁外逐个关闭；之后 session() 一律抛 HarnessError，但在跑的租约释放路径不会崩。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L510-L520",
+          "version": "repo-lines-v1:sha256:376c6a2c7e3398da1c3f2586801fb48f26be17e0ecf311ecded7d576f154913a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg4NGRjYjg1NGU2NWE5OTM3N2U3MTRlODc5NjZiMWQwNGFkNDFjZTE4ZDdmZmUyMzM0MTgzMDgyMWFkZTYwZjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRmNGQyNGNiODliYzU3NzM3MjA0NWVlYTM3Yjc2OTg5ZTZiMThjYWZkMmM2OTE1OTEzZmE4NTA4YzY3NDkzYTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI1NDNjYTI3ZTRjZmM0YzZmYzU1NzRiYmNjZDU0NDM3YjQ0NWRkNTU3MjEyNzI4ODczZTNhNzJjY2Y5YTliZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE3ZDU5Y2U4MzUzMmFlYmNiNmYzMGZhZWM0MDAyYTk2ZTZlNjE1MTU2NDNkZmI1N2FmOWVmMGJhYjE2ZmM5NWIifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L301-L323",
+          "version": "repo-lines-v1:sha256:65e5408f5f43807dd3a070ec59848b4d3e9a485e3b2aba9e196dba19676062ec:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZkMTQ0NzA2YTIxYTczNjg4YWE1YzAyMWM4M2M5NzFkYWU5ZTlkN2JhZjE2YjE3ZGZkM2I2NTlmZGJjMTEwZTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIzZDkyZGY0YTFhZDUzYzliODM3ZDM2NWZiOTdkZTQ5MjQ0MDg4MTU3ZjQ1ODMxYTkyMWExZWE1MzZkMTliMDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVmMTllM2E1OTdmZjcyMTc2MWEzYWViZjY2Y2Y1ZGMxNzlkMDAzY2E4OGNjMDA1NGI5MzlhYTg5MjZmOTliZjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjEwNWU3OTQ4NzRhMzc3ODMxMDkyMWVlNWJhZGQ4YWMwYWMwMThhMDE2MDk3ODEwZmRiNTIzMDRkZjE5ZDFlMTIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_35e5532a4eb24a63a1156d4cd6ce8a6a",
+      "statement": "stats() 返回快照：顶层 entries/busy/idle/waiting/closed/max_entries/max_per_owner/metrics，include_owners=True 时附 owners 明细（False 供非授权上下文）；metrics 含 11 个累计计数器（attempts、acquires、acquire_timeouts、rebuilds、evictions、idle_releases、unhealthy、stale_releases、created、factory_calls、factory_failures）与派生值 avg/max_acquire_wait_ms（分母为 acquires）、avg/max_factory_ms（分母为 factory_calls）、rebuild_reasons。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/pool.py#L131-L145",
+          "version": "repo-lines-v1:sha256:0032b3c2807d15cd3383154f8ac69755b3fa7a759f2b8715de1112a63f4c931b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBkZWVlMzFjNzA2ZDczODY3NGJkYmIwNmM2YjRmYWM5MzNlNGI2M2VmNDQ1YTZhMWFjM2ZkZWVhYTFhZGY3NDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFjMDRlZDg1YmJjNTQ1ZTgxNWU5YjE0OGUxOTQ2OGUyYWJlY2FlNGI1MzljOTExZWU1MDM1OWJlN2U3OGIzN2IiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjljZDg0ZjlkOTczNjcxOTlhZWMwYTNhMzk5MzBhZDAwNDI1Nzg4Y2FlYzllNDViZjAxNjQ0YjNiNWZkNzNmZmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY5MGI1M2E3ZjFiODFlODk0NjQyNGFhMjgyNDNhMmFlOThlYTg2MDlkOGQzNDY5YWNhYzFhNmNlMDBlZTM0NTIifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/pool.py#L522-L564",
+          "version": "repo-lines-v1:sha256:c051be67d629a5e252a0276f8137f7aa2e17ade3df84edd3d4eb5de67b3e939a:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJlZjFlNGU5ZGI3ODIyOTRiYjRhZjlmYTBiMjk0NjRkNzkzMjM3YTAyMDY4MDk1NzkzZTYxMTkzNDJlNjk2YzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI0NzgzYTQxNWZkN2FjZGJiYWEyMjEwMGQyOTRkNGQ1NjdmZjliNTM1YjM5ZjNmYmZhNjE4NDljZDIyMWYwZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVmZTJkMDU2NTQ1NDU0NjI5N2E5ZTRlYTIzYjQ2NmMxYTllOTVlYTE2YmEzZDJkMDdmMTQ2N2UzNTYzNTBmOTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://tests/test_pool.py#L498-L529",
+          "version": "repo-lines-v1:sha256:0c8ddd86869792c96261921c76a1ac5e40414d3aeced4844a6f9a992cc458e0b:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBiZTRhM2FjZGZhNzgyYmJiYjVlMzI0M2RmODY4ODNlMzg1NGMyNDJiMDVkMjg4NDM0ZGEzNDhhNDc3MWE3MjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdiYmNkNTZiNzA3ODA0MjhiNWQwMjYwYzRkZmEzNWJiMzBjZDUzZGNlODQ3MDcyM2JmMzljMzA0ZDZhN2JkMmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoyLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRlNGFkYzFhZmI4YzhlOGFkNzQyYTkyZTY1ZjIzM2RmNTIyZDBjZTQ1MTEzZjYxMTA0MjY2NGY0Njc3Y2FhYTgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_3dd0a107c24845ecbe4ff5ba313ce404",
+      "statement": "轮次计数守恒在 Runner 层：ConversationRunner.stats() 汇总 metrics、pool（stats(include_owners=False)）与 journal，满足 turns_started == turns_completed + turns_failed + turns_cancelled + turns_interrupted + turns_running（turns_running = len(_active)）。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L815-L835",
+          "version": "repo-lines-v1:sha256:214157b00374b156fd437f1138248406c48e7e639419c80525fe979adef33165:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM2Yzc1OGM1NzY0ODQzNjA0YjRiZGVkZDRlMWQzNDhlMWM4NjExNTM2OTQwYThiZjNjZDQ0NmNkMjc2NDEyMjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNiNGY1NWRhOWU4NzE3NTI4ZTExOGZiYWIyNWFlZDIwMTQwYTQzMjRiYmY2NjYxODZlYzNiYzdlYWI1ODg2NjEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFjMDE0ODEzMjA2NjNmZGQ1NTA2YjVkMDIwMjExNmVlMjJmYzIzZDU4ZDRmYzkwNzU3ZjcxYjU1MDQxZDU3ZTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM5OWRmODhiMDg5MWQzN2MxMzZkODJkMDdjN2MzN2E4MTRiYzA2OTVhN2UyMDZmNjYzMDlmYzQyMTQ0NjFlMTMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_97443f65e15e42cf9bab8a14cbe8fa0b",
+      "statement": "RuntimePool 隔离的是进程级状态；CODEX_HOME/DSH_HOME 仍是卷/环境级共享目录，dsh 侧多运行时并发启动共享 DSH_HOME 的竞态在 backends.dsh 用按 home 的进程级启动锁收敛。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/backends/dsh.py#L349-L349",
+          "version": "repo-lines-v1:sha256:8cacaa61fe7f0e39e039664188eb7a5792589fc0ef90ed5b53d1d7afa9c1baf8:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOGNhY2FhNjFmZTdmMGUzOWUwMzk2NjQxODhlYjdhNTc5MjU4OWZjMGVmOTBlZDViNTNkMWQ3YWZhOWMxYmFmOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGNhY2FhNjFmZTdmMGUzOWUwMzk2NjQxODhlYjdhNTc5MjU4OWZjMGVmOTBlZDViNTNkMWQ3YWZhOWMxYmFmOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2E2NjQ1NGFhNGU0OWFmNWY3YjFjOTYwNDBkYzhmNzZlNDRiNjZjOTQyYmJlYzEzZDA5YjE3NzdkMDQ4MGMxYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjBkYzJiNzU3Zjk3MjE2ZTFmNDc3M2MzNmRmYTNkMTRhNjI3NGUwMmU5OWE4NTUyNjY3MzI1NzIwYWJmODUwOCJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/pool.py#L36-L41",
+          "version": "repo-lines-v1:sha256:aa034c14a5a7f976f058064cdbe1111f28d83f19c3dd3b04147350c78761c47f:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTI1NmQwNzcxYmM0YWRmYTBjMTE2MWI3ODdmNjY5OTVkZGM1Y2Q5NmFjODA4NjE1OThlNGQzMzgyMDE1YzNhNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNmM1MTU1MTNkOGQxMjljY2NkY2I4MWUxOTllODE2YTAyZThhMzhiZmNkYWRlOGZlNmEwZGZiMGMwMjAzY2RhMCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTBmMzkwOTg3OGVmMmYzMTIxZDJiOWZlMzVhZTY2ZjUyNmQxNzk5YTI2NGVlMTA5MGNlMjRmNzQ0NTdiZTM3YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGZiNmYzYThiMDkyMzkwMjA2OWZmMGI2YzY0MzdiODQzODU0MjhmN2QyZmRhMWZkZjYyOGQzMDMwYjg5ZDkwZCJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-16T16:17:32.625Z"
+  }
+}

@@ -3,6 +3,9 @@ type: error-model
 title: 错误分类学与终态策略（Error Taxonomy & Terminal-State Policy）
 description: agent_harness 的两条收口规则——HarnessError 基类与 kind 标签子类、classify_error 的稳定分类表（1.0 起纳入兼容性承诺），以及以 TerminalPolicy / TerminalStream 为唯一真相源的终态收口（首个终态生效、限时 drain 原样重抛、显式关闭）与 ExecutionPhase 阶段化失败。
 tags: [errors, error-taxonomy, terminal-state, terminal-policy, retry-policy, observability]
+verified:
+  - by: openwiki/0.9.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 错误分类学与终态策略（Error Taxonomy & Terminal-State Policy）
