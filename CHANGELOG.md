@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.1 (2026-12-17)
+
+### 修复：用户输入（1.1.0）三项审查问题
+
+- **同会话并发排队时审批路由被抢占（P0）**：`ConversationRunner.stream()` 改为
+  成功获取会话独占租约**之后**再 `set_bridge`；此前排队中的下一轮会在等待
+  租约时就覆盖会话级路由，把正在执行轮次的审批请求路由到自己（A 等审批、
+  B 等租约互相干等）。同时路由随最后一条活跃轮次结束回收（避免 `_ui_routers`
+  随历史会话无限累积）。
+- **审批等待期间取消的循环等待（P1）**：`_TurnEventPump.next()` 收到取消信号
+  时先 `bridge.abort()` 唤醒阻塞在 handler 上的 SDK 线程，再关闭事件泵任务；
+  此前 abort 排在外层 `finally`，当 SDK 收尾又依赖审批线程退出时形成
+  「pump 等流收尾 → 流等审批线程 → 审批线程等 abort → abort 等 pump」死锁。
+  `_TurnEventPump.aclose()` 同步加入 `close_timeout` 限时保护。
+- **审批参数严格类型校验（P1）**：`codex_decision` / `dsh_approval_response`
+  对 `approved` 只认 bool（或 None + 文本回答），`"false"` / `1` / `[]` 等
+  非布尔值一律按拒绝（`decline` / `rejected`），不再因真值判断被误当允许；
+  `UserInputBridge.answer()` 入口对非 bool 的 `approved` 抛 `ValueError`。
+- **测试**：新增 6 项回归（同会话排队不抢桥、排队轮次取消不影响活动审批、
+  SDK 清理依赖审批线程时的取消不死锁、事件泵关闭限时、非布尔审批值、
+  路由回收），全量 323 OK。
+
 ## 1.1.0 (2026-12-17)
 
 ### 新增：用户输入（权限申请 / 提问）

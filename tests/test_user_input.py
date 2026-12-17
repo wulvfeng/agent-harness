@@ -91,6 +91,27 @@ class PayloadHelperTests(unittest.TestCase):
             {"answers": {"q1": {"answers": []}}},
         )
 
+    def test_approval_conversion_rejects_non_bool_values(self) -> None:
+        """1.1.1：非布尔 approved（尤其字符串 "false"）绝不能被当成允许。"""
+        for bad in ("false", "true", "0", "1", 1, 0, [], ["allow"], {"ok": True}):
+            self.assertEqual(
+                codex_decision({"approved": bad}), {"decision": "decline"},
+                f"codex_decision({bad!r}) 应拒绝",
+            )
+            self.assertEqual(
+                dsh_approval_response({"approved": bad}), {"outcome": "rejected"},
+                f"dsh_approval_response({bad!r}) 应拒绝",
+            )
+        # 合法的 None + 文本回答仍按原语义处理
+        self.assertEqual(
+            dsh_approval_response({"approved": None, "answer": "allow"}),
+            {"outcome": "allowed-once"},
+        )
+        self.assertEqual(
+            codex_decision({"approved": None, "answer": "同意"}),
+            {"decision": "accept"},
+        )
+
     def test_dsh_question_and_approval_helpers(self) -> None:
         questions = [
             {
@@ -159,6 +180,25 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result_box["decision"], {"decision": "accept"})
         # 重复回答无效
         self.assertFalse(bridge.answer(rid, approved=False))
+
+    async def test_answer_rejects_non_bool_approved(self) -> None:
+        loop = asyncio.get_running_loop()
+        bridge = UserInputBridge(loop, "t3")
+        request_task = asyncio.create_task(
+            asyncio.to_thread(bridge.request, {"kind": "approval", "question": "?"}),
+        )
+        item = await asyncio.wait_for(bridge.next_event(), timeout=2)
+        rid = item["data"]["request_id"]
+        with self.assertRaises(ValueError):
+            bridge.answer(rid, approved="false")
+        # 非法参数不消耗请求，仍可正常回答
+        self.assertTrue(bridge.has_pending())
+        self.assertTrue(bridge.answer(rid, approved=True))
+        resolved = await asyncio.wait_for(bridge.next_event(), timeout=2)
+        self.assertEqual(resolved["op"], "resolved")
+        self.assertTrue(resolved["data"]["approved"])
+        result = await asyncio.wait_for(request_task, timeout=2)
+        self.assertTrue(result["approved"])
 
     async def test_router_dsh_question_and_fail_closed_without_bridge(self) -> None:
         loop = asyncio.get_running_loop()
@@ -237,16 +277,42 @@ class _UiChat:
         yield _ev(EventType.TURN_COMPLETED, text="完成")
 
 
+class _BlockingCleanupChat(_UiChat):
+    """模拟 SDK 清理必须等审批线程退出：取消后会卡在等待审批结果上。"""
+
+    async def stream_events(self, prompt: str, **kwargs: Any):
+        self.prompts.append(prompt)
+        if self.handler is None:
+            yield _ev(EventType.TURN_COMPLETED, text="完成")
+            return
+        self.future = self.loop.run_in_executor(
+            None, self.handler,
+            "item/commandExecution/requestApproval",
+            {"command": "rm -rf build"},
+        )
+        try:
+            yield _ev(EventType.TEXT_DELTA, text="等待审批")
+            decision = await asyncio.shield(self.future)
+            self.decision = decision
+            yield _ev(EventType.TURN_COMPLETED, text="完成")
+        finally:
+            await asyncio.shield(self.future)
+
+
 class _UiManager:
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(
+        self, loop: asyncio.AbstractEventLoop, *, blocking_cleanup: bool = False,
+    ) -> None:
         self.loop = loop
+        self.blocking_cleanup = blocking_cleanup
         self.chat: _UiChat | None = None
         self.resume_kwargs: dict[str, Any] = {}
         self.checkpoints = 0
 
     async def resume_detailed(self, key: str, **kwargs: Any) -> Any:
         self.resume_kwargs = dict(kwargs)
-        self.chat = _UiChat(kwargs.get("user_input_handler"), self.loop)
+        chat_cls = _BlockingCleanupChat if self.blocking_cleanup else _UiChat
+        self.chat = chat_cls(kwargs.get("user_input_handler"), self.loop)
         return SimpleNamespace(
             chat=self.chat, resumed=False, reason="no_state",
             previous_backend="", previous_session_id="",
@@ -262,9 +328,9 @@ class _UiManager:
 
 
 class UserInputRunnerTests(unittest.IsolatedAsyncioTestCase):
-    def _make(self) -> tuple[ConversationRunner, _UiManager]:
+    def _make(self, *, blocking_cleanup: bool = False) -> tuple[ConversationRunner, _UiManager]:
         loop = asyncio.get_running_loop()
-        manager = _UiManager(loop)
+        manager = _UiManager(loop, blocking_cleanup=blocking_cleanup)
         pool = RuntimePool(lambda owner, key: manager, max_per_owner=4, max_entries=8)
         runner = ConversationRunner(pool, handoff_chars=0, sweep_idle=False)
         return runner, manager
@@ -333,6 +399,134 @@ class UserInputRunnerTests(unittest.IsolatedAsyncioTestCase):
         decision = await asyncio.wait_for(manager.chat.future, timeout=2)
         # 中止 → codex handler 返回 cancel（不继续越权动作）
         self.assertEqual(decision, {"decision": "cancel"})
+        # 轮次结束后会话级路由应被回收
+        self.assertNotIn(("u1", "sess-ui"), runner._ui_routers)
+
+    async def test_cancel_while_sdk_cleanup_waits_approval_no_deadlock(self) -> None:
+        """1.1.1：SDK 清理要等审批线程退出时，取消不能形成循环等待。"""
+        runner, manager = self._make(blocking_cleanup=True)
+        turn_id = "turn-ui-cancel-deadlock-1"
+        seen: list[AgentEvent] = []
+
+        async def consume() -> None:
+            async for ev in runner.stream(
+                owner="u1", key="sess-deadlock", backend="codex",
+                config={"model": "m"}, cwd="/tmp/ui-test-cwd", model="m",
+                request=TurnRequest(
+                    prompt="清理构建", turn_id=turn_id, allow_user_input=True,
+                ),
+            ):
+                seen.append(ev)
+                if ev.type is EventType.USER_INPUT_REQUEST:
+                    self.assertTrue(runner.cancel(turn_id))
+
+        with self.assertRaises(HarnessCancelledError):
+            await asyncio.wait_for(consume(), timeout=3)
+        self.assertEqual(seen[-1].type, EventType.TURN_CANCELLED)
+        self.assertFalse(runner.has_pending_user_input(turn_id))
+        assert manager.chat is not None and manager.chat.future is not None
+        self.assertEqual(
+            await asyncio.wait_for(manager.chat.future, timeout=2),
+            {"decision": "cancel"},
+        )
+
+    async def test_queued_same_session_turn_does_not_steal_bridge(self) -> None:
+        """1.1.1：同会话排队的下一轮不得抢走正在执行轮次的审批路由。"""
+        runner, _manager = self._make()
+        tid_a, tid_b = "turn-ui-serial-a", "turn-ui-serial-b"
+        seen_a: list[AgentEvent] = []
+        seen_b: list[AgentEvent] = []
+        a_got_request = asyncio.Event()
+
+        async def run_a() -> None:
+            async for ev in runner.stream(
+                owner="u1", key="sess-serial", backend="codex",
+                config={"model": "m"}, cwd="/tmp/ui-test-cwd", model="m",
+                request=TurnRequest(
+                    prompt="A", turn_id=tid_a, allow_user_input=True,
+                ),
+            ):
+                seen_a.append(ev)
+                if ev.type is EventType.USER_INPUT_REQUEST:
+                    a_got_request.set()
+
+        async def run_b() -> None:
+            async for ev in runner.stream(
+                owner="u1", key="sess-serial", backend="codex",
+                config={"model": "m"}, cwd="/tmp/ui-test-cwd", model="m",
+                request=TurnRequest(
+                    prompt="B", turn_id=tid_b, allow_user_input=True,
+                ),
+            ):
+                seen_b.append(ev)
+                if ev.type is EventType.USER_INPUT_REQUEST:
+                    runner.answer_user_input(
+                        tid_b, ev.data["request_id"], approved=True, owner="u1",
+                    )
+
+        task_a = asyncio.create_task(run_a())
+        await asyncio.wait_for(a_got_request.wait(), timeout=3)
+        self.assertTrue(runner.has_pending_user_input(tid_a))
+        # B 同会话排队：等待租约期间绝不能覆盖 A 的输入桥
+        task_b = asyncio.create_task(run_b())
+        await asyncio.sleep(0.05)
+        self.assertTrue(runner.has_pending_user_input(tid_a))
+        self.assertFalse(runner.has_pending_user_input(tid_b))
+        self.assertEqual(seen_b, [])
+        req_a = next(e for e in seen_a if e.type is EventType.USER_INPUT_REQUEST)
+        self.assertTrue(runner.answer_user_input(
+            tid_a, req_a.data["request_id"], approved=True, owner="u1",
+        ))
+        await asyncio.wait_for(task_a, timeout=5)
+        await asyncio.wait_for(task_b, timeout=5)
+        self.assertIn(EventType.USER_INPUT_REQUEST, [e.type for e in seen_b])
+        self.assertEqual(seen_a[-1].type, EventType.TURN_COMPLETED)
+        self.assertEqual(seen_b[-1].type, EventType.TURN_COMPLETED)
+        self.assertNotIn(("u1", "sess-serial"), runner._ui_routers)
+
+    async def test_cancel_queued_turn_does_not_affect_active_approval(self) -> None:
+        runner, _manager = self._make()
+        tid_a, tid_b = "turn-ui-queue-a", "turn-ui-queue-b"
+        seen_a: list[AgentEvent] = []
+        a_got_request = asyncio.Event()
+
+        async def run_a() -> None:
+            async for ev in runner.stream(
+                owner="u1", key="sess-queue", backend="codex",
+                config={"model": "m"}, cwd="/tmp/ui-test-cwd", model="m",
+                request=TurnRequest(
+                    prompt="A", turn_id=tid_a, allow_user_input=True,
+                ),
+            ):
+                seen_a.append(ev)
+                if ev.type is EventType.USER_INPUT_REQUEST:
+                    a_got_request.set()
+
+        async def run_b() -> None:
+            async for _ in runner.stream(
+                owner="u1", key="sess-queue", backend="codex",
+                config={"model": "m"}, cwd="/tmp/ui-test-cwd", model="m",
+                request=TurnRequest(
+                    prompt="B", turn_id=tid_b, allow_user_input=True,
+                ),
+            ):
+                pass
+
+        task_a = asyncio.create_task(run_a())
+        await asyncio.wait_for(a_got_request.wait(), timeout=3)
+        task_b = asyncio.create_task(run_b())
+        await asyncio.sleep(0.05)
+        self.assertTrue(runner.cancel(tid_b))
+        with self.assertRaises(HarnessCancelledError):
+            await asyncio.wait_for(task_b, timeout=3)
+        # A 的审批仍在等待，且可正常回答完成
+        self.assertTrue(runner.has_pending_user_input(tid_a))
+        req_a = next(e for e in seen_a if e.type is EventType.USER_INPUT_REQUEST)
+        self.assertTrue(runner.answer_user_input(
+            tid_a, req_a.data["request_id"], approved=True, owner="u1",
+        ))
+        await asyncio.wait_for(task_a, timeout=5)
+        self.assertEqual(seen_a[-1].type, EventType.TURN_COMPLETED)
 
     async def test_disabled_by_default_passes_no_handler(self) -> None:
         runner, manager = self._make()
@@ -392,6 +586,40 @@ class DshApprovalPumpTests(unittest.TestCase):
             _time.sleep(0.01)
         # 无桥 → fail-closed（cancelled）
         self.assertEqual(client.sent, [(7, {"outcome": "cancelled"})])
+
+
+class _StuckAsyncIter:
+    """吞掉取消的假事件流：收尾时继续阻塞（模拟行为异常的 SDK）。"""
+
+    def __aiter__(self) -> "_StuckAsyncIter":
+        return self
+
+    async def __anext__(self) -> Any:
+        try:
+            await asyncio.sleep(10)
+        finally:
+            await asyncio.sleep(10)
+        raise StopAsyncIteration
+
+
+class PumpCloseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_aclose_is_bounded_when_stream_ignores_cancel(self) -> None:
+        from agent_harness.conversation import _TurnEventPump
+
+        loop = asyncio.get_running_loop()
+        pump = _TurnEventPump(
+            _StuckAsyncIter(), asyncio.Event(), None, close_timeout=0.1,
+        )
+        task = asyncio.create_task(pump.next())
+        await asyncio.sleep(0.05)
+        started = loop.time()
+        await pump.aclose()
+        self.assertLess(loop.time() - started, 2.0)
+        task.cancel()
+        try:
+            await task
+        except BaseException:  # noqa: BLE001
+            pass
 
 
 if __name__ == "__main__":

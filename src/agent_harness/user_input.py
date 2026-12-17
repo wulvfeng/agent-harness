@@ -128,6 +128,11 @@ class UserInputBridge:
         rid = str(request_id or "").strip()
         if not rid:
             return False
+        # 严格类型校验（1.1.1）：审批结果只接受 bool 或 None。非布尔值（如
+        # 字符串 "false"）在真值判断下会被当成允许，必须在最靠近入口处拒绝，
+        # 不能把「字符串 false」误放行成同意。
+        if approved is not None and not isinstance(approved, bool):
+            raise ValueError("approved 必须是 bool 或 None")
         with self._lock:
             pending = self._pending.get(rid)
             if pending is None or pending.event.is_set():
@@ -212,6 +217,9 @@ def codex_decision(answer: dict[str, Any] | None) -> dict[str, Any]:
     if approved is None:
         text = str(answer.get("answer") or "").strip().lower()
         approved = text in ("allow", "approve", "yes", "accept", "允许", "同意")
+    elif not isinstance(approved, bool):
+        # 非布尔类型严格拒绝（1.1.1）：避免 "false" / 1 / [] 等被真值判断误当允许
+        return {"decision": "decline"}
     if approved:
         scope = str(answer.get("answer") or "").strip().lower()
         return {"decision": "acceptForSession" if scope in ("session", "always") else "accept"}
@@ -417,6 +425,9 @@ def dsh_approval_response(answer: dict[str, Any] | None) -> dict[str, Any]:
     if approved is None:
         text = str(answer.get("answer") or "").strip().lower()
         approved = text in ("allow", "approve", "yes", "accept", "允许", "同意")
+    elif not isinstance(approved, bool):
+        # 非布尔类型严格拒绝（1.1.1）：默认拒绝，绝不把 "false" 当允许
+        return {"outcome": "rejected"}
     return {"outcome": "allowed-once" if approved else "rejected"}
 
 

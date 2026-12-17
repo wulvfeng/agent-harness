@@ -144,10 +144,12 @@ class _TurnEventPump:
     def __init__(
         self, stream_iter: Any, cancel_event: asyncio.Event,
         ui_bridge: UserInputBridge | None = None,
+        *, close_timeout: float = DEFAULT_CLOSE_TIMEOUT,
     ) -> None:
         self._stream_iter = stream_iter
         self._cancel = cancel_event
         self._bridge = ui_bridge
+        self._close_timeout = float(close_timeout)
         self._raw_task: asyncio.Task | None = None
         self._ui_task: asyncio.Task | None = None
 
@@ -177,6 +179,13 @@ class _TurnEventPump:
                 await cancel_task
             except BaseException:  # noqa: BLE001
                 pass
+            # ⚠️ 必须先中止用户输入桥，再等事件流任务退出（1.1.1 修复）：
+            # SDK 线程可能正阻塞在审批 handler 上，事件流本身的收尾也可能
+            # 要等该线程退出；若先 await aclose()，而 abort 又排在外层
+            # finally 里，就会形成「pump 等流收尾 → 流等审批线程 → 审批线程
+            # 等 abort → abort 等 pump 返回」的循环等待。
+            if self._bridge is not None:
+                self._bridge.abort()
             await self.aclose()
             raise _UserCancelled()
         cancel_task.cancel()
@@ -194,7 +203,11 @@ class _TurnEventPump:
         return await self.next()
 
     async def aclose(self) -> None:
-        """取消未完成的任务（终态后 / 异常 / 取消时收尾）。"""
+        """取消未完成的任务（终态后 / 异常 / 取消时收尾；限时等待）。
+
+        与 ``TerminalPolicy.close`` 同样的超时保护（1.1.1）：SDK 的收尾若
+        吞掉取消或卡在阻塞调用上，不能把关闭阶段无限挂住。
+        """
         for name in ("_raw_task", "_ui_task"):
             task = getattr(self, name)
             setattr(self, name, None)
@@ -203,7 +216,14 @@ class _TurnEventPump:
             if not task.done():
                 task.cancel()
             try:
-                await task
+                async with asyncio.timeout(self._close_timeout) as deadline:
+                    await task
+                if deadline.expired():
+                    logger.warning("关闭事件泵任务超时（%s）", name)
+            except TimeoutError:
+                logger.warning(
+                    "关闭事件泵任务超时（%s，%.1fs）", name, self._close_timeout,
+                )
             except BaseException:  # noqa: BLE001 - 已退出主流程，结果一律丢弃
                 pass
 
@@ -449,18 +469,12 @@ class ConversationRunner:
         }
         self.journal.start(turn_id, owner_s, key_s)
 
-        # 用户输入（1.1.0）：allow_user_input 时为本轮建桥，并挂到会话级
-        # 稳定路由上；runtime 回调始终经路由找到「当前轮」的桥。
+        # 用户输入（1.1.0）：allow_user_input 时为本轮建桥。⚠️ 绑定会话级
+        # 路由必须在**拿到会话独占租约之后**（1.1.1 修复）：同会话排队的下一轮
+        # 若在排队阶段就 set_bridge，会把正在执行轮次的审批请求抢到自己身上
+        # （A 等审批、B 等 A 释放租约 → 互相干等）。
         ui_router: UserInputRouter | None = None
         ui_bridge: UserInputBridge | None = None
-        if request.allow_user_input:
-            ui_router = self._ui_routers.get((owner_s, key_s))
-            if ui_router is None:
-                ui_router = UserInputRouter()
-                self._ui_routers[(owner_s, key_s)] = ui_router
-            ui_bridge = UserInputBridge(loop, turn_id)
-            ui_router.set_bridge(ui_bridge)
-            self._ui_by_turn[turn_id] = ui_bridge
 
         def release_ui() -> None:
             """中止并注销本轮输入桥（幂等；取消/结束/异常路径都调用）。"""
@@ -474,6 +488,17 @@ class ConversationRunner:
                 ui_router.clear_bridge(bridge)
             if self._ui_by_turn.get(turn_id) is bridge:
                 self._ui_by_turn.pop(turn_id, None)
+
+        def prune_ui_router() -> None:
+            """会话无活跃轮次时回收路由器，避免 _ui_routers 随历史会话累积。"""
+            router = ui_router
+            if router is None:
+                return
+            for info in list(self._active.values()):
+                if info.get("owner") == owner_s and info.get("key") == key_s:
+                    return
+            if self._ui_routers.get((owner_s, key_s)) is router:
+                self._ui_routers.pop((owner_s, key_s), None)
 
         def detach_active() -> None:
             active = self._active.get(turn_id)
@@ -568,6 +593,15 @@ class ConversationRunner:
                     cancel_event=cancel_event,
                 )
                 manager = lease.manager
+                # 拿到独占租约后才创建并绑定本轮输入桥（见上方 1.1.1 说明）。
+                if request.allow_user_input:
+                    ui_router = self._ui_routers.get((owner_s, key_s))
+                    if ui_router is None:
+                        ui_router = UserInputRouter()
+                        self._ui_routers[(owner_s, key_s)] = ui_router
+                    ui_bridge = UserInputBridge(loop, turn_id)
+                    ui_router.set_bridge(ui_bridge)
+                    self._ui_by_turn[turn_id] = ui_bridge
                 roots = tuple(str(s) for s in (request.skills or ()) if str(s).strip())
                 phase = ExecutionPhase.RESUME
                 resume_kwargs: dict[str, Any] = {}
@@ -633,7 +667,10 @@ class ConversationRunner:
                     stream_iter = iter_session_events(
                         chat, effective_prompt, backend=backend, **stream_kwargs,
                     )
-                    pump = _TurnEventPump(stream_iter, cancel_event, ui_bridge)
+                    pump = _TurnEventPump(
+                        stream_iter, cancel_event, ui_bridge,
+                        close_timeout=self.close_timeout,
+                    )
                     while not policy.settled:
                         try:
                             kind, item = await pump.next()
@@ -913,6 +950,7 @@ class ConversationRunner:
         finally:
             release_ui()
             detach_active()
+            prune_ui_router()
 
     # ---- 用户输入（1.1.0）----------------------------------------------
 
