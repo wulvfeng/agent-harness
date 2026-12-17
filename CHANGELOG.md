@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.1.2 (2026-12-17)
+
+### 修复：用户输入（1.1.1 审查发现的两项问题 + 交互开关语义）
+
+- **DSH 第二轮审批 / 提问失效（P1）**：`UserInputRouter` 改由
+  `SessionManager` 持有（`user_input_router()`），生命周期与 RuntimePool 槽位
+  一致——同一运行时跨轮次复用同一个 Router，dsh 启动期绑定的
+  `on_user_question` 与审批泵方法引用不会因轮次结束而指向已废弃的旧对象；
+  每轮只替换 Router 上的 `UserInputBridge`；槽位被池淘汰时 Router 一起释放。
+  `ConversationRunner` 移除自维护的 `_ui_routers` 表。
+- **事件泵关闭超时失效（P1）**：`_TurnEventPump.aclose()` 改用
+  `asyncio.wait(timeout=...)`；此前 `asyncio.timeout` 包 `await task`，遇到
+  持续吞 `CancelledError` 的任务会被无限拖住。超时后放弃等待、登记孤儿任务
+  （保留引用 + done 回调收尾）、置 `close_failed`，Runner 据此
+  `pool.invalidate` 废弃该运行时。
+- **交互模式切换（开→关）残留处理器**：
+  - `SessionManager` 用哨兵区分 `user_input_handler`：未指定 = 保持原配置、
+    显式 `None` = 关闭、对象 = 启用/更新；`ConversationRunner` 每轮显式下发
+    （不允许交互时传 `None`）。
+  - DSH `set_user_input_handler`：处理器身份变化（含非空→非空）即关闭空闲
+    槽位让下次 spawn 重新绑定；审批泵每次请求动态读取当前处理器。
+  - Codex 非交互恢复线程时显式覆盖回默认审批档位（避免恢复出上次的
+    on-request + user 审批策略，被 SDK 默认处理器自动 accept）。
+- **测试**：新增 8 项回归（DSH 同 Router 第二轮审批 / 提问、审批泵动态读处理
+  器、处理器变更关闭空闲槽位、SessionManager 未指定/None/对象语义、交互开关
+  True→False→True、False→True、吞取消任务关闭限时），全量 **331 OK**。
+
 ## 1.1.1 (2026-12-17)
 
 ### 修复：用户输入（1.1.0）三项审查问题

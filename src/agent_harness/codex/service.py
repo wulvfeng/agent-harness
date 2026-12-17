@@ -1579,7 +1579,17 @@ class CodexSession:
                     self._agent.log.warning(
                         "用户审批恢复接口不可用，回退常规恢复: %s", exc,
                     )
-            return await codex.thread_resume(thread_id)
+                return await codex.thread_resume(thread_id)
+            # 非交互恢复（1.1.2）：显式把审批模式恢复成本轮的默认档位。
+            # 否则线程上次以「用户审批（on-request）」创建、这次改为关闭交互
+            # 时，恢复出的线程仍沿用旧审批策略，SDK 默认处理器还会自动 accept。
+            try:
+                return await codex.thread_resume(
+                    thread_id, approval_mode=self._approval_mode,
+                )
+            except TypeError:
+                # 旧版 SDK 不支持 resume 时覆盖审批模式：沿用线程原设置
+                return await codex.thread_resume(thread_id)
 
         try:
             return await _resume_once()

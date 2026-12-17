@@ -129,6 +129,28 @@ async def _next_cancellable(stream_iter: Any, cancel_event: asyncio.Event) -> An
     return next_task.result()
 
 
+# 关闭限时后仍未退出的泵任务（吞掉 CancelledError 的异常 SDK）。
+# 保留引用直到结束，避免 "Task exception was never retrieved" 与提前回收。
+_ORPHAN_PUMP_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _reap_task(task: asyncio.Task[Any]) -> None:
+    """取走已结束任务的结果（吞掉异常/取消），避免未检索异常告警。"""
+    try:
+        task.result()
+    except BaseException:  # noqa: BLE001 - 收尾路径一律吞掉
+        pass
+
+
+def _orphan_done(task: asyncio.Task[Any]) -> None:
+    _ORPHAN_PUMP_TASKS.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None and not isinstance(exc, StopAsyncIteration):
+        logger.warning("孤儿事件泵任务异常退出: %s: %s", type(exc).__name__, exc)
+
+
 class _TurnEventPump:
     """合并 SDK 原始事件流与用户输入队列（1.1.0，可取消）。
 
@@ -150,8 +172,14 @@ class _TurnEventPump:
         self._cancel = cancel_event
         self._bridge = ui_bridge
         self._close_timeout = float(close_timeout)
+        self._close_failed = False
         self._raw_task: asyncio.Task | None = None
         self._ui_task: asyncio.Task | None = None
+
+    @property
+    def close_failed(self) -> bool:
+        """关闭阶段是否有任务超时未收尾（调用方据此废弃运行时）。"""
+        return self._close_failed
 
     async def next(self) -> tuple[str, Any]:
         if self._raw_task is None:
@@ -203,10 +231,15 @@ class _TurnEventPump:
         return await self.next()
 
     async def aclose(self) -> None:
-        """取消未完成的任务（终态后 / 异常 / 取消时收尾；限时等待）。
+        """取消未完成的任务（终态后 / 异常 / 取消时收尾；严格限时）。
 
-        与 ``TerminalPolicy.close`` 同样的超时保护（1.1.1）：SDK 的收尾若
-        吞掉取消或卡在阻塞调用上，不能把关闭阶段无限挂住。
+        ⚠️ 不能用 ``asyncio.timeout(...)`` 包 ``await task``（1.1.2）：若 SDK
+        任务持续吞掉 ``CancelledError``，``await task`` 永远不返回，timeout
+        取消外层任务后仍会等被等待任务结束 → 超时形同虚设。这里改用
+        ``asyncio.wait(timeout=...)``：只限制本调用方等待多久，超时后放弃
+        等待、把任务登记为孤儿（保留引用 + done 回调收尾）并标记
+        ``close_failed``，由调用方废弃对应运行时（池 invalidate），避免下一次
+        会话复用可能已损坏的 SDK 状态。
         """
         for name in ("_raw_task", "_ui_task"):
             task = getattr(self, name)
@@ -215,17 +248,22 @@ class _TurnEventPump:
                 continue
             if not task.done():
                 task.cancel()
-            try:
-                async with asyncio.timeout(self._close_timeout) as deadline:
-                    await task
-                if deadline.expired():
-                    logger.warning("关闭事件泵任务超时（%s）", name)
-            except TimeoutError:
-                logger.warning(
-                    "关闭事件泵任务超时（%s，%.1fs）", name, self._close_timeout,
+            if not task.done():
+                _done, pending = await asyncio.wait(
+                    {task}, timeout=self._close_timeout,
                 )
-            except BaseException:  # noqa: BLE001 - 已退出主流程，结果一律丢弃
-                pass
+            else:
+                pending = set()
+            if pending:
+                self._close_failed = True
+                _ORPHAN_PUMP_TASKS.add(task)
+                task.add_done_callback(_orphan_done)
+                logger.warning(
+                    "关闭事件泵任务超时（%s，%.1fs）——放弃等待并废弃运行时",
+                    name, self._close_timeout,
+                )
+            else:
+                _reap_task(task)
 
 
 @dataclass
@@ -403,11 +441,10 @@ class ConversationRunner:
         )
         # 活跃轮次：turn_id -> {"owner","key","event","loop","created_at"}
         self._active: dict[str, dict[str, Any]] = {}
-        # 用户输入桥（1.1.0）：
-        # - _ui_by_turn: turn_id -> 本轮 UserInputBridge（回答提交用）
-        # - _ui_routers: (owner, key) -> 管理器级稳定路由（绑定在 runtime 上）
+        # 用户输入桥（1.1.0）：turn_id -> 本轮 UserInputBridge（回答提交用）。
+        # 稳定的会话级 UserInputRouter 由 SessionManager 持有（1.1.2），生命周期
+        # 与 RuntimePool 槽位一致 —— Runner 不再自己维护路由表。
         self._ui_by_turn: dict[str, UserInputBridge] = {}
-        self._ui_routers: dict[tuple[str, str], UserInputRouter] = {}
 
     # ---- 对外 API ------------------------------------------------------
 
@@ -488,17 +525,6 @@ class ConversationRunner:
                 ui_router.clear_bridge(bridge)
             if self._ui_by_turn.get(turn_id) is bridge:
                 self._ui_by_turn.pop(turn_id, None)
-
-        def prune_ui_router() -> None:
-            """会话无活跃轮次时回收路由器，避免 _ui_routers 随历史会话累积。"""
-            router = ui_router
-            if router is None:
-                return
-            for info in list(self._active.values()):
-                if info.get("owner") == owner_s and info.get("key") == key_s:
-                    return
-            if self._ui_routers.get((owner_s, key_s)) is router:
-                self._ui_routers.pop((owner_s, key_s), None)
 
         def detach_active() -> None:
             active = self._active.get(turn_id)
@@ -593,20 +619,24 @@ class ConversationRunner:
                     cancel_event=cancel_event,
                 )
                 manager = lease.manager
-                # 拿到独占租约后才创建并绑定本轮输入桥（见上方 1.1.1 说明）。
+                # 拿到独占租约后才创建并绑定本轮输入桥（1.1.1）。
+                # Router 归 SessionManager 所有（1.1.2）：同一运行时跨轮次复用
+                # 同一个 Router（dsh 启动期绑定的 on_user_question / 审批泵持有
+                # 其方法引用，换 Router 会让第二轮审批走旧对象而失效）；每轮只
+                # 替换 Router 上的 Bridge；RuntimePool 淘汰会话管理器时一起释放。
                 if request.allow_user_input:
-                    ui_router = self._ui_routers.get((owner_s, key_s))
-                    if ui_router is None:
-                        ui_router = UserInputRouter()
-                        self._ui_routers[(owner_s, key_s)] = ui_router
+                    ui_router = manager.user_input_router()
                     ui_bridge = UserInputBridge(loop, turn_id)
                     ui_router.set_bridge(ui_bridge)
                     self._ui_by_turn[turn_id] = ui_bridge
                 roots = tuple(str(s) for s in (request.skills or ()) if str(s).strip())
                 phase = ExecutionPhase.RESUME
-                resume_kwargs: dict[str, Any] = {}
-                if ui_router is not None:
-                    resume_kwargs["user_input_handler"] = ui_router
+                # 显式传 user_input_handler（1.1.2）：允许交互传 Router；
+                # 不允许交互显式传 None —— 关闭同一运行时上可能残留的处理器
+                # （交互模式开→关切换，DSH/Codex 都需要收到「关闭」信号）。
+                resume_kwargs: dict[str, Any] = {
+                    "user_input_handler": ui_router if request.allow_user_input else None,
+                }
                 result = await manager.resume_detailed(
                     key,
                     backend=backend,
@@ -904,7 +934,13 @@ class ConversationRunner:
                         finally:
                             async with asyncio.timeout(self.close_timeout) as deadline:
                                 await chat.__aexit__(None, None, None)
-                        cleanup_ok = not deadline.expired() and not policy.close_failed
+                        # 泵里有任务没能在限时内收尾（如吞取消的 SDK 任务）：
+                        # 该运行时不再复用，交给池淘汰/关闭，避免下一次会话踩坏状态。
+                        cleanup_ok = (
+                            not deadline.expired()
+                            and not policy.close_failed
+                            and not (pump is not None and pump.close_failed)
+                        )
                     except Exception:
                         logger.warning("关闭会话失败", exc_info=True)
                     finally:
@@ -950,7 +986,6 @@ class ConversationRunner:
         finally:
             release_ui()
             detach_active()
-            prune_ui_router()
 
     # ---- 用户输入（1.1.0）----------------------------------------------
 

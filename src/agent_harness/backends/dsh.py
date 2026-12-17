@@ -390,18 +390,19 @@ class DshRuntime:
             self.log.info("dsh 运行时池已关闭（%d 个）", len(slots))
 
     async def set_user_input_handler(self, handler: Any) -> None:
-        """动态同步用户输入处理器（1.1.0）。
+        """动态同步用户输入处理器（1.1.0 / 1.1.2）。
 
         问答 / 审批能力是 dsh 子进程**启动握手**时的参数（``on_user_question``
-        与 ``approvalRequests``）。处理器「有无」发生变化时，关闭空闲槽位的
-        子进程让下次会话按新能力重建（运行中的槽位不打断，等它自然释放）。
+        与 ``approvalRequests``），子进程启动时会把回调方法引用绑定进去。
+        因此只要处理器身份发生变化（启用 / 关闭 / 换对象），就关闭空闲
+        槽位的子进程，让下次会话按新处理器重新 spawn（运行中的槽位不打断，
+        等它自然释放）。正常对话里同一 SessionManager 跨轮次传的是同一个
+        Router，本方法早退，不会触发重建。
         """
         old = self._user_input_handler
         if old is handler:
             return
         self._user_input_handler = handler
-        if (old is None) == (handler is None):
-            return
         async with self._pool_lock_ensure():
             idle = [slot for slot in self._slots.values() if slot.inflight == 0]
         for slot in idle:
@@ -418,7 +419,6 @@ class DshRuntime:
         client = getattr(harness, "client", None)
         if client is None or not callable(getattr(client, "next_request", None)):
             return
-        approver = getattr(ui_handler, "dsh_approval_handler", None)
 
         def pump() -> None:
             while True:
@@ -429,11 +429,16 @@ class DshRuntime:
                 method = str(getattr(request, "method", "") or "")
                 request_id = getattr(request, "id", None)
                 try:
-                    if method == "approval/request" and callable(approver):
-                        payload = getattr(request, "payload", None)
-                        result = approver(payload if isinstance(payload, dict) else {})
-                    elif method == "approval/request":
-                        result = {"outcome": "rejected"}
+                    if method == "approval/request":
+                        # 每次请求动态取当前处理器（1.1.2）：处理器被替换 /
+                        # 关闭时，已在运行的子进程也不会继续回调旧对象。
+                        current = self._user_input_handler
+                        approver = getattr(current, "dsh_approval_handler", None)
+                        if callable(approver):
+                            payload = getattr(request, "payload", None)
+                            result = approver(payload if isinstance(payload, dict) else {})
+                        else:
+                            result = {"outcome": "rejected"}
                     else:
                         client.respond_error(
                             request_id, code=-32601,

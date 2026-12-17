@@ -307,10 +307,17 @@ class _UiManager:
         self.blocking_cleanup = blocking_cleanup
         self.chat: _UiChat | None = None
         self.resume_kwargs: dict[str, Any] = {}
+        self.all_resume_kwargs: list[dict[str, Any]] = []
         self.checkpoints = 0
+        self.router = UserInputRouter()
+
+    def user_input_router(self) -> UserInputRouter:
+        """模拟 SessionManager：跨轮次返回同一个稳定 Router。"""
+        return self.router
 
     async def resume_detailed(self, key: str, **kwargs: Any) -> Any:
         self.resume_kwargs = dict(kwargs)
+        self.all_resume_kwargs.append(dict(kwargs))
         chat_cls = _BlockingCleanupChat if self.blocking_cleanup else _UiChat
         self.chat = chat_cls(kwargs.get("user_input_handler"), self.loop)
         return SimpleNamespace(
@@ -399,8 +406,9 @@ class UserInputRunnerTests(unittest.IsolatedAsyncioTestCase):
         decision = await asyncio.wait_for(manager.chat.future, timeout=2)
         # 中止 → codex handler 返回 cancel（不继续越权动作）
         self.assertEqual(decision, {"decision": "cancel"})
-        # 轮次结束后会话级路由应被回收
-        self.assertNotIn(("u1", "sess-ui"), runner._ui_routers)
+        # 轮次结束后 Router 已解除本轮 Bridge（Router 本身归 SessionManager 持有）
+        self.assertFalse(manager.router.has_bridge())
+        self.assertFalse(runner.has_pending_user_input(turn_id))
 
     async def test_cancel_while_sdk_cleanup_waits_approval_no_deadlock(self) -> None:
         """1.1.1：SDK 清理要等审批线程退出时，取消不能形成循环等待。"""
@@ -432,7 +440,7 @@ class UserInputRunnerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_queued_same_session_turn_does_not_steal_bridge(self) -> None:
         """1.1.1：同会话排队的下一轮不得抢走正在执行轮次的审批路由。"""
-        runner, _manager = self._make()
+        runner, manager = self._make()
         tid_a, tid_b = "turn-ui-serial-a", "turn-ui-serial-b"
         seen_a: list[AgentEvent] = []
         seen_b: list[AgentEvent] = []
@@ -482,7 +490,12 @@ class UserInputRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(EventType.USER_INPUT_REQUEST, [e.type for e in seen_b])
         self.assertEqual(seen_a[-1].type, EventType.TURN_COMPLETED)
         self.assertEqual(seen_b[-1].type, EventType.TURN_COMPLETED)
-        self.assertNotIn(("u1", "sess-serial"), runner._ui_routers)
+        # 两轮复用同一个 Router（归 manager 所有），轮次间 Bridge 已解除
+        self.assertFalse(manager.router.has_bridge())
+        self.assertEqual(
+            [kw.get("user_input_handler") for kw in manager.all_resume_kwargs],
+            [manager.router, manager.router],
+        )
 
     async def test_cancel_queued_turn_does_not_affect_active_approval(self) -> None:
         runner, _manager = self._make()
@@ -537,11 +550,53 @@ class UserInputRunnerTests(unittest.IsolatedAsyncioTestCase):
                 request=TurnRequest(prompt="普通对话", turn_id="turn-ui-off-1"),
             )
         ]
-        self.assertNotIn("user_input_handler", manager.resume_kwargs)
+        # 1.1.2：不允许交互时显式下发 None（关闭运行时上可能残留的处理器），
+        # 而不是不传 key（不传 = 未指定 = 保持原配置）。
+        self.assertIn("user_input_handler", manager.resume_kwargs)
+        self.assertIsNone(manager.resume_kwargs["user_input_handler"])
         self.assertFalse(any(
             e.type in (EventType.USER_INPUT_REQUEST, EventType.USER_INPUT_RESOLVED)
             for e in events
         ))
+
+    async def test_toggle_enabled_disabled_enabled(self) -> None:
+        """1.1.2：交互开关 True→False→True 的处理器下发矩阵。"""
+        runner, manager = self._make()
+        for i, allow in enumerate((True, False, True)):
+            async for ev in runner.stream(
+                owner="u1", key="sess-toggle", backend="codex",
+                config={"model": "m"}, cwd="/tmp/ui-test-cwd", model="m",
+                request=TurnRequest(
+                    prompt=f"t{i}", turn_id=f"turn-ui-toggle-{i}",
+                    allow_user_input=allow,
+                ),
+            ):
+                if ev.type is EventType.USER_INPUT_REQUEST:
+                    self.assertTrue(runner.answer_user_input(
+                        f"turn-ui-toggle-{i}", ev.data["request_id"],
+                        approved=True, owner="u1",
+                    ))
+        got = [kw.get("user_input_handler") for kw in manager.all_resume_kwargs]
+        self.assertEqual(got, [manager.router, None, manager.router])
+
+    async def test_disabled_then_enabled(self) -> None:
+        runner, manager = self._make()
+        for i, allow in enumerate((False, True)):
+            async for ev in runner.stream(
+                owner="u1", key="sess-enable", backend="codex",
+                config={"model": "m"}, cwd="/tmp/ui-test-cwd", model="m",
+                request=TurnRequest(
+                    prompt=f"t{i}", turn_id=f"turn-ui-enable-{i}",
+                    allow_user_input=allow,
+                ),
+            ):
+                if ev.type is EventType.USER_INPUT_REQUEST:
+                    self.assertTrue(runner.answer_user_input(
+                        f"turn-ui-enable-{i}", ev.data["request_id"],
+                        approved=True, owner="u1",
+                    ))
+        got = [kw.get("user_input_handler") for kw in manager.all_resume_kwargs]
+        self.assertEqual(got, [None, manager.router])
 
 
 class DshApprovalPumpTests(unittest.TestCase):
@@ -588,6 +643,209 @@ class DshApprovalPumpTests(unittest.TestCase):
         self.assertEqual(client.sent, [(7, {"outcome": "cancelled"})])
 
 
+class _FakeUiClient:
+    """阻塞式请求队列：模拟 dsh HarnessClient.next_request/respond。"""
+
+    def __init__(self) -> None:
+        import queue
+
+        self._q: "queue.Queue[Any]" = queue.Queue()
+        self.sent: list[tuple[Any, Any]] = []
+
+    def push(self, req: Any) -> None:
+        self._q.put(req)
+
+    def close(self) -> None:
+        self._q.put(None)
+
+    def next_request(self) -> Any:
+        item = self._q.get()
+        if item is None:
+            raise RuntimeError("closed")
+        return item
+
+    def respond(self, rid: Any, result: Any) -> None:
+        self.sent.append((rid, result))
+
+    def respond_error(self, rid: Any, **kwargs: Any) -> None:
+        self.sent.append((rid, {"error": kwargs.get("message", "")}))
+
+
+class DshApprovalMultiTurnTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_router_serves_second_turn_approval(self) -> None:
+        """1.1.2 P1：跨轮次复用同一 Router，dsh 审批泵不能绑死在旧对象上。"""
+        from agent_harness.backends.dsh import DshRuntime
+
+        class _Req:
+            def __init__(self, rid: int) -> None:
+                self.id = rid
+                self.method = "approval/request"
+                self.payload = {"sessionId": "s", "toolName": "bash", "reason": "cmd"}
+
+        client = _FakeUiClient()
+        runtime = DshRuntime({"dsh_home": "/tmp/unused"}, logger_=mock.MagicMock())
+        router = UserInputRouter()
+        runtime._user_input_handler = router
+        runtime._start_approval_pump(SimpleNamespace(client=client), router)
+
+        loop = asyncio.get_running_loop()
+        for turn, rid in (("t1", 1), ("t2", 2)):
+            bridge = UserInputBridge(loop, turn)
+            router.set_bridge(bridge)
+            client.push(_Req(rid))
+            item = await asyncio.wait_for(bridge.next_event(), timeout=2)
+            self.assertEqual(item["op"], "request")
+            self.assertTrue(bridge.answer(item["data"]["request_id"], approved=True))
+            for _ in range(200):
+                if len(client.sent) >= rid:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(client.sent[-1], (rid, {"outcome": "allowed-once"}))
+            # 轮次结束解除 Bridge（Router 本身保留给下一轮）
+            router.clear_bridge(bridge)
+            self.assertFalse(router.has_bridge())
+        client.close()
+
+    async def test_same_router_serves_second_turn_question(self) -> None:
+        """1.1.2 P1：普通提问（on_user_question）跨轮次同样复用同一 Router。"""
+        loop = asyncio.get_running_loop()
+        router = UserInputRouter()
+        for turn in ("q1", "q2"):
+            bridge = UserInputBridge(loop, turn)
+            router.set_bridge(bridge)
+            box: dict[str, Any] = {}
+
+            def worker() -> None:
+                box["out"] = router.dsh_question_handler(
+                    {"request_id": turn, "questions": [{"id": "q", "question": "继续？"}]},
+                )
+
+            thread = threading.Thread(target=worker)
+            thread.start()
+            item = await asyncio.wait_for(bridge.next_event(), timeout=2)
+            self.assertEqual(item["op"], "request")
+            self.assertTrue(bridge.answer(
+                item["data"]["request_id"],
+                answers=[{"id": "q", "selected": [], "custom": turn}],
+            ))
+            await asyncio.to_thread(thread.join, 2)
+            self.assertEqual(box["out"]["answers"][0]["custom"], turn)
+            router.clear_bridge(bridge)
+
+    async def test_approval_pump_reads_current_handler(self) -> None:
+        """处理器被替换后，已运行的审批泵改用新处理器（动态读取）。"""
+        from agent_harness.backends.dsh import DshRuntime
+
+        class _Req:
+            def __init__(self, rid: int) -> None:
+                self.id = rid
+                self.method = "approval/request"
+                self.payload = {"sessionId": "s", "toolName": "bash"}
+
+        client = _FakeUiClient()
+        runtime = DshRuntime({"dsh_home": "/tmp/unused"}, logger_=mock.MagicMock())
+        old_router, new_router = UserInputRouter(), UserInputRouter()
+        runtime._user_input_handler = old_router
+        runtime._start_approval_pump(SimpleNamespace(client=client), old_router)
+        runtime._user_input_handler = new_router
+        bridge = UserInputBridge(asyncio.get_running_loop(), "t-new")
+        new_router.set_bridge(bridge)
+        client.push(_Req(9))
+        item = await asyncio.wait_for(bridge.next_event(), timeout=2)
+        self.assertTrue(bridge.answer(item["data"]["request_id"], approved=True))
+        for _ in range(200):
+            if client.sent:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(client.sent, [(9, {"outcome": "allowed-once"})])
+        client.close()
+
+    async def test_set_handler_closes_idle_slots_on_identity_change(self) -> None:
+        from agent_harness.backends.dsh import DshRuntime, _Slot
+
+        runtime = DshRuntime({"dsh_home": "/tmp/unused"}, logger_=mock.MagicMock())
+        slot = _Slot(
+            cwd="/w", model="m", skill_roots=(), permission_mode="",
+            lock=asyncio.Lock(),
+        )
+        runtime._slots[("k", "", (), "")] = slot
+        r1, r2 = UserInputRouter(), UserInputRouter()
+        runtime._user_input_handler = r1
+        with mock.patch.object(runtime, "_close_slot", new=mock.AsyncMock()) as close:
+            await runtime.set_user_input_handler(r2)
+        close.assert_awaited_once_with(slot)
+        with mock.patch.object(runtime, "_close_slot", new=mock.AsyncMock()) as close:
+            await runtime.set_user_input_handler(r2)
+        close.assert_not_awaited()
+
+
+class SessionInputSemanticsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_none_disables_and_omitted_keeps(self) -> None:
+        """1.1.2：未指定=保持；显式 None=关闭；Handler=启用/更新。"""
+        from agent_harness import (
+            HarnessRegistry,
+            HarnessSpec,
+            InMemorySessionStore,
+            SessionManager,
+        )
+
+        calls: list[Any] = []
+        seen_allow: list[bool] = []
+
+        class _Chat:
+            thread_id = ""
+
+            async def __aenter__(self) -> "_Chat":
+                return self
+
+            async def __aexit__(self, *exc: Any) -> None:
+                return None
+
+        class _Rt:
+            async def start(self) -> None:
+                return None
+
+            async def close(self) -> None:
+                return None
+
+            def session(self, **kwargs: Any) -> _Chat:
+                seen_allow.append(bool(kwargs.get("allow_user_input")))
+                return _Chat()
+
+            async def set_user_input_handler(self, handler: Any) -> None:
+                calls.append(handler)
+
+        rt = _Rt()
+        reg = HarnessRegistry()
+        reg.register(
+            HarnessSpec("codex", lambda *, config=None, logger=None, **_kw: rt),
+        )
+        manager = SessionManager(InMemorySessionStore(), registry=reg)
+        router = manager.user_input_router()
+        self.assertIs(router, manager.user_input_router())
+
+        await manager.resume_detailed(
+            "k", backend="codex", config={}, cwd="/w",
+            user_input_handler=router,
+        )
+        self.assertIs(calls[-1], router)
+        self.assertTrue(seen_allow[-1])
+
+        # 未指定（旧调用方）：保持现有处理器 —— 不调用 setter
+        n_calls = len(calls)
+        await manager.resume_detailed("k", backend="codex", config={}, cwd="/w")
+        self.assertEqual(len(calls), n_calls)
+        self.assertFalse(seen_allow[-1])
+
+        # 显式 None：关闭处理器
+        await manager.resume_detailed(
+            "k", backend="codex", config={}, cwd="/w", user_input_handler=None,
+        )
+        self.assertEqual(len(calls), n_calls + 1)
+        self.assertIsNone(calls[-1])
+        self.assertFalse(seen_allow[-1])
+
+
 class _StuckAsyncIter:
     """吞掉取消的假事件流：收尾时继续阻塞（模拟行为异常的 SDK）。"""
 
@@ -599,6 +857,24 @@ class _StuckAsyncIter:
             await asyncio.sleep(10)
         finally:
             await asyncio.sleep(10)
+        raise StopAsyncIteration
+
+
+class _SwallowCancelIter:
+    """持续吞掉 CancelledError 的假事件流（模拟极端 SDK 任务）。"""
+
+    def __init__(self) -> None:
+        self.release = asyncio.Event()
+
+    def __aiter__(self) -> "_SwallowCancelIter":
+        return self
+
+    async def __anext__(self) -> Any:
+        while not self.release.is_set():
+            try:
+                await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                continue
         raise StopAsyncIteration
 
 
@@ -615,6 +891,32 @@ class PumpCloseTests(unittest.IsolatedAsyncioTestCase):
         started = loop.time()
         await pump.aclose()
         self.assertLess(loop.time() - started, 2.0)
+        self.assertTrue(pump.close_failed)
+        task.cancel()
+        try:
+            await task
+        except BaseException:  # noqa: BLE001
+            pass
+
+    async def test_aclose_abandons_task_swallowing_cancel(self) -> None:
+        """1.1.2 P1：持续吞 CancelledError 的任务不能拖住关闭（asyncio.wait）。"""
+        from agent_harness.conversation import _TurnEventPump
+
+        loop = asyncio.get_running_loop()
+        iter_ = _SwallowCancelIter()
+        pump = _TurnEventPump(
+            iter_, asyncio.Event(), None, close_timeout=0.05,
+        )
+        task = asyncio.create_task(pump.next())
+        await asyncio.sleep(0.03)
+        started = loop.time()
+        await pump.aclose()
+        elapsed = loop.time() - started
+        self.assertLess(elapsed, 0.5, "aclose 被吞取消的任务拖住了")
+        self.assertTrue(pump.close_failed)
+        # 解除阻塞让孤儿任务退出并回收
+        iter_.release.set()
+        await asyncio.sleep(0.05)
         task.cancel()
         try:
             await task

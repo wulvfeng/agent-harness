@@ -41,6 +41,9 @@ from .session_store import SessionStore, create_default_session_store
 
 logger = logging.getLogger(__name__)
 
+#: 区分「未指定 user_input_handler」（保持运行时现有配置）与「显式 None」（关闭）。
+_UNSET: Any = object()
+
 EventSink = Callable[[SessionEvent], None]
 
 
@@ -92,6 +95,18 @@ class SessionManager:
         self._owns_scope = scope is None
         self._on_event = on_event
         self._live: dict[str, _LiveContext] = {}
+        # 稳定用户输入路由（1.1.2）：生命周期与本 SessionManager（RuntimePool
+        # 槽位）一致 —— 同一个运行时跨轮次复用同一个 Router，dsh 启动期绑定的
+        # 回调引用不会因轮次结束而失效；槽位被池淘汰时随管理器一起释放。
+        self._ui_router: Any = None
+
+    def user_input_router(self) -> Any:
+        """取本会话管理器的稳定用户输入路由（惰性创建，跨轮次复用）。"""
+        if self._ui_router is None:
+            from .user_input import UserInputRouter
+
+            self._ui_router = UserInputRouter()
+        return self._ui_router
 
     # ---- 事件 ---------------------------------------------------------
 
@@ -200,20 +215,24 @@ class SessionManager:
         self,
         backend: str,
         config: dict[str, Any] | None,
-        user_input_handler: Any = None,
+        user_input_handler: Any = _UNSET,
     ) -> Any:
         """取（必要时构建）基座 runtime，并把用户输入处理器挂上去。
 
-        ``user_input_handler``（1.1.0，可选）是管理器级稳定路由（见
+        ``user_input_handler``（1.1.0，可选）是运行时级稳定路由（见
         ``user_input.UserInputRouter``）：首次构建时随工厂 kwargs 下发，
         已构建的 runtime 则通过可选的 ``set_user_input_handler`` 动态同步。
-        不传时行为与历史逐字一致（无人值守任务不会启用提问/审批）。
+
+        1.1.2 三种语义：
+        - 未指定（默认哨兵 ``_UNSET``）：不触碰运行时现有配置（兼容旧调用）；
+        - 显式 ``None``：关闭处理器（交互模式开 → 关切换时必须下发）；
+        - Handler 对象：启用 / 更新处理器。
         """
         kwargs: dict[str, Any] = {}
-        if user_input_handler is not None:
+        if user_input_handler is not _UNSET and user_input_handler is not None:
             kwargs["user_input_handler"] = user_input_handler
         runtime = await self._scope.get(backend, config=config, **kwargs)
-        if user_input_handler is not None:
+        if user_input_handler is not _UNSET:
             setter = getattr(runtime, "set_user_input_handler", None)
             if callable(setter):
                 try:
@@ -234,7 +253,7 @@ class SessionManager:
         model: str = "",
         skills: Any = (),
         sandbox: str = "",
-        user_input_handler: Any = None,
+        user_input_handler: Any = _UNSET,
     ) -> ResumeResult:
         """恢复（或新建）会话并返回 :class:`ResumeResult`。
 
@@ -242,8 +261,14 @@ class SessionManager:
         （``SessionState.context``）：新建会话（换基座 / 换模型 / home 丢失）
         时调用方可用它作为首轮提示词的前置上下文（跨基座 / 上下文丢失后继续）；
         续接时也原样返回，便于调用方滚动累加摘要。
+
+        ``user_input_handler``（1.1.2）：未指定 = 保持运行时现有配置；
+        显式 ``None`` = 关闭交互处理器；对象 = 启用/更新。
         """
         skill_tuple = tuple(str(s) for s in (skills or ()))
+        allow_input = (
+            user_input_handler is not _UNSET and user_input_handler is not None
+        )
         state = await self._store.load(key)
         prev_backend = state.backend if state is not None else ""
         prev_session_id = state.session_id if state is not None else ""
@@ -327,7 +352,7 @@ class SessionManager:
             # 会话内逐轮 apply_skills（传进去反而让不同技能组合互相冲突）。
             skills=(skill_tuple or state.skills or None) if cap.skills_at_session_start else None,
             sandbox=sandbox or state.sandbox or None,
-            allow_user_input=user_input_handler is not None,
+            allow_user_input=allow_input,
         )
         await chat.__aenter__()
         self._emit("resumed", key, f"session_id={state.session_id}")
@@ -342,10 +367,13 @@ class SessionManager:
     async def _new_session(
         self, key: str, *, backend: str, config: dict[str, Any] | None,
         cwd: str, model: str, skills: tuple[str, ...], sandbox: str,
-        reason: str = "", user_input_handler: Any = None,
+        reason: str = "", user_input_handler: Any = _UNSET,
     ) -> Any:
         runtime = await self._get_runtime(backend, config, user_input_handler)
         cap = self._capabilities(backend)
+        allow_input = (
+            user_input_handler is not _UNSET and user_input_handler is not None
+        )
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skills,
             sandbox=sandbox, runtime=runtime,
@@ -354,7 +382,7 @@ class SessionManager:
             thread_id=None, cwd=cwd or None, model=model or None,
             skills=(skills or None) if cap.skills_at_session_start else None,
             sandbox=sandbox or None,
-            allow_user_input=user_input_handler is not None,
+            allow_user_input=allow_input,
         )
         await chat.__aenter__()
         self._emit("new", key, reason)
