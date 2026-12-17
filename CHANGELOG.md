@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.6 (2026-12-17)
+
+### 修复：DSH 运行时启动与关闭/取消/切换处理器的并发竞态（1.1.5 审查 P1）
+
+- **启动中 `close()` 导致子进程泄漏**：`_ensure_started` 改为创建受追踪的
+  `_spawn_harness` 任务（`_spawn_tasks`）；启动完成后在池锁内复查
+  `_closed` / `slot.stale`，命中则关闭刚拉起的实例并抛 `DshError`，不再把
+  已脱离运行时池的实例赋给槽位。`close()` 在池锁内快照并**限时等待**进行中的
+  启动任务落地（`spawn_close_wait`，默认 1.0s；超时后启动任务仍会自行回收），
+  关闭返回前不残留存活实例。
+- **启动中取消等待导致迟到实例泄漏**：`_spawn_harness` 用
+  `asyncio.shield(run_in_executor)` 等待后台线程；任务被取消时登记
+  `_discard_late_spawn` 收尾任务（纳入 `_closing_slots`），等线程落地后立即
+  关闭实例，不再因 `to_thread` 无法取消而丢失结果。
+- **启动中处理器切换**：忙槽位已标 `stale`，启动完成时被识别并关闭旧实例；
+  `_acquire` 失败清理路径移除未启动的 stale 槽位，避免残留活跃池/退役表。
+- 抽取 `_close_harness()` 供槽位关闭与迟到实例回收复用；`_close_slot` 行为不变。
+- 新增 5 项生命周期回归测试：`test_close_during_spawn`、
+  `test_close_waits_for_starting_slots`、`test_cancel_during_spawn`、
+  `test_handler_change_during_spawn`、`test_no_live_process_after_close`；
+  全量 **348 OK**。
+
 ## 1.1.5 (2026-12-17)
 
 ### 修复：DSH 退役槽位关闭遗漏、旧进程审批归属（1.1.4 审查 P1）

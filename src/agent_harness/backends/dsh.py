@@ -203,6 +203,9 @@ DEFAULT_TURN_TIMEOUT = 43200.0
 # 关闭运行时的等待上限。SDK 内部对 shutdown 请求 + 进程 wait 各用
 # shutdown_timeout_seconds（默认 1.0，共约 3 次）→ 这里给足余量。
 DEFAULT_SHUTDOWN_TIMEOUT = 5.0
+# 关闭时等待「进行中的启动任务」落地的最长时间（1.1.6）：避免启动线程被外部
+# 卡死时把 close() 无限拖住；超时后启动任务仍会在完成时自行回收实例。
+DEFAULT_SPAWN_CLOSE_WAIT = 1.0
 
 # 运行时池上限（同时存活的 dsh 子进程数）。
 #
@@ -367,6 +370,9 @@ class DshRuntime:
         # 过期槽位。统一登记后 `close()` 才能关闭它们（否则只在释放时关闭，
         # Runtime.close() 之后旧子进程仍然存活）。最后一个会话释放时移出。
         self._retired_slots: list[_Slot] = []
+        # 进行中的启动任务（1.1.6）：统一追踪，close() 时会等待/回收其迟到结果，
+        # 避免启动与关闭并发时子进程脱离池后仍存活。
+        self._spawn_tasks: set[asyncio.Task[Any]] = set()
 
     # ---- 契约：start / close -------------------------------------------
 
@@ -392,6 +398,8 @@ class DshRuntime:
 
         1.1.5：除活跃槽位外，也关闭已退役但仍在会话占用中的槽位
         （``_retired_slots``），避免 ``close()`` 之后旧子进程继续存活。
+        1.1.6：等待进行中的启动任务落地（限时）：启动线程完成后会复查
+        ``_closed`` 并立即关闭刚拉起的实例，不会把子进程留在池外。
         """
         self._closed = True
         async with self._pool_lock_ensure():
@@ -401,8 +409,18 @@ class DshRuntime:
                     slots.append(slot)
             self._slots.clear()
             self._retired_slots.clear()
+            starting = list(self._spawn_tasks)
         for slot in slots:
             await self._close_slot(slot)
+        pending_starting = [t for t in starting if not t.done()]
+        if pending_starting:
+            wait = float(
+                self._config.get("spawn_close_wait") or DEFAULT_SPAWN_CLOSE_WAIT
+            )
+            done, _still = await asyncio.wait(pending_starting, timeout=wait)
+            for task in done:
+                if not task.cancelled():
+                    task.exception()  # 取走异常，避免未检索告警
         pending_close = list(self._closing_slots)
         if pending_close:
             await asyncio.gather(*pending_close, return_exceptions=True)
@@ -639,6 +657,16 @@ class DshRuntime:
             # 启动失败必须归还占用，否则这个槽位永远不会被淘汰（inflight 泄漏）
             async with self._pool_lock_ensure():
                 slot.inflight = max(0, slot.inflight - 1)
+                if slot.inflight == 0 and slot.stale:
+                    # 启动期间处理器切换（stale）导致失败：清理掉这个未启动的
+                    # 过期槽位，避免以 inflight=0 留在活跃池/退役表里
+                    for k, current in list(self._slots.items()):
+                        if current is slot:
+                            self._slots.pop(k, None)
+                            break
+                    self._retired_slots[:] = [
+                        s for s in self._retired_slots if s is not slot
+                    ]
             raise
         return slot
 
@@ -698,16 +726,83 @@ class DshRuntime:
         async with slot.lock:
             if slot.harness is not None:
                 return
+            if self._closed:
+                raise DshError("dsh 运行时已关闭（任务已结束），不能再创建会话")
+            if slot.stale:
+                raise DshError("dsh 槽位配置已失效（处理器已变更），不能继续启动")
             # 共享 DSH_HOME → 启动串行（见 __init__ 的说明；按 home 跨 runtime 共享）
             async with self._start_lock_for_home():
-                # 双重检查：等锁期间可能已被别的协程启动
+                # 双重检查：等锁期间可能已被别的协程启动 / 关闭 / 标记失效
                 if slot.harness is not None:
                     return
-                slot.harness = await asyncio.to_thread(self._spawn_blocking, slot)
+                async with self._pool_lock_ensure():
+                    if self._closed:
+                        raise DshError(
+                            "dsh 运行时已关闭（任务已结束），不能再创建会话"
+                        )
+                    if slot.stale:
+                        raise DshError(
+                            "dsh 槽位配置已失效（处理器已变更），不能继续启动"
+                        )
+                    # 1.1.6：在池锁内登记启动任务，保证与 close() 的快照无竞态
+                    task = asyncio.ensure_future(self._spawn_harness(slot))
+                    self._spawn_tasks.add(task)
+                    task.add_done_callback(self._spawn_tasks.discard)
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    # 等待方被取消：取消启动任务 → 其取消分支会等后台线程落地
+                    # 并关闭刚拉起的实例（避免迟到的子进程泄漏）
+                    task.cancel()
+                    raise
             self.log.info(
                 "dsh 运行时已启动: cwd=%s model=%s profile=%s",
                 slot.cwd, slot.model or self._config.get("model"), self._config.get("profile"),
             )
+
+    async def _spawn_harness(self, slot: _Slot) -> Any:
+        """后台拉起子进程，并在池锁内原子交付（1.1.6）。
+
+        - 启动完成后必须在池锁内复查 ``_closed`` / ``slot.stale``：若期间发生
+          ``close()`` 或处理器切换（槽位标 stale），关闭刚启动的实例并抛
+          ``DshError``，绝不把已脱离运行时池的实例赋给槽位；
+        - 本任务自身被取消（等待方取消）时，后台线程仍会完成：登记收尾任务
+          等它落地后立即关闭，避免迟到的启动结果泄漏。
+        """
+        loop = asyncio.get_running_loop()
+        future = loop.run_in_executor(None, self._spawn_blocking, slot)
+        try:
+            harness = await asyncio.shield(future)
+        except asyncio.CancelledError:
+            cleanup = asyncio.ensure_future(
+                self._discard_late_spawn(future, slot)
+            )
+            self._closing_slots.add(cleanup)
+            cleanup.add_done_callback(self._closing_slots.discard)
+            raise
+        invalid = ""
+        async with self._pool_lock_ensure():
+            if self._closed:
+                invalid = "运行时已关闭"
+            elif slot.stale:
+                invalid = "槽位配置已失效"
+            else:
+                slot.harness = harness
+        if invalid:
+            await self._close_harness(harness, cwd=slot.cwd)
+            raise DshError(f"dsh {invalid}，已关闭刚启动的实例")
+        return harness
+
+    async def _discard_late_spawn(
+        self, future: asyncio.Future[Any], slot: _Slot,
+    ) -> None:
+        """等待被取消/放弃的启动线程落地，并关闭其迟到的实例（1.1.6）。"""
+        try:
+            harness = await asyncio.shield(future)
+        except BaseException:  # noqa: BLE001 - 启动失败 / 已取消：没有实例可回收
+            return
+        if harness is not None:
+            await self._close_harness(harness, cwd=slot.cwd)
 
     def _route_patch_path(self, slot: _Slot) -> str | None:
         """为本槽位生成/复用「路由声明」覆盖文件，返回其绝对路径（None = 不需要）。
@@ -960,8 +1055,8 @@ class DshRuntime:
         self._closing_slots.add(task)
         task.add_done_callback(self._closing_slots.discard)
 
-    async def _close_slot(self, slot: _Slot) -> None:
-        harness, slot.harness = slot.harness, None
+    async def _close_harness(self, harness: Any, *, cwd: str = "") -> None:
+        """关闭一个 dsh 实例（限时；异常只记日志）。"""
         if harness is None:
             return
         timeout = float(self._config.get("shutdown_timeout") or DEFAULT_SHUTDOWN_TIMEOUT)
@@ -974,10 +1069,16 @@ class DshRuntime:
             self.log.warning(
                 "关闭 dsh 运行时超时（%.1fs），放弃等待 —— 子进程可能残留: cwd=%s",
                 timeout + _CLOSE_SLACK,
-                slot.cwd,
+                cwd,
             )
         except Exception:  # noqa: BLE001
-            self.log.exception("关闭 dsh 运行时失败: cwd=%s", slot.cwd)
+            self.log.exception("关闭 dsh 运行时失败: cwd=%s", cwd)
+
+    async def _close_slot(self, slot: _Slot) -> None:
+        harness, slot.harness = slot.harness, None
+        if harness is None:
+            return
+        await self._close_harness(harness, cwd=slot.cwd)
 
     async def force_reset(self, slot: _Slot, *, reason: str) -> None:
         """强制重置槽位：关掉子进程，从而**解开卡在工作线程里的那一轮**（坑 3）。

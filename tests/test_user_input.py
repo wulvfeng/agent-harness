@@ -1093,6 +1093,127 @@ class BridgeAbortRaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(bridge.answer(rid, approved=True))
 
 
+class _FakeSpawnHarness:
+    def __init__(self) -> None:
+        self.closed = False
+        self.client = None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class DshSpawnLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    """1.1.6 P1：DSH 启动（spawn）与关闭 / 取消 / 切换处理器并发的生命周期。"""
+
+    def _runtime_with_gate(self):
+        from agent_harness.backends.dsh import DshRuntime
+
+        runtime = DshRuntime({"dsh_home": "/tmp/unused"}, logger_=mock.MagicMock())
+        started = threading.Event()
+        release = threading.Event()
+        spawned: list[_FakeSpawnHarness] = []
+
+        def fake_spawn(slot: Any) -> _FakeSpawnHarness:
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("spawn gate timeout")
+            harness = _FakeSpawnHarness()
+            spawned.append(harness)
+            return harness
+
+        patcher = mock.patch.object(runtime, "_spawn_blocking", side_effect=fake_spawn)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return runtime, started, release, spawned
+
+    async def test_close_during_spawn(self) -> None:
+        from agent_harness.backends.dsh import DshError
+
+        runtime, started, release, spawned = self._runtime_with_gate()
+        acquire_task = asyncio.create_task(runtime._acquire("/w", "m", (), ""))
+        self.assertTrue(await asyncio.to_thread(started.wait, 2))
+
+        close_task = asyncio.create_task(runtime.close())
+        await asyncio.sleep(0.05)
+        release.set()
+        await asyncio.wait_for(close_task, timeout=3)
+        with self.assertRaises(DshError):
+            await asyncio.wait_for(acquire_task, timeout=3)
+        self.assertEqual(len(spawned), 1)
+        self.assertTrue(spawned[0].closed, "启动中 close 后迟到的实例必须被关闭")
+        self.assertEqual(runtime._slots, {})
+        self.assertEqual(runtime._retired_slots, [])
+
+    async def test_close_waits_for_starting_slots(self) -> None:
+        from agent_harness.backends.dsh import DshError
+
+        runtime, started, release, spawned = self._runtime_with_gate()
+        acquire_task = asyncio.create_task(runtime._acquire("/w", "m", (), ""))
+        self.assertTrue(await asyncio.to_thread(started.wait, 2))
+        close_task = asyncio.create_task(runtime.close())
+        await asyncio.sleep(0.05)
+        self.assertFalse(close_task.done(), "close() 应等待进行中的启动任务")
+        release.set()
+        await asyncio.wait_for(close_task, timeout=3)
+        self.assertTrue(spawned and spawned[0].closed)
+        with self.assertRaises(DshError):
+            await asyncio.wait_for(acquire_task, timeout=3)
+
+    async def test_cancel_during_spawn(self) -> None:
+        runtime, started, release, spawned = self._runtime_with_gate()
+        acquire_task = asyncio.create_task(runtime._acquire("/w", "m", (), ""))
+        self.assertTrue(await asyncio.to_thread(started.wait, 2))
+        acquire_task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await acquire_task
+        # 后台线程仍在跑 → 放开后其迟到实例必须被收尾关闭
+        release.set()
+        deadline = asyncio.get_running_loop().time() + 3
+        while not (spawned and spawned[0].closed):
+            if asyncio.get_running_loop().time() > deadline:
+                self.fail("取消启动后迟到实例未被关闭")
+            await asyncio.sleep(0.01)
+        # 槽位未被赋上实例，后续 close 无残留
+        slot = next(iter(runtime._slots.values()), None)
+        self.assertTrue(slot is None or slot.harness is None)
+        await runtime.close()
+        self.assertTrue(spawned[0].closed)
+
+    async def test_handler_change_during_spawn(self) -> None:
+        from agent_harness.backends.dsh import DshError
+
+        runtime, started, release, spawned = self._runtime_with_gate()
+        old_router, new_router = UserInputRouter(), UserInputRouter()
+        runtime._user_input_handler = old_router
+        acquire_task = asyncio.create_task(runtime._acquire("/w", "m", (), ""))
+        self.assertTrue(await asyncio.to_thread(started.wait, 2))
+        await runtime.set_user_input_handler(new_router)
+        release.set()
+        with self.assertRaises(DshError):
+            await asyncio.wait_for(acquire_task, timeout=3)
+        self.assertTrue(spawned[0].closed, "启动期间处理器变更，旧实例不得交付")
+        self.assertEqual(runtime._slots, {})
+        await runtime.close()
+
+    async def test_no_live_process_after_close(self) -> None:
+        from agent_harness.backends.dsh import DshError
+
+        runtime, started, release, spawned = self._runtime_with_gate()
+        acquire_task = asyncio.create_task(runtime._acquire("/w", "m", (), ""))
+        self.assertTrue(await asyncio.to_thread(started.wait, 2))
+        release.set()
+        # 同时 close：无论谁先拿到池锁，close 返回后都不得有存活实例
+        await runtime.close()
+        with self.assertRaises((DshError, asyncio.CancelledError)):
+            await asyncio.wait_for(acquire_task, timeout=3)
+        deadline = asyncio.get_running_loop().time() + 3
+        while not (spawned and spawned[0].closed):
+            if asyncio.get_running_loop().time() > deadline:
+                self.fail("close() 后仍有存活实例")
+            await asyncio.sleep(0.01)
+        self.assertTrue(all(h.closed for h in spawned))
+
+
 class SessionInputSemanticsTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_none_disables_and_omitted_keeps(self) -> None:
         """1.1.2：未指定=保持；显式 None=关闭；Handler=启用/更新。"""
