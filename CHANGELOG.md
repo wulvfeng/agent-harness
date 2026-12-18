@@ -1,5 +1,14 @@
 # Changelog
 
+## 未发布
+
+### 基座 SDK 升级与兼容性记录
+
+- Codex Python SDK 和 CLI 从 `0.172.0` 升至 [`0.179.0`](https://pypi.org/project/openai-codex/0.179.0/)，DeepSeek Harness SDK 和运行时从 `0.2.2rc2` 升至 [`0.3.0rc2`](https://pypi.org/project/deepseek-harness-sdk/0.3.0rc2/)。
+- **适配原则**：保留现有调用方式。仅在确认 SDK 变化影响现有对接时调整适配代码，并为受影响的路径补充回归测试。上游新增可选字段或参数本身不触发适配。
+- 新版依赖在独立 Python 3.12 环境中通过依赖检查和 353 项单元测试。使用真实 CLI 和本地模拟模型接口验证了两个基座的启动、流式回复、用量事件、重启续聊和旧版会话恢复，另验证了 DSH 自定义 OpenAI 兼容路由。未验证真实模型触发的工具调用、审批和用户提问。
+- 后续复查点：Codex 新增 `client_turn_id` 和 `thread/sample/textDelta`，当前未依赖已移除的 `WebSearchProvider`。DSH 新增可选 `time_zone` 和恢复参数 `permission_mode`；省略后者会保留历史会话权限。若发现恢复后的实际权限与请求档位不符，优先复现并修正该路径。
+
 ## 1.1.7 (2026-12-17)
 
 ### 修复
