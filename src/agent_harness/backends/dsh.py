@@ -961,11 +961,28 @@ class DshRuntime:
                 (plugin_path, _render_stream_bridge_plugin()),
                 (patch_path, _render_stream_bridge_patch()),
             ):
-                if not path.exists() or path.read_text("utf-8") != text:
-                    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+                try:
+                    if path.exists() and path.read_text("utf-8") == text:
+                        continue
+                except UnicodeError:
+                    # 旧文件损坏（非 UTF-8）不是 OSError：按内容不一致处理并重写，
+                    # 不能让它打断启动流程。
+                    pass
+                # 临时文件名必须唯一：同进程多线程并发启动时只用 pid 会共用同一
+                # 临时文件，先完成者的 os.replace 会让后者失败并静默降级非流式。
+                tmp = path.with_name(
+                    f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+                )
+                try:
                     tmp.write_text(text, "utf-8")
                     os.replace(tmp, path)
-        except OSError as exc:
+                finally:
+                    if tmp.exists():
+                        try:
+                            tmp.unlink()
+                        except OSError:
+                            pass
+        except (OSError, UnicodeError) as exc:
             self.log.error("写入 dsh 流式桥接插件失败（%s/patches）：%s", cfg["dsh_home"], exc)
             return None
         return str(patch_path)
@@ -1565,9 +1582,9 @@ class DshSession:
         # skills 的「不支持」提示由 ask 内部统一处理，这里不再重复调用
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         loop = asyncio.get_running_loop()
-        # 跨事件共用：记录当前 step 是否已输出过流式正文，供 _map_events 在
-        # 完整 assistant/message 到达时跳过重复文本（每次 stream 独立一份）
-        map_state: dict[str, bool] = {"streamed_text": False}
+        # 跨事件共用：按 (turn, step) + attemptId 累计已流式文本，供 _map_events
+        # 在完整 assistant/message 到达时只补缺失尾巴（每次 stream 独立一份）
+        map_state: dict[str, Any] = {"streamed_text": False}
 
         def _forward(event: dict[str, Any]) -> None:
             # worker 线程 → 事件循环的唯一安全入口
@@ -2124,7 +2141,31 @@ def _session_event_forwarder(
     return _handle
 
 
-def _map_events(event: Any, state: dict[str, bool] | None = None) -> list[dict[str, Any]]:
+def _step_key_of(data: Any) -> tuple[int, int] | None:
+    """从事件 data 取 (turn, step)；缺失或类型不对返回 None（无标识的旧事件流）。"""
+    if not isinstance(data, dict):
+        return None
+    turn = data.get("turn")
+    step = data.get("step")
+    if (
+        isinstance(turn, int)
+        and not isinstance(turn, bool)
+        and isinstance(step, int)
+        and not isinstance(step, bool)
+    ):
+        return (turn, step)
+    return None
+
+
+def _reset_stream_step(state: dict[str, Any], *, done: bool = False) -> None:
+    """清掉当前 step 的流式累计（只影响后续去重，已 yield 的增量不会回收）。"""
+    state["streamed_text"] = False
+    state["_text"] = ""
+    state["_attempt"] = ""
+    state["_done"] = done
+
+
+def _map_events(event: Any, state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """dsh 会话事件 → 工作台事件（`delta` / `tool`）；不展示的内容返回空列表。
 
     两类正文来源：
@@ -2132,9 +2173,16 @@ def _map_events(event: Any, state: dict[str, bool] | None = None) -> list[dict[s
       `agent/assistant-stream` 文本增量转成的通知，逐片映射为 `delta`
       （真正的 token 级流式）；
     - `assistant/message`：step 结束时落库的完整消息，`content` 按原顺序展开
-      （保证「先说一句 → 再调工具」前后不错乱）。若该 step 已收到流式增量
-      （`state["streamed_text"]`），正文不再重复下发，只取 `tool-call` 生成
-      工具事件；桥接插件缺失时保持旧行为（整段文本一次性 `delta`）。
+      （保证「先说一句 → 再调工具」前后不错乱）。桥接插件缺失时保持旧行为
+      （整段文本一次性 `delta`）。
+
+    去重按 (turn, step) + attemptId 维护累计文本（`state`），不用单个布尔：
+    - 同一 step 收到过多片增量：完整消息与已流式文本做**前缀核对**，只补发
+      缺失的尾巴（某片丢失也不缺字）；文本一致则整段跳过；
+    - 该 step 已按完整消息结算后迟到的增量直接丢弃，避免重复；
+    - 进入新 step 或同 step 换 attempt（上游重试）时清空累计，避免旧 step 的
+      残留抑制新 step 的正文，或把两次尝试的文本拼在一起；
+    - `state=None` 时为无状态旧行为（只映射、不去重）。
 
     `reasoning`（思考）刻意跳过：量大、对使用者价值低，铺出来会把真正的进展
     淹没（真要看，会话事件流里查得到）。
@@ -2148,36 +2196,81 @@ def _map_events(event: Any, state: dict[str, bool] | None = None) -> list[dict[s
         if not text:
             return []
         if state is not None:
+            key = _step_key_of(data)
+            cur_key = state.get("_step_key")
+            if key is not None and key != cur_key:
+                # 新 step：无论上一步有没有结算，累计都不能带过来
+                _reset_stream_step(state)
+                state["_step_key"] = key
+            elif key is None and state.get("_done"):
+                # 无 turn/step 标识的旧流：assistant/message 之后视为新的一段
+                _reset_stream_step(state)
+                state["_step_key"] = None
+            if key is not None and state.get("_done"):
+                # 该 step 已按完整消息结算后迟到/乱序的增量：丢弃，避免正文重复
+                return []
+            attempt = str(data.get("attemptId") or "")
+            if attempt:
+                prev_attempt = str(state.get("_attempt") or "")
+                if prev_attempt and prev_attempt != attempt:
+                    # 同一 step 内上游重试（新 attempt）：累计从头开始
+                    state["_text"] = ""
+                    state["streamed_text"] = False
+                state["_attempt"] = attempt
+            state["_text"] = str(state.get("_text") or "") + text
             state["streamed_text"] = True
         return [{"type": "delta", "text": text}]
     if event_type != "assistant/message":
         return []
-    streamed = bool(state.get("streamed_text")) if state is not None else False
     data = event.get("data")
     message = data.get("message") if isinstance(data, dict) else None
     content = message.get("content") if isinstance(message, dict) else None
+    streamed = ""
+    if state is not None:
+        key = _step_key_of(data)
+        if key is not None:
+            cur_key = state.get("_step_key")
+            if cur_key is not None and cur_key != key:
+                # 这个 step 没有收到过增量：清掉上一步残留，避免误抑制正文
+                _reset_stream_step(state)
+            state["_step_key"] = key
+        streamed = str(state.get("_text") or "")
+        state["_text"] = ""
+        state["streamed_text"] = False
+        state["_done"] = True
     if not isinstance(content, list):
-        if state is not None:
-            state["streamed_text"] = False
         return []
 
+    # 完整消息里所有 text 块拼起来与已流式文本核对：只补未流出的尾巴
+    full_text = "".join(
+        str(block.get("text") or "")
+        for block in content
+        if isinstance(block, dict) and block.get("type") == "text"
+    )
+    pending_text = ""
+    if full_text and full_text != streamed:
+        if not streamed:
+            pending_text = full_text
+        elif full_text.startswith(streamed):
+            pending_text = full_text[len(streamed):]
+        # 其他不一致（例如上游重试导致流式文本里混了两次尝试）：已展示过正文就
+        # 不再重发整段，宁缺不重。
     chunks: list[dict[str, Any]] = []
     for block in content:
         if not isinstance(block, dict):
             continue
         block_type = block.get("type")
         if block_type == "text":
-            if streamed:
-                continue
-            text = str(block.get("text") or "")
-            if text:
-                chunks.append({"type": "delta", "text": text})
+            # 在首个非空 text 块的位置输出补齐文本，保持与工具事件的原有先后顺序
+            if pending_text and str(block.get("text") or ""):
+                chunks.append({"type": "delta", "text": pending_text})
+                pending_text = ""
         elif block_type == "tool-call":
             summary = _tool_summary(block)
             if summary:
                 chunks.append({"type": "tool", "text": summary})
-    if state is not None:
-        state["streamed_text"] = False
+    if pending_text:
+        chunks.append({"type": "delta", "text": pending_text})
     return chunks
 
 
