@@ -1,18 +1,45 @@
 ---
 type: architecture
-title: 会话编排层：RuntimePool、ConversationRunner、TurnJournal 与 StepRunner
-description: agent-harness 执行编排层的职责与不变量——按 (owner, session key) 池化运行时的 RuntimePool（串行/并行、容量淘汰、config_fp 重建、崩溃判 stale、空闲回收）、多轮编排的 ConversationRunner（done 顺序、终态策略 TerminalPolicy 统一收口、取消、阶段化失败）、有界回放的 TurnJournal、工作流/容器执行器共用的单步内核 StepRunner，以及两个 Runner 共用的终态真相源 TerminalPolicy/TerminalStream。
-tags: [orchestration, runtime-pool, conversation-runner, turn-journal, step-runner, terminal-policy, serialization, observability]
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+title: 会话编排层：RuntimePool、ConversationRunner、TurnJournal、StepRunner、TerminalPolicy 与 TextAccumulator
+description: agent-harness 执行编排层的职责与不变量——按 (owner, session key) 池化运行时的 RuntimePool（串行/并行、容量淘汰、config_fp 重建、崩溃判 stale、空闲回收）、多轮编排的 ConversationRunner（done 顺序、终态策略 TerminalPolicy 统一收口、用户输入桥、取消、阶段化失败、孤儿事件泵）、有界回放的 TurnJournal、工作流/容器执行器共用的单步内核 StepRunner、两个 Runner 共用的终态真相源 TerminalPolicy/TerminalStream，以及三处聊天消费方共用的正文累计组件 TextAccumulator（按 1.2.2 口径描述 replace("") 移除空分段语义）。
+tags: [orchestration, runtime-pool, conversation-runner, turn-journal, step-runner, terminal-policy, text-accumulator, serialization, observability]
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.10.0
+    at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
+    resource: repo://CHANGELOG.md
+  - id: openwiki-source-730afcb9bc96c9407cbf00aa
+    resource: repo://src/agent_harness/__init__.py
+  - id: openwiki-source-2904bfc9c70da9bde8dd1b71
+    resource: repo://src/agent_harness/backends/dsh_stream_state.py
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-771bca798630166790e4078d
+    resource: repo://src/agent_harness/events.py
+  - id: openwiki-source-90cc13fbc66c2f4d3c13d9df
+    resource: repo://src/agent_harness/journal.py
+  - id: openwiki-source-43631466fcf0a29673d5d805
+    resource: repo://src/agent_harness/steps.py
+  - id: openwiki-source-e905527871d40f0e8ebdd80a
+    resource: repo://src/agent_harness/terminal.py
+  - id: openwiki-source-9ba30a503c477985ae7351a4
+    resource: repo://src/agent_harness/text_accumulator.py
+  - id: openwiki-source-04fe3fbc9f2ccd0be850c11a
+    resource: repo://tests/test_text_accumulator.py
 ---
 
-# 会话编排层：RuntimePool、ConversationRunner、TurnJournal 与 StepRunner
+# 会话编排层：RuntimePool、ConversationRunner、TurnJournal、StepRunner、TerminalPolicy 与 TextAccumulator
 
 本页覆盖 `agent-harness` 的**执行编排层**（位于契约/注册表核心层之上、基座适配层之上，
-仍只依赖 stdlib，见[架构总览](overview.md)）。四个组件共同回答同一个问题：
+仍只依赖 stdlib，见[架构总览](overview.md)）。「改什么 → 读哪页」的任务路由地图
+见[快速上手](../quickstart.md)。核心组件共同回答同一个问题：
 一个用户会话的一轮执行，如何拿到运行时、如何跑完、事件如何留存、失败如何表达。
-0.9.0 起，两个 Runner 的终态规则进一步收进共享的 `terminal.TerminalPolicy`（唯一
-终态真相源），本页按当前源码口径描述。
+0.9.0 起，两个 Runner 的终态规则收进共享的 `terminal.TerminalPolicy`（唯一终态真相源）；
+1.2.1 起，聊天正文的累计规则收进共享的 `text_accumulator.TextAccumulator`，本页按当前
+源码口径（1.2.2）描述——`replace("")` 语义已从「清空分段」改为「移除空分段、
+后续同 key 增量重新起段」。
 
 | 组件 | 文件 | 职责一句话 |
 | --- | --- | --- |
@@ -20,7 +47,8 @@ generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 | `ConversationRunner` | [conversation.py](../../src/agent_harness/conversation.py) | 多轮对话的统一编排：租约 → resume → 上下文交接 → 技能 → 事件流 → checkpoint → 终态顺序 |
 | `TurnJournal` | [journal.py](../../src/agent_harness/journal.py) | 有界内存轮次日志（200 轮 / 每轮 2000 事件），供断线重连回放与监控 |
 | `StepRunner` | [steps.py](../../src/agent_harness/steps.py) | 单步执行内核：Django 工作流用 `run()`，容器执行器用 `run_chat()` |
-| `TerminalPolicy` / `TerminalStream` | [terminal.py](../../src/agent_harness/terminal.py) | 0.9.0 新增：两个 Runner 共用的终态策略（首个终态生效、一致异常、限时 drain、显式关闭） |
+| `TerminalPolicy` / `TerminalStream` | [terminal.py](../../src/agent_harness/terminal.py) | 两个 Runner 共用的终态策略（首个终态生效、一致异常、限时 drain、显式关闭） |
+| `TextAccumulator` | [text_accumulator.py](../../src/agent_harness/text_accumulator.py) | 1.2.1 新增、1.2.2 统一空分段清空语义：按 `(turn, step)` 分段累计正文的唯一实现，ConversationRunner / StepRunner / Django 聊天视图三处共用 |
 
 ## 池化粒度为什么是 (owner, session key) 而不是用户
 
@@ -64,6 +92,9 @@ dsh 侧并发启动共享 `DSH_HOME` 的竞态已在 `backends.dsh` 用「按 ho
 - **空闲回收与显式失效**：`release_idle()` 关闭超过 `idle_timeout`（默认 1800s）未活动的
   空闲槽位（跳过 busy）；`invalidate(owner, key=None)` 对空闲槽位立即摘除关闭、对在跑的
   标 stale 释放时回收；`touch()` 刷新活跃时间推迟回收；`close_all()` 后池不可再用。
+
+<!-- openwiki: broken internal link [../workflows/pool-scheduling.md] file "../workflows/pool-scheduling.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+池调度的端到端流程与调度参数细节见[池调度](../workflows/pool-scheduling.md)。
 
 ### 一轮租约的生命周期（含 stale / 重建分支）
 
@@ -113,15 +144,18 @@ busy 等待，以及释放时按异常类型决定回收还是复用。
 
 ## ConversationRunner：多轮编排
 
-`ConversationRunner`（[conversation.py](../../src/agent_harness/conversation.py)，约 930 行）
+`ConversationRunner`（[conversation.py](../../src/agent_harness/conversation.py)，约 1300 行）
 把 0.6.x 时本地聊天（Django）与容器聊天（executor_server）各自复制的生命周期收进包内单一
 实现，业务层只做「参数来源 + 传输」。入口是 `runner.stream(...)` 异步迭代器，输入为结构化的
-`TurnRequest`（`prompt` 是用户原文、`history` 独立参数、可选 `task_context` / `skills` /
-`turn_id`），包内自己拼提示词——不再靠「用户提示词里是否含某段中文标记」猜有没有历史回放。
+`TurnRequest`（字段：`prompt` 用户原文、`history` 独立的历史回放、`skills`、`timeout`、
+可选 `task_context` / `turn_id` / `allow_user_input`），包内自己拼提示词——不再靠
+「用户提示词里是否含某段中文标记」猜有没有历史回放。
 
-一轮编排的固定顺序：租约（`_acquire_session`）→ `resume_detailed` → 技能注入 →
-提示词拼装（`_compose_prompt`：任务上下文 → 历史回放 / 滚动摘要）→ 事件流（`iter_session_events`
-strict + `TerminalPolicy` 定案）→ 成功终态扣住、落盘 checkpoint → `session.checkpointed` →
+一轮编排的固定顺序：租约（`_acquire_session`，可与取消信号竞速）→ 用户输入桥绑定
+（仅 `allow_user_input` 且拿到独占租约后）→ `resume_detailed` → 技能注入 →
+提示词拼装（`_compose_prompt`：任务上下文 → 历史回放 / 滚动摘要）→ 事件流
+（`iter_session_events` strict，取数经 `_TurnEventPump` 合并 SDK 事件流与用户输入队列，
+`TerminalPolicy` 定案）→ 成功终态扣住、落盘 checkpoint → `session.checkpointed` →
 `turn.completed`；失败 / 取消终态先记账交付，再由 `policy.resolve()` drain 收口抛异常。
 
 ### 事件顺序与 done 语义
@@ -164,11 +198,11 @@ steps 结果提取），改一处另一处就漏，产生过三类真实故障�
    `aclose()` 上游流（放在 `finally`，外部任务在 drain 期间取消也保证关闭），不依赖
    GC 时机；外部任务取消（`asyncio.CancelledError`）直接抛出，不被吞掉。
 
-`ConversationRunner` 因为需要「取下一事件的同时监听取消信号」（`_next_cancellable`
-并发竞速 `__anext__` 与 `cancel_event.wait()`，取消优先并抛内部 `_UserCancelled`），
-不能直接用封装好的 `TerminalStream`，而是自己持有 `TerminalPolicy` 控制取数节奏；
-`StepRunner` 这类简单消费方则用即用封装 `TerminalStream`（`async with` 只产出首个终态
-及其之前的事件，退出上下文时完成 drain + 一致异常 + 显式关闭）。
+`ConversationRunner` 因为需要「取下一事件的同时监听取消信号与用户输入队列」（取数走
+`_TurnEventPump`，并发竞速 SDK 事件流、`cancel_event.wait()` 与用户输入桥，取消优先并抛
+内部 `_UserCancelled`），不能直接用封装好的 `TerminalStream`，而是自己持有 `TerminalPolicy`
+控制取数节奏；`StepRunner` 这类简单消费方则用即用封装 `TerminalStream`（`async with` 只产出
+首个终态及其之前的事件，退出上下文时完成 drain + 一致异常 + 显式关闭）。
 
 ### 一轮事件流与终态时序
 
@@ -177,14 +211,18 @@ sequenceDiagram
     autonumber
     participant C as 调用方
     participant R as ConversationRunner
+    participant P as _TurnEventPump
     participant TP as TerminalPolicy
     participant S as 基座事件流
     participant J as TurnJournal
 
     C->>R: stream(TurnRequest)
     R->>J: start(turn_id)
-    R->>S: iter_session_events 取下一事件
-    loop 直到首个终态
+    loop 每取一个事件
+        R->>P: next()
+        P->>S: 竞速取数（合并用户输入队列与取消信号）
+        S-->>P: 事件（或取消）
+        P-->>R: ("raw", event)
         R->>TP: accept(event)
         TP-->>R: True 接受
         R->>J: append（改写 turn_id 与连续序号）
@@ -195,7 +233,7 @@ sequenceDiagram
         R->>TP: resolve(stream) 限时 drain
         TP-->>R: 与终态一致的异常
         R-->>C: raise（原始异常或终态一致异常）
-    else 终态是 turn.completed（扣住）
+    else 终态是 turn.completed（扣住，不分配序号）
         R->>R: 落盘 checkpoint（期间不接受取消）
         alt checkpoint 失败
             R-->>C: 补发 turn.failed（phase=checkpoint）后原样抛出
@@ -206,22 +244,57 @@ sequenceDiagram
             R-->>C: yield turn.completed
         end
     end
+    R->>P: aclose（关闭限时，超时登记孤儿任务）
     R->>S: 显式 aclose 上游流
 ```
 
-图注：成功路径上 `session.checkpointed` → `turn.completed` 的先后关系，失败/取消路径
-上「先记账、再 drain、异常类型与终态一致」的收口，以及返回前对上游流的显式关闭。
+图注：事件从泵（`_TurnEventPump`）竞速取数、经 `TerminalPolicy.accept` 定案；
+成功路径先落盘 checkpoint，成功后才依次交出 `session.checkpointed` 与
+`turn.completed`（顺序保证：生成完成 ≠ 会话已保存）；失败/取消路径上「先记账、
+再 drain、异常类型与终态一致」收口；返回前对泵与上游流显式限时关闭。
 
 ### 取消
 
 `runner.cancel(turn_id, owner=..., key=...)` 线程安全地请求中止活跃轮次（跨事件循环时经
 `loop.call_soon_threadsafe`）。取消不是直接中断迭代，而是一个**信号 + 竞速取数**机制：
-每轮持有一个 `cancel_event`，事件流阶段用 `_next_cancellable` 并发竞速
-`stream_iter.__anext__()` 与 `cancel_event.wait()`——取消事件先置位则取消取数任务并抛内部
-信号异常 `_UserCancelled`，由 `stream` 捕获后补发带 `phase` 的 `turn.cancelled` 事件、
-记账，再抛 `HarnessCancelledError`。排队等租约阶段同样可取消：`_acquire_session` 同时监听
-取消事件，且负责回收可能已拿到的租约（调 `cm.__aexit__` 释放槽位，取消排队者不影响
-已持有租约的轮次）。成功终态收到后先 `detach_active()` 再落盘，checkpoint 期间不再接受取消。
+每轮持有一个 `cancel_event`，事件流阶段由 `_TurnEventPump` 并发竞速 SDK 事件流、
+`cancel_event.wait()` 与用户输入桥——取消事件先置位则中止本轮输入桥（先于事件流收尾，
+避免与阻塞在审批 handler 的 SDK 线程形成循环等待）、关闭泵任务并抛内部信号异常
+`_UserCancelled`，由 `stream` 捕获后补发带 `phase` 的 `turn.cancelled` 事件、记账，再抛
+`HarnessCancelledError`。接受取消时 `cancel()` 立即 `bridge.abort()`（1.1.3）：取消返回后
+任何迟到回答都会被 `answer_user_input` / `bridge.answer` 拒绝，SDK 侧阻塞线程同步唤醒。
+排队等租约阶段同样可取消：`_acquire_session` 同时监听取消事件，且负责回收可能已拿到的
+租约（调 `cm.__aexit__` 释放槽位，取消排队者不影响已持有租约的轮次）。成功终态收到后先
+`detach_active()` 再落盘，checkpoint 期间不再接受取消。
+
+### 用户输入桥（1.1.0+）
+
+`TurnRequest.allow_user_input=True`（默认 False，**无人值守任务必须保持 False**，否则遇到
+提问会被无限期挂起直到取消）时，本轮可在事件流中途向用户提问 / 申请权限：
+
+- **桥的生命周期**：Runner 拿到会话独占租约后才创建本轮 `UserInputBridge` 并绑定到
+  `SessionManager` 持有的会话级 `UserInputRouter`（1.1.2：Router 与运行时槽位同生命周期，
+  每轮只替换桥；绑定点放在拿到租约之后是 1.1.1 修复——排队轮次若在排队阶段绑桥会抢走
+  正在执行轮次的审批请求，造成互相干等）。`resume_detailed` 显式传 Router 或显式传
+  `None`（交互模式开→关切换时基座需要收到「关闭」信号）。
+- **事件面**：提问 / 审批经泵合并进事件流（`user.input.request` / `user.input.resolved`
+  事件）；调用方经线程安全的 `runner.answer_user_input(turn_id, request_id, ...)` 提交回答，
+  轮次已结束 / 归属不符 / 已取消 / 已回答过一律返回 False。
+- **收尾**：取消 / 结束 / 异常路径都调 `release_ui()`（先 `abort()` 唤醒 SDK 线程，再注销
+  桥）；清理块里先中止桥再关泵 / 关流，保证阻塞线程不会卡住收尾。
+
+### 孤儿事件泵与关闭限时
+
+`_TurnEventPump.aclose()` 与 `TerminalPolicy.close()` 都不用「timeout 包 await」——若 SDK
+任务持续吞掉 `CancelledError`，`await task` 永远不返回，超时形同虚设；改用
+`asyncio.wait(timeout=...)` 只限制等待方（`DEFAULT_CLOSE_TIMEOUT=5.0` 秒）。关闭超时未收尾
+的泵任务登记为**孤儿任务**（保留引用 + done 回调收尾，避免异常未检索告警），并把本轮
+对应运行时判废：`stream` 的清理块在 `policy.close_failed` 或 `pump.close_failed` 或关会话
+超时时调 `pool.invalidate(owner, key)` 淘汰该槽位，避免下一次会话复用可能已损坏的 SDK
+状态。模块级 `orphan_pump_stats()`（从包根导出）给出孤儿任务可观测快照
+（`orphan_tasks_current / total / recovered`、`pump_close_timeouts` 与明细 `items`），
+`ConversationRunner.stats()` 以 `orphan_pump` 字段透出。对应守护测试：
+`tests/test_user_input.py::test_orphan_task_metrics`。
 
 轮次 ID 防重：调用方给的 `turn_id` 若在活跃表或 Journal 中已存在，直接抛新增的
 `DuplicateTurnError`（`kind="duplicate"`，见 [errors.py](../../src/agent_harness/errors.py)；
@@ -241,6 +314,45 @@ checkpoint）的异常也会被补发成统一终态事件，原始异常原样�
 提前关闭（`GeneratorExit`，记 `interrupted`）、外部取消（只记账不 yield）、后续异常都
 不得再改写终态——保证 `stats()` 的轮次计数守恒（见下文可观测性）。
 
+### 正文累计：TextAccumulator 共用组件（1.2.2 口径）
+
+聊天（`ConversationRunner`）、单步工作流（`StepRunner`）、Django 聊天视图三处此前各自复制
+「`text.delta` 追加、`text.replace` 整段替换」逻辑，重试/丢片/重复事件下口径容易漂移
+（如 `HelHello` 重复、多 step 互踩）。[text_accumulator.py](../../src/agent_harness/text_accumulator.py)
+提供唯一实现：
+
+- **按 `(turn, step)` 分段**：`text_key_of` 从事件 `data`/payload 取整型 `(turn, step)` 作
+  分段键（缺失返回 None，归入无标识分段）；同一 key 的多次 `text.delta` 追加合并，
+  `text.replace` 只覆盖对应分段，不影响其它分段；分段顺序按首次出现位置保留，
+  最终正文 = 各分段按该顺序拼接（`text()` / `segments()` 可直接落库回放）。
+- **`replace("")` 语义（1.2.2 统一）**：`text` 为空表示重试清空——把该分段**整体移除**
+  （不再留空段占位），后续同 key 的增量按新的时间顺序**重新起段**；作用于不存在的
+  分段是空操作。前后台聊天气泡的 `applyTextReplace("")` 同步改为同一语义（1.2.2），
+  保证分段清空/迁移后拼接顺序仍正确。守护测试：
+  `tests/test_text_accumulator.py::test_replace_empty_drops_segment_and_reorders`。
+- **无标识分段与上游影子分段的关系**：无 `turn/step` 的内容全部落到同一个 `None`
+  分段（前端对应 `__plain__`）；需要多个独立分段的流必须携带 `turn/step`。上游
+  `DshStreamReconciler`（[backends/dsh_stream_state.py](../../src/agent_harness/backends/dsh_stream_state.py)）
+  在无标识分段内部维护有序**影子分段**（已认领 step / 无标识完整消息各占一段），
+  任一影子分段变化时向无标识分段发「合并后的完整正文」`text_replace`，不留下空段
+  占位、也不制造额外键顺序问题。配合 `replace("")` 的移除语义，无标识分段被上游
+  迁移清空后，新无标识内容会排在已迁出的 `(turn, step)` 分段之后，所有消费端
+  （TextAccumulator / 前端 / 简易按 key 拼接器）拼接顺序一致。边界（1.2.3 记录）：
+  带标识与无标识分段交替出现时消费端可能得到错序拼接，属旧流单键语义的固有边界，
+  正常 DSH 事件都带 `turn/step`，不会触发。
+- **三种输入**：`apply()` 同时识别 `AgentEvent`、统一事件 wire dict
+  （`{"type": "text.delta", "data": {...}}`）与 legacy 流式块（`delta` / `text_replace`）。
+- **字数口径**：`received_chars` = 实际收到的增量字符数（含重试后被撤回的旧尝试，流量
+  口径）；`content_chars` = 最终有效正文字符数（= `len(text())`）。
+
+`ConversationRunner` 用它累计本轮正文：终态 `turn.completed` 不带正文时以累计文本兜底回复，
+`session.checkpointed` 与 Journal `result` 同时给出 `received_chars` 与 `content_chars`
+（`chars` 保持旧口径 = 实际收到增量）。`StepRunner` 用它保证 `StepOutcome.content` 与模型
+最终文本一致（`text_chars` / `content_chars` 均为有效正文口径，`received_chars` 另给）。
+对应守护测试：`tests/test_text_accumulator.py`、`tests/test_conversation.py::test_text_replace_recorded_and_used_for_fallback_reply`、
+`tests/test_steps.py::test_run_chat_applies_text_replace_per_step`、
+`tests/test_fault_matrix.py::test_delta_only_response_saved_to_checkpoint`。
+
 ### 上下文交接
 
 新建会话（换基座 / 换模型 / home 丢失，由 `resume_detailed` 判定，见
@@ -258,8 +370,10 @@ SDK 按技能路径归名产生的根目录名噪音（如 `.skills`）会在上
 
 `TurnJournal` 在 Runner 旁保存最近若干轮的**统一事件协议**事件（不落盘、线程安全），
 支撑 `GET /v1/chat/turns/{turn_id}/events?afterSeq=4` 式的断线重连
-<!-- openwiki: broken internal link [../concepts/session-state.md] file "../concepts/session-state.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-（恢复流程见[会话状态](../concepts/session-state.md)）。
+（`ConversationRunner.turn_events(turn_id, after_seq=...)` 即透传到 `journal.get`；
+一轮对话的完整编排流程见[会话轮次](../workflows/conversation-turn.md)，
+<!-- openwiki: broken internal link [../workflows/turn-replay-and-cancel.md] file "../workflows/turn-replay-and-cancel.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+断线重放与取消闭环见[轮次重放与取消](../workflows/turn-replay-and-cancel.md)）。
 
 - **有界**：默认 `DEFAULT_MAX_TURNS=200` 轮、`DEFAULT_MAX_EVENTS_PER_TURN=2000` 事件。
   单轮事件超限丢最旧、保留尾部最新上下文并标 `truncated`；轮数超限**只淘汰已结束的
@@ -293,19 +407,24 @@ Codex 执行器、容器 DSH 执行器三处各自消费事件。`StepRunner` �
 - **`StepRunner.run_chat(chat, request, ...)`**：面向**已经建好会话**的调用方（容器
   Codex/DSH 执行器），直接消费该 chat 的一轮事件。
 
-模块约 190 行。两者统一走 `iter_session_events`（strict 终态契约：只有 `turn.completed`
+模块约 207 行。两者统一走 `iter_session_events`（strict 终态契约：只有 `turn.completed`
 算成功）消费事件；`run_chat` 用 `TerminalStream` 封装（`async with` 只产出首个终态及其
 之前的事件，退出上下文时完成 drain + 一致异常 + 显式关闭），终态规则由 `TerminalPolicy`
 统一保证（0.9.0）：首个终态生效，其后事件一律拒收；失败 / 取消终态一定抛异常而**不会**
 返回 outcome（修复「失败后补发 completed 被当成成功」），异常类型与首个终态一致；缺失
 终态抛 `HarnessIncompleteTurnError`；返回前显式关闭上游流，不依赖 GC 时机，也不吞异常。
+正文经 `TextAccumulator` 按 `(turn, step)` 分段累计（见上文共用组件一节），
+`text.replace` 逐 step 替换保证重试/丢片后 `StepOutcome.content` 与模型最终文本一致。
 与 Runner 不同的是技能与任务上下文策略更宽容：`apply_skills` /
 `enforce_skill_selection` 失败只告警继续执行；`task_context` 渲染后前置拼进 prompt；
 `stream_skills` 显式给出时才透传给基座。`_emit` 事件回调的失败只告警，不中断执行。
+<!-- openwiki: broken internal link [../workflows/step-execution.md] file "../workflows/step-execution.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+两个入口与结果归集的完整流程见[步骤执行](../workflows/step-execution.md)。
 
 对应守护测试：`tests/test_steps.py::test_run_chat_propagates_terminal_errors`（终态错误
-原样上抛）、`test_run_chat_ignores_events_after_completed`、`test_step_runner_run_uses_scope`，
-以及 0.9.0 新增的 `test_step_failed_then_completed_raises`、`test_step_cancelled_then_completed_raises`、
+原样上抛）、`test_run_chat_ignores_events_after_completed`、`test_step_runner_run_uses_scope`、
+`test_run_chat_applies_text_replace_per_step`（逐 step 替换）、
+`test_step_failed_then_completed_raises`、`test_step_cancelled_then_completed_raises`、
 `test_step_failed_then_blocking_fails_fast`（宽限超时快速失败）、`test_step_closes_stream_before_return`。
 
 ## 可观测性：pool.stats() 与 runner.stats()
@@ -320,8 +439,9 @@ Codex 执行器、容器 DSH 执行器三处各自消费事件。`StepRunner` �
   `idle_releases`、`unhealthy`、`stale_releases`。`include_owners=False` 供健康接口等
   非授权上下文使用。
 - **`ConversationRunner.stats()`**：汇总对话指标、池快照（不含 owner 明细）与 Journal 指标，
-  外加 `turns_running` 与活跃轮次明细。对话指标含恢复成功率（`resume_rate` 与
-  `resume_reasons`）、首 token 耗时（avg/max）、整轮耗时、上下文交接注入计数、
+  外加 `turns_running`、活跃轮次明细与 `orphan_pump`（孤儿事件泵快照，见上文）。对话指标
+  含恢复成功率（`resume_rate` 与 `resume_reasons`）、首 token 耗时（avg/max）、整轮耗时、
+  上下文交接注入计数（`handoff_injected` / `history_injected` / `task_context_injected`）、
   `checkpoint_failures`、`skill_apply_failures`。
 
 **轮次计数守恒**（0.8.4）：`turns_started == turns_completed + turns_failed +
@@ -343,3 +463,7 @@ turns_cancelled + turns_interrupted + turns_running`。这是 `terminal_recorded
 | 终态策略：首个终态生效、一致异常与异常链、缺失终态、drain 超时兜底、显式关闭与外部取消 | `tests/test_terminal.py` |
 | 终态策略接入回归（0.9.0）：先 failed 后 cancelled / 先 cancelled 后 failed 时异常与 Journal 一致、两 Runner 共用规则 | `tests/test_fault_matrix.py` |
 | 轮次 ID 防重（重复 turn_id 拒绝）、完成后补发 delta/重复终态忽略、终态指标恰好一次 | `tests/test_fault_matrix.py` |
+| 用户输入：回答解阻塞与事件产出、取消与迟到回答竞态、排队轮次不抢桥、Router 会话级复用、交互开关联动 | `tests/test_user_input.py` |
+| 孤儿事件泵指标（关闭超时登记、回收计数） | `tests/test_user_input.py::test_orphan_task_metrics` |
+| 正文累计：`(turn, step)` 分段追加与替换、`replace("")` 移除空分段并重排、wire/legacy 输入、无标识分段顺序 | `tests/test_text_accumulator.py` |
+| 正文兜底与落库：delta 兜底回复入 checkpoint、text_replace 回放 | `tests/test_conversation.py`、`tests/test_steps.py`、`tests/test_fault_matrix.py` |

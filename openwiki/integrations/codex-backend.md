@@ -1,12 +1,14 @@
 ---
 type: integration
 title: 集成：codex 基座（backends/codex 与 codex/ 引擎包）
-description: codex 适配链路全解：backends/codex.py 的接入点配置注入（config_overrides/env、协议→wire_api 映射、沙盒/web_search 覆盖、MCP overrides、effort 归一、惰性 SDK import），codex/ 执行引擎包的 RPC 会话管理、事件流消费归一化与归档-恢复语义，以及 skills.py 逐轮技能收敛与 mcp.py 凭据边界。
+description: codex 适配链路全解：backends/codex.py 的接入点配置注入（config_overrides/env、协议→wire_api 映射、沙盒/web_search 覆盖、MCP overrides、effort 归一、惰性 SDK import），codex/ 执行引擎包的 RPC 会话管理、事件流消费归一化与归档-恢复语义，SDK 硬钉 0.179.0 的升级适配原则与复查点，以及 skills.py 逐轮技能收敛与 mcp.py 凭据边界。
 tags: [codex, integration, backend-adapter, mcp, session, sandbox, effort, skills, sdk-pinning]
 verified:
-  - by: openwiki/0.9.0
+  - by: openwiki/0.10.0
     at: 2026-12-16T16:17:32.625Z
 sources:
+  - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
+    resource: repo://CHANGELOG.md
   - id: openwiki-source-05ccef8d4cf1698187f20464
     resource: repo://pyproject.toml
   - id: openwiki-source-a255bd6ba6812a1aa2440a24
@@ -27,7 +29,11 @@ sources:
     resource: repo://src/agent_harness/session.py
   - id: openwiki-source-f65ca95c20c9a2ee4b472617
     resource: repo://tests/test_lazy_import.py
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+  - id: openwiki-source-e57c0cc30106f6c130e549d1
+    resource: repo://tests/test_public_api.py
+  - id: openwiki-source-a4705dd60ff1ea0de46fa087
+    resource: repo://tests/test_v040.py
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 集成：codex 基座（backends/codex 与 codex/ 引擎包）
@@ -43,13 +49,23 @@ codex 基座由两层组成，职责单向依赖：
 
 平台默认逐字保留（`src/agent_harness/__init__.py` 模块头声明）：**codex 默认 `Sandbox.full_access` + `sandbox_mode=danger-full-access`**——适配层构造 `CodexAgent` 时固定传 `_full_access_sandbox()`，`_config_overrides` 即使 `config=None` 也带上沙盒覆盖；`sandbox_level_to_codex()` 的 None/未知回退同样是 full_access。
 
-`pyproject.toml` 把 SDK 与二进制**逐字硬钉**（`codex` extra 与 `all` extra 同；当前钉 0.172.0）：
+`pyproject.toml` 把 SDK 与二进制**逐字硬钉**（`codex` extra 与 `all` extra 同；当前钉 0.179.0，CHANGELOG 1.1.8 起自 0.172.0 升级）：
 
 ```
-openai-codex==0.172.0
-openai-codex-cli-bin==0.172.0
+openai-codex==0.179.0
+openai-codex-cli-bin==0.179.0
 pydantic==2.13.5
 ```
+
+### 0.172.0 → 0.179.0 升级的适配结论（CHANGELOG 1.1.8）
+
+适配原则是**保留现有调用方式**：只有确认 SDK 变化影响现有对接时才调整适配代码，并为受影响路径补回归测试；上游新增可选字段或参数本身不触发适配。新版已在独立 Python 3.12 环境通过依赖检查与单元测试，并用真实 CLI + 本地模拟模型接口验证了两个基座的启动、流式回复、用量事件、重启续聊和旧版会话恢复（未验证真实模型触发的工具调用、审批和用户提问）。
+
+后续复查点（当前代码均未依赖，升级后若报错优先核对这三处）：
+
+- **`client_turn_id`**：新版 Codex SDK 新增的字段——全仓 `src/` 无引用，本基座的 turn 归一仍以 SDK 返回的 handle/thread 标识为准（`consumer.py`/`service.py` 均不感知它）；
+- **`thread/sample/textDelta`**：新版新增的通知类型——适配层只消费 `AgentMessageDeltaNotification` / `ItemCompletedNotification` / `ThreadTokenUsageUpdatedNotification` / `TurnCompletedNotification`（`service.py::_stream_iter` 的 isinstance 分支），未知通知类型天然跳过，不依赖也不消费 sample/textDelta；
+- **`WebSearchProvider` 已移除**：适配层源码中无任何引用（`grep` 全仓无命中）；web_search 的关闭走 `CODEX_WEB_SEARCH_OVERRIDE`（`-c web_search=disabled`）配置覆盖而非 SDK Provider API，所以移除不影响本链路。
 
 风险不止是版本漂移——适配器多处**依赖 SDK 内部结构**，升级时可能静默或显式失效：
 
@@ -120,8 +136,7 @@ config 顶层键：`provider_id` / `protocol` / `base_url` / `api_key` / `model`
 - **结构化输出**：`response_model`（Pydantic，v1/v2 均适配）与 `output_schema`（原生 JSON Schema，返回 dict/list）；前者同时给时优先。解析失败抛 `CodexStructuredOutputError` 并记 `status="parse_failed"`（与 turn 本身失败区分，避免「status=completed 却 error 非空」的自相矛盾记录）。JSON 提取容忍 markdown 代码块与前后缀噪声（整体解析 → 代码块 → 括号配对截取，括号扫描是字符串感知的），顶层对象或数组均可。
 - **turn 失败识别**：SDK 只在 `turn.status == failed` 时经 `_raise_for_failed_turn` 抛 `RuntimeError`，`_execute_turn` 单独识别并转成 `CodexCallError`（不刷整段堆栈）；`interrupted` 等非 completed 状态会正常返回结果，代码显式拦截、不当成功。错误信息提取依赖 `TurnError.codex_error_info` 的 RootModel 包装（必须经 `.root` 取内层联合成员，直接取 `.message` 永远是 None）。
 - **流式收尾纪律**：流式结果还原用 `final_response_from_items`——从攒下的 thread item 里倒序找 `phase=final_answer` 的 agent message，无显式标注则取最后一个未标注 phase 的；非 `completed` 状态（interrupted 等）不当成功返回；取消/提前 break 尽力 `interrupt()` 后台 turn 止损配额（取消流程中提交为独立后台任务防二次取消，`interrupt` 本身带 5s 短超时），但拿到 done 之后不再发多余 RPC；SDK 事件流显式 `aclose()`，不等 GC——它在自己的 finally 里 unregister turn 通知，拖到 GC 会让通知路由表一直挂着这一轮。
-<!-- openwiki: broken internal link [../concepts/session-state.md] file "../concepts/session-state.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- **会话 home 导出/导入**：`session_home_exists()` / `export_session()` / `import_session()` 围绕 `CODEX_HOME/sessions` + `archived_sessions` 提供快路径（就地引用，非 portable 返回空字节）与慢路径（打包迁移、跨机恢复），供上层 `SessionManager`（`agent_harness/session.py`）使用；跨基座的会话身份抽象（`SessionState` / `SessionStore`）见 [会话状态抽象](../concepts/session-state.md)。
+- **会话 home 导出/导入**：`session_home_exists()` / `export_session()` / `import_session()` 围绕 `CODEX_HOME/sessions` + `archived_sessions` 提供快路径（就地引用，非 portable 返回空字节）与慢路径（打包迁移、跨机恢复），供上层 `SessionManager`（`agent_harness/session.py`）使用；跨基座的会话身份模型见 `src/agent_harness/session_state.py`（`SessionState`）与 `src/agent_harness/session_store.py`（`SessionStore`），相关机制概述见 [架构总览](../architecture/overview.md)。
 
 ## 多轮会话：CodexSession 与归档-恢复语义
 
@@ -154,7 +169,7 @@ sequenceDiagram
 恢复语义的三条关键结论（`_resume_thread`，经探针实测）：
 
 1. **归档态不能直接 resume**，CLI 明确拒绝（`session xxx is archived. Run codex unarchive xxx first`）。先 `thread_unarchive` 再 `thread_resume` 即恢复，上下文完整保留（跨进程、多轮反复均验证）。实现刻意**不解析错误码**（-32600 是通用 invalid request，绑错误码/文案会随升级静默失效），直接 try → unarchive → 重试；unarchive 也失败时回抛**原始**异常，不被掩盖。
-2. **恢复模式下 sandbox / cwd / model / approval_mode 一律不生效，沿用原线程设置——这是刻意设计**。`__init__` 已把 None 解析成 agent 默认值（如 read_only），若透传给 thread_resume 会覆盖原线程的 workspace_write，返工时症状是「模型说写好了但文件不存在」，极难排查。
+2. **恢复模式下 sandbox / cwd / model 一律不生效，沿用原线程设置——这是刻意设计**。`__init__` 已把 None 解析成 agent 默认值（如 read_only），若透传给 thread_resume 会覆盖原线程的 workspace_write，返工时症状是「模型说写好了但文件不存在」，极难排查。**唯一例外是 approval_mode**：非交互恢复会显式把 `thread_resume` 的审批档位覆盖成本轮的默认值（旧版 SDK 不支持该参数时经 TypeError 回退沿用线程原设置）——否则线程上次以「用户审批」创建、这次改回非交互时，恢复出的线程仍沿用旧审批策略；交互模式（`allow_user_input=True`）则经 SDK 私有 wire 参数显式创建/恢复为「on-request + 用户审批人」。
 3. `session(skills=...)` 参数**收了但忽略**：codex 的技能能力是会话内的 `apply_skills()`，建会话阶段还没有 client 句柄；收到就忽略，避免上层为两个基座写两套调用顺序。
 
 `CodexSession` 还提供：`cancel()`（直接 `handle.interrupt()` 中断 CLI 侧在跑的 turn，与平台层「Redis 标志 + 租约」取消互补；只作用于当前 in-flight 轮，不设残留标记）；`last_record` 挂在 session 上而非 agent（agent 是单例，多会话并发会串号）；`stream()` 复用会话线程流式追问（刻意没有 model/sandbox/cwd 参数——线程创建时已固化）；`stream_events()` 把同一套流归一成统一事件协议 `AgentEvent`（双轨旁路，供业务逐步迁移）。
@@ -180,13 +195,20 @@ sequenceDiagram
 | 输出 | `history` / `result()` 取问答历史 | 块缓存 + 订阅者各自游标（`hub.stream()`），跑完再订阅也拿得到全量 |
 | token 指标 | 不精确统计 | done 块携带权威 usage |
 
-会话级参数（model/effort/sandbox/approval_mode/cwd/developer_instructions）在 `submit()` 时定下、两条路径都透传——流式路径漏传 sandbox 会让 `workspace_write` 静默退回默认，落盘任务变成「模型说写好了但文件不存在」。`_convs` 有 `max_conversations`（默认 500）上限，超限时 `_reap_oldest` 只回收 CLOSED 或空闲零排队的会话（含 reserve 预留，稳态不超上限），被回收的 conv_id 再 `send()`/`result()` 报「未知会话」。`ConversationResult.error` 优先回传**会话级**错误（`_session_loop` 里 session/线程建立失败时 history 为空，光看 turns 会误读成「正常但没输出」）。`close_all()` 先投 `_CLOSE` 哨兵、带兜底超时强取消卡住的执行器，防应用关闭永久挂起。
+会话级参数（model/effort/sandbox/approval_mode/cwd/developer_instructions）在 `submit()` 时定下、两条路径都透传——流式路径漏传 sandbox 会让 `workspace_write` 静默退回默认，落盘任务变成「模型说写好了但文件不存在」。`_convs` 有 `max_conversations`（默认 500）上限，超限时 `_reap_oldest` 只回收 CLOSED 或空闲零排队的会话（含 reserve 预留，稳态不超上限），被回收的 conv_id 再 `send()`/`result()` 报「未知会话」。`ConversationResult.session_error` 承载**会话级**失败原因（`_session_loop` 里 session/线程建立失败时 history 为空，光看 turns 会误读成「正常但没输出」）。`close_all()` 先投 `_CLOSE` 哨兵、带兜底超时强取消卡住的执行器，防应用关闭永久挂起。
+
+## 守护测试（现状口径）
+
+与本链路相关的测试引用（以当前仓库为准）：
+
+- [test_lazy_import.py](../../tests/test_lazy_import.py)：子进程隔离验证「`import agent_harness` 不拉 SDK、不要求 Django；无 SDK 环境下 `create_default_registry()` / 能力查询 / `resolve_backend()` 可用」，另有包身份检查防止测到别处副本。
+- [test_v040.py](../../tests/test_v040.py)：`TestIterSessionEvents` 守护 `stream_events` 原生优先 / 旧 `stream()` 回落；`TestSkillSelection` 守护逐轮收敛语义（未选中与系统技能默认关闭、`keep_system_skills`、`enabled` 字段缺失按开启、RPC 失败与切换失败降级、dsh 恒 `supported=False`）；`TestSessionSkillsTiming` 守护 `skills_at_session_start=False` 时 SessionManager 不向 codex 下发 `session(skills=...)`。
+- [test_public_api.py](../../tests/test_public_api.py)：公共 API 稳定性守卫——`AgentEvent` wire 往返无损、`EventType` wire 值稳定（`stream_events()` 归一目标的协议口径）、`HarnessError` 异常层级与 `kind` 不漂移。
 
 ## 关联页面
 
-<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [Capabilities](../concepts/capabilities.md)：codex 规格声明的能力（沙盒档位 per_turn、interrupt/steer、apply_skills、resume 等）
-- [Configuration](../concepts/configuration.md)：接入点配置 dict 的字段来源
-<!-- openwiki: broken internal link [../concepts/session-state.md] file "../concepts/session-state.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [会话状态抽象](../concepts/session-state.md)：SessionState / SessionStore 与 home 交接的跨基座抽象
+- [架构总览](../architecture/overview.md)：分层结构与惰性 SDK 加载规则（codex 适配层与引擎包在其中的位置）
+<!-- openwiki: broken internal link [../concepts/configuration.md] file "../concepts/configuration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+- [Configuration](../concepts/configuration.md)：接入点配置 dict 的字段来源与约定键（MCP 三键、extra、user_input_handler）
+- [统一事件协议 v1](../concepts/event-protocol.md)：`stream_events()` 归一目标 `AgentEvent` 的协议口径
 - [dsh 基座](dsh-backend.md)：另一基座的对照实现（MCP 的 sse 端点由 dsh 承接）

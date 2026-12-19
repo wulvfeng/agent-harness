@@ -1,21 +1,26 @@
 ---
 type: integration
 title: 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
-description: dsh 基座适配层（src/agent_harness/backends/dsh.py）的五个实测坑与对策：(cwd, model, 技能根, 权限档) 运行时池、asyncio.wait_for 接管整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、启动期技能根，以及共享 DSH_HOME 的启动串行化、session home 的 export/import 迁移与 on_user_question 问答注入。
+description: dsh 基座适配层（src/agent_harness/backends/dsh.py）的五个实测坑与对策：(cwd, model, 技能根, 权限档) 运行时池、asyncio.wait_for 接管整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、启动期技能根，以及共享 DSH_HOME 的启动串行化与 1.1.6/1.1.7 并发竞态修复、session home 的 export/import 迁移、on_user_question 问答注入与流式桥接安装入口（钉版 0.3.0rc2）。
 tags: [dsh, integration, backend-adapter, runtime-pool, timeout, skills, provider-routing, sdk, session-home, user-input]
 sources:
+  - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
+    resource: repo://CHANGELOG.md
   - id: openwiki-source-05ccef8d4cf1698187f20464
     resource: repo://pyproject.toml
   - id: openwiki-source-c0fd7a7089969408a2aaedfd
     resource: repo://src/agent_harness/backends/dsh.py
   - id: openwiki-source-e9dd9dbbfe900147a9176dea
     resource: repo://src/agent_harness/registry.py
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.10.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
 
-`src/agent_harness/backends/dsh.py`（约 2300 行）把**同步阻塞**的 deepseek-harness SDK
+`src/agent_harness/backends/dsh.py`（约 2500 行）把**同步阻塞**的 deepseek-harness SDK
 桥接到平台的 async 基座契约上。与 codex 基座「一个进程级实例 + 多个会话」不同，
 dsh 的 `cwd` / `model` 都是运行时级参数，所以它实际维护的是一个**按
 (cwd, model, 技能根, 权限档) 分槽的运行时池**。本页按「坑与对策」组织——五个坑
@@ -25,12 +30,16 @@ dsh 的 `cwd` / `model` 都是运行时级参数，所以它实际维护的是�
 
 官方包名是 **`deepseek-harness-sdk`**（模块名 `deepseek_harness`），平台原生二进制
 由 **`deepseek-harness-runtime-bin`** 提供，`pyproject.toml` 的 `dsh` extra 把两者
-用 `==` **硬钉同版本**（`deepseek-harness-sdk==0.2.2rc2` +
-`deepseek-harness-runtime-bin==0.2.2rc2`——运行时二进制必须与 SDK 同版本，
+用 `==` **硬钉同版本**（`deepseek-harness-sdk==0.3.0rc2` +
+`deepseek-harness-runtime-bin==0.3.0rc2`——运行时二进制必须与 SDK 同版本，
 SDK 会自行钉住，显式列出是为了排查装错版本）。**版本漂移是真实风险**：这是两个
 独立发布的构件，一旦版本错配，本层依赖的 config 字段与 wire 行为都可能对不上——
-例如 `on_user_question` 就是 `deepseek-harness-sdk==0.2.2rc2` 才提供的（见文末
-「on_user_question 问答与审批」一节），旧版 SDK 下连这个 kwarg 都不存在。**绝不能安装 PyPI 上的 `deepseek-harness`**——那是第三方
+例如 `on_user_question` / `approval_requests` 就是自
+`deepseek-harness-sdk==0.2.2rc2` 起才提供的、0.3.0rc2 保留的用户问答能力
+（见文末「on_user_question 问答与审批」一节与 pyproject `dsh` extra 注释），
+旧版 SDK 下连这两个 kwarg 都不存在；0.3.0rc2 另新增
+`ResumeSessionOptions(permission_mode)` 与 `time_zone` 等可选能力（见下文
+「0.3.x 依赖升级的复查点」）。**绝不能安装 PyPI 上的 `deepseek-harness`**——那是第三方
 同名个人包，会顶替 `deepseek_harness` 模块名（依赖混淆攻击），后果可能是加载到完全
 不相干的代码。`_validate_environment()` 在缺包时报错文案里也专门点名了这个坑：
 
@@ -182,6 +191,45 @@ dsh 启动时会往 `$DSH_HOME/profiles/` 下写/维护内容，并发初始化�
 首次等待的 loop，测试里每个 `asyncio.run` 是独立 loop。`_ensure_started()` 在槽位锁内
 再拿 home 锁并做双重检查：**启动阶段串行，启动完成后各槽位可真正并行跑**。
 
+### 启动 / 关闭 / 取消的并发竞态收口（1.1.6 / 1.1.7）
+
+home 锁只解决串行化，不解决「启动进行中生命周期事件插进来」的竞态。1.1.6/1.1.7
+逐项收口（`DshRuntime._ensure_started` / `_spawn_harness` / `close`，回归测试见
+`tests/test_user_input.py` 的 `test_close_during_spawn` 等生命周期用例）：
+
+- **启动任务受追踪（`_spawn_tasks`）**：`_ensure_started` 创建
+  `asyncio.create_task(_spawn_harness(slot, abandoned))` 并登记进 `_spawn_tasks`
+  （done 回调取走异常）。启动落地后**在池锁内复查** `_closed` / `slot.stale`：
+  命中则关闭刚拉起的实例并抛 `DshError`，绝不把已脱离池的实例赋给槽位——修复
+  「启动中 `close()` 导致子进程泄漏」。
+- **`close()` 限时等待启动落地（`spawn_close_wait`）**：`close()` 在池锁内快照
+  全部启动任务，`asyncio.wait(starting, timeout=spawn_close_wait)`（默认
+  `DEFAULT_SPAWN_CLOSE_WAIT = 1.0` 秒）；等待超时或外层被取消都**不取消**后台
+  回收任务——启动线程完成后仍会复查 `_closed` 并自行关闭刚拉起的实例，关闭
+  返回前不残留存活实例（超时返回时可能仍有未完成的启动线程，只记 warning）。
+- **排队取消不启动子进程**：`abandoned` 事件随槽位传给 `_spawn_harness`；等待方
+  被取消（调用方已离开）时置位，启动任务在**拿到 home 锁后**先检查——已放弃则
+  直接返回，不再 spawn；排队期间已取消的请求不会留下孤儿进程。启动任务本身
+  持有 home 锁直到实际启动完成或迟到实例被回收，所以取消后重试只会等待原启动
+  结束，不会并发撞同一个 home。
+- **迟到实例回收**：`_spawn_harness` 用 `asyncio.shield(future)` 等 `run_in_executor`
+  里的后台线程；任务被取消（如 `asyncio.run` 退出）时再 shield 等一次线程落地，
+  拿到未交付的实例立即经 `_close_harness()` 回收后再传播取消——`to_thread` 不可
+  取消的约束在启动路径上的同款解法（坑 3）。
+- **启动中处理器切换**：忙槽位标 `stale`（坑 1 的退役机制），启动完成时被识别
+  并关闭旧实例；`_acquire` 的失败清理路径同时移除未启动的 stale 槽位。
+
+## 0.3.x 依赖升级的复查点
+
+1.1.8 把 dsh 依赖从 0.2.2rc2 升到 **0.3.0rc2**（CHANGELOG 记录了独立环境验证：
+启动、流式回复、用量事件、重启续聊、旧版会话恢复与自定义 OpenAI 兼容路由均实测）。
+适配原则是**保留现有调用方式**——上游新增可选字段本身不触发适配；当前代码未依赖
+新增的 `time_zone` 与 `ResumeSessionOptions(permission_mode)`（全仓库无引用）。
+适配注意点：恢复会话可经 `ResumeSessionOptions(permission_mode)` 指定权限档
+（0.3.0rc2 新增）；**省略则保留历史会话的权限**——平台沙盒档位是进程级参数、
+换档换进程（见「沙盒与审批模式」），若发现恢复后的实际权限与请求档位不符，
+优先复现并修正 resume 路径（必要时显式传 `permission_mode`）。
+
 ## 一轮 ask 的完整流程（含会话恢复）
 
 `ask()` 跑在 `to_thread` worker 线程上的 `Session.run()`，同步 SDK 与 async 契约的
@@ -247,9 +295,8 @@ dsh 的会话状态全部在 `DSH_HOME` 下（session 元数据 + profiles + pat
   处理（fail-open，第三方基座不因缺可选方法被误判）；检测抛异常按丢失处理；
   home 缺失且带 payload 时走 `import_session` 再恢复，import 失败降级新建会话。
   恢复能否快路径命中还受 `resume_requires` 指纹约束（session_id / cwd / model /
-<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  skills / sandbox 五元组一致），编排见 [能力模型](../concepts/capabilities.md)
-  的「SessionManager 的恢复决策」一节。
+  skills / sandbox 五元组一致，声明在 `registry.py`），编排见
+  [上下文交接](../concepts/context-handoff.md) 的 resume 判定链一节。
 
 ## usage 的上下文窗口补齐（model_context_window）
 
@@ -292,16 +339,49 @@ dsh 从环境变量 `DSH_PERMISSION_MODE` 读沙盒档位，平台默认
   后者要反复建/取消取件协程且容易漏事件；轮询被超时取消的 `Queue.get` 元素仍在队列里，
   不丢事件。
 - `_session_event_forwarder` 只放行 `method == "session.event"` 且 sessionId 匹配本会话
-  的通知（inbox 回执、`session.status` 等一律过滤）。
-- `_map_events` 只认 `assistant/message` 的 `content` 有序块列表：`text → delta`、
-  `tool-call → tool`（`_tool_summary` 压成一行「工具名 · 要点」——目标对象路径/动作文本/
-  技能名按优先级取一个，兜底只列参数键名，**绝不把整坨 JSON 倒给界面**）；`reasoning`
-  刻意不透传（量大噪音多）。
+  的通知（inbox 回执、`session.status` 等一律过滤）；启动期桥接插件转出的
+  `codeforge/assistant-chunk` 通知（method 同为 `session.event`）也走这条通道。
+- 事件到 delta/tool 块的对账由 `DshStreamReconciler`（`dsh_stream_state.py`）完成：
+  按 `(turn, step, attemptId, index)` 去重、重试先发 `text_replace` 清空旧尝试、
+  step 结束的 `assistant/message` 作为该 step 正文的最终真相做对账修正。
+  `_map_events` 保留为**向后兼容的单事件映射入口**（主仓库 smoke_stream_events
+  仍引用）：传 `state` 时把 reconciler 挂在 `state["_reconciler"]` 上保持跨事件
+  状态，不传则按无状态单事件映射；新代码应直接使用 `DshStreamReconciler`。
+  工具摘要仍走 `_tool_summary`——压成一行「工具名 · 要点」（目标对象路径/动作文本/
+  技能名按优先级取一个，兜底只列参数键名，**绝不把整坨 JSON 倒给界面**）；
+  `reasoning` 刻意不透传（量大噪音多）。
+- 高频增量另有可选合并窗口 `stream_coalesce_ms`（默认 30ms）：首片立即发送，
+  工具 / `text_replace` / done 前强制刷新，保证事件时序不乱。
 - 超时、取消、降级、落账全部复用 `ask()`，语义逐字一致。
 - `stream_events()` 把 delta/tool/done 归一成统一 `AgentEvent` 协议（v1）；轮次 id
   形如 `<session_id>:turn-<n>`（同会话逐轮递增）；done 块不带 usage，经
   `usage_provider` 从 `last_record` 补成 `usage.updated`（`tests/test_events.py` 的
   `TestDshSessionWiring` 验证了事件序列与 usage 补齐时机）。
+
+### 流式桥接的安装入口
+
+正文的**真 token 级增量**来自 1.1.8 引入的启动期桥接插件（1.2.0 起拆分到
+`dsh_stream_bridge.py`）：dsh 运行时内部有瞬态帧 `agent/assistant-stream`
+（`text-delta` 等），官方 SDK 的 `sdk` profile 只转发持久 `session.event`、不转发
+该帧；桥接插件（`resources/dsh_stream_bridge.js`，纯 ESM）监听它并把增量包装成
+`session.event` 形态的 JSON-RPC 通知写到 stdout。本页只记安装入口与降级语义：
+
+- `DshRuntime._stream_bridge_patch_path()` 按 `stream_mode` 决定：`off` 不注入
+  （保持旧行为：step 结束整段输出）；`auto` / `bridge` 调
+  `install_stream_bridge(dsh_home, log=...)` 安装内容寻址的插件与 patch
+  （`codeforge-stream-bridge-<sha1[:12]>.mjs` + `stream-bridge-<sha1[:12]>.yml`），
+  当前 `auto` 因 SDK 尚无原生增量通道而等价于 `bridge`。
+- 并发安全（Windows 尤其重要，1.2.0 P1）：**内容寻址不可变文件**（内容一致永不
+  重写）、进程内按 `dsh_home` 加 `threading.RLock`、唯一临时文件名 + `os.replace`
+  有限次重试（6 次），竞争方写好同内容时直接复用（`tests/test_dsh_stream_bridge.py`
+  的 `test_install_*` 实证）。
+- 生成的 patch 与路由/技能/MCP 一起进 `DeepSeekHarnessConfig.patches`（四层
+  id 互不相同，顺序不影响结果）；写盘/加载失败一律降级为非流式整段输出，
+  **不阻断对话**。`stream()` 侧还记 `_stream_bridge_installed` /
+  `_stream_bridge_observed` 两个观测标志：本轮装了桥却没收到任何增量时记一条
+  debug，提示「可能无文本步骤或插件未生效，已按完整消息输出」。
+- 事件对账、重试修正、最终对账等流式内部细节见
+  [流式桥接工作流](../workflows/dsh-stream-bridge.md)。
 
 ## 能力声明与中断降级（声明而非 bug）
 
@@ -317,7 +397,7 @@ bug**。对应的运行时行为：`DshSession.cancel()` 降级为关闭运行�
 | sandbox_scope | per_session | DSH_PERMISSION_MODE 进程级，换档换进程（codex 为 per_turn） |
 | interrupt / steer | False / False | wire 未暴露 cancel；降级为关进程 |
 | stream_items | False | 不走 codex 的 ThreadItem 通道；实时输出走 stream/stream_events |
-| user_input | True | 0.2.2rc2 起 `DeepSeekHarnessConfig.on_user_question`；不注入 handler 时连该 kwarg 都不出现（兼容旧 SDK） |
+| user_input | True | 0.2.2rc2 起提供、0.3.0rc2 保留的 `DeepSeekHarnessConfig.on_user_question`；不注入 handler 时连该 kwarg 都不出现（兼容旧 SDK） |
 | apply_skills | True | 但为启动期语义（skills_at_session_start=True） |
 | structured_output | False | dsh 不支持 output_schema，本层不实现（codex 支持） |
 | event_stream | True | 原生统一事件协议 stream_events() |
@@ -345,10 +425,16 @@ bug**。对应的运行时行为：`DshSession.cancel()` 降级为关闭运行�
   `effort.normalize_effort` 映射成 dsh 原生档位；数值类容错（非法/非正忽略、沿用系统
   默认——用户配错一条不该让任务在构建阶段崩掉）；permission_mode 刻意不进 extra
   白名单（平台级取舍，不该由单个用户的供应商配置决定）。
+- 流式桥接开关（平台级取舍，**不进接入点 extra**）：`GEN_DSH_STREAM_MODE`
+  （`auto` / `bridge` / `off`，非法值经 `normalize_stream_mode` 回落 `auto`）与
+  `GEN_DSH_STREAM_COALESCE_MS`（合并窗口毫秒，默认 30、`0` 关闭、上限 1000）。
+  ⚠️ coalesce 值**刻意不过 `_blank_to_none`**——数字 `0` 是合法取值（关闭合并
+  窗口），被归一成 None 会静默回落 30ms（1.2.1 修复）。
 - 内置 MCP：`mcp_servers` 键显式出现才启用，经 `--patch` 的 insert 在启动期装配
   （`mcp-<digest>.yml`）；patch 文件里只有 `!!js process.env.X` 变量名，真实凭据经
   `MCP_ENV_KEY` 在启动那一刻注入子进程 env——落盘内容永不含机密，凭据轮换不需要改
-  文件名。三层 patch（路由 + 技能根 + MCP）id 互不相同，顺序不影响结果。MCP 清单
+  文件名。**四层** patch（流式桥接 + 路由 + 技能根 + MCP）id 互不相同（插入条目都是
+  新 id），顺序不影响结果；insert 层放最后便于排查 dump-config。MCP 清单
   是 **runtime 实例级**配置（每任务新建实例），不进槽位 key——与技能根（会话级、
   每步可变）不同。
 - `_route_patch_path` 里「路由未填接入地址」的告警按 provider 名去重，每个 provider
@@ -356,10 +442,10 @@ bug**。对应的运行时行为：`DshSession.cancel()` 降级为关闭运行�
 
 ## on_user_question 问答与审批（扩展点）
 
-dsh 支持运行时向用户提问：**自 `deepseek-harness-sdk==0.2.2rc2` 起**
-`DeepSeekHarnessConfig` 提供 `on_user_question` 回调（更早版本没有这个 kwarg），
-运行时把 `user-question/ask` 交给**独立线程**应答（不阻塞 reader 线程，回调里
-可以安全阻塞）。注入链路：
+dsh 支持运行时向用户提问：`DeepSeekHarnessConfig` 提供 `on_user_question` 回调
+（自 `deepseek-harness-sdk==0.2.2rc2` 起提供、钉版的 0.3.0rc2 保留，见 pyproject
+`dsh` extra 注释；更早版本没有这个 kwarg），运行时把 `user-question/ask` 交给
+**独立线程**应答（不阻塞 reader 线程，回调里可以安全阻塞）。注入链路：
 
 - `build_dsh_agent(user_input_handler=...)`（或 `config["user_input_handler"]`）
   把回调存进 `DshRuntime._user_input_handler`；`_spawn_blocking()` 构造 config 时
@@ -384,7 +470,9 @@ dsh 支持运行时向用户提问：**自 `deepseek-harness-sdk==0.2.2rc2` 起*
 
 ## 相关页面
 
-<!-- openwiki: broken internal link [../concepts/capabilities.md] file "../concepts/capabilities.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [能力模型](../concepts/capabilities.md)：`HarnessCapabilities` 各字段的语义、dsh 支持矩阵与降级策略、SessionManager 的恢复决策。
-- [配置](../concepts/configuration.md)：`GEN_DSH_*` 系统默认与接入点叠加的完整配置口径。
+- [架构总览](../architecture/overview.md)：分层结构、惰性 SDK 加载规则与 `HarnessCapabilities` 能力模型地图。
+<!-- openwiki: broken internal link [../concepts/configuration.md] file "../concepts/configuration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+- [配置](../concepts/configuration.md)：`GEN_DSH_*` 系统默认（含 `GEN_DSH_STREAM_MODE` / `GEN_DSH_STREAM_COALESCE_MS`）与接入点叠加的完整配置口径。
+- [上下文交接](../concepts/context-handoff.md)：SessionManager 的 resume 判定链与 home 丢失后的交接材料。
+- [统一事件协议](../concepts/event-protocol.md)：`stream_events()` 归一到的 AgentEvent v1 协议。
 - [集成：codex 基座](codex-backend.md)：会话期技能热改、逐轮技能收敛、结构化输出等 dsh 缺失能力的对照面。

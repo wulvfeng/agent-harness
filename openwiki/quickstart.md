@@ -1,10 +1,10 @@
 ---
 type: quickstart
 title: 快速上手与任务路由地图
-description: 面向新加入 coding agent 的本 wiki 入口：一段话认识 agent-harness（可插拔 coding-agent 能力抽象层，1.0.0 起公共 API 纳入兼容性承诺，当前版本 1.1.7），给出安装（pip extras）、最小 TaskAgentScope 示例与全局硬约束，并按「改什么 → 读哪页」把读者路由到架构 / 概念 / 工作流 / 集成 / 测试各分组；同时承载合并重组后的导航地图（替代已并入的 capabilities.md 与 contracts.md 旧链接）。
+description: 面向新加入 coding agent 的本 wiki 入口：一段话认识 agent-harness（可插拔 coding-agent 能力抽象层，1.0.0 起公共 API 纳入兼容性承诺，当前版本 1.2.3），给出安装（pip extras）、最小 TaskAgentScope 示例与全局硬约束，并按「改什么 → 读哪页」把读者路由到架构 / 概念 / 工作流 / 集成 / 测试各分组。
 tags: [quickstart, onboarding, navigation, agent-harness, routing-map]
 verified:
-  - by: openwiki/0.9.0
+  - by: openwiki/0.10.0
     at: 2026-12-16T16:17:32.625Z
 sources:
   - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
@@ -23,6 +23,8 @@ sources:
     resource: repo://src/agent_harness/__init__.py
   - id: openwiki-source-90fd63893ad1e1beda9b0fa4
     resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
   - id: openwiki-source-e905527871d40f0e8ebdd80a
     resource: repo://src/agent_harness/terminal.py
   - id: openwiki-source-578cccd7b0c7b66dd1c2a3c3
@@ -33,7 +35,7 @@ sources:
     resource: repo://tests/test_lazy_import.py
   - id: openwiki-source-e57c0cc30106f6c130e549d1
     resource: repo://tests/test_public_api.py
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 快速上手与任务路由地图
@@ -49,9 +51,13 @@ generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 业务代码不直接调 SDK。**加一个新基座只需要改两处：写一个适配器 + `registry.register()`
 注册一行**，调用侧代码不动（README 特性一节原文「加新基座只改两处」）。
 自 **1.0.0** 起公共 API 纳入**兼容性承诺**（同一主版本内不破坏签名与已文档化语义，
-确需变更走「新增 + 弃用期」），当前版本 **1.1.7**（见 [pyproject.toml](../pyproject.toml)
-的 `version` 字段与 [CHANGELOG.md](../CHANGELOG.md) 最新条目；1.1.6 / 1.1.7 为 dsh 运行时
-启动与关闭/取消竞态的修复，属适配层 Internal 范围）。
+确需变更走「新增 + 弃用期」），当前版本 **1.2.3**（见 [pyproject.toml](../pyproject.toml)
+的 `version` 字段与 [CHANGELOG.md](../CHANGELOG.md) 最新条目）。1.2.x 版本线围绕
+DSH 真流式输出逐版加固：1.1.8 引入 `--patch` 注入 stream bridge 插件把 `text-delta`
+帧桥接成事件流；1.2.0 起加固并发安装与最终对账并在事件协议新增 `text.replace`；
+1.2.1 新增共享正文累计组件 `TextAccumulator`；1.2.2 明确无标识旧流的兼容策略与
+分段顺序；1.2.3（最新）收尾消息身份优先级与反向认领幂等，全量测试 **410 OK**
+（1.2.2 记录为 406 OK）。
 
 ### 安装
 
@@ -63,9 +69,10 @@ pip install "agent-harness[all]"         # 两套都装
 # 从源码：pip install -e .
 ```
 
-要求 Python `>=3.12,<3.13`；SDK 版本在 extras 里以 `==` 硬钉（如
-`openai-codex==0.172.0`、`deepseek-harness-sdk==0.2.2rc2`），因为适配器依赖 SDK
-内部结构（如 `_sync._approval_handler`），版本漂移会静默失效。
+要求 Python `>=3.12,<3.13`；SDK 版本在 extras 里以 `==` 硬钉
+（`openai-codex==0.179.0`、`deepseek-harness-sdk==0.3.0rc2`，另钉
+`openai-codex-cli-bin` / `deepseek-harness-runtime-bin` 与 `pydantic==2.13.5`），
+因为适配器依赖 SDK 内部结构（如 `_sync._approval_handler`），版本漂移会静默失效。
 
 ### 惰性加载：不装 SDK 也能用
 
@@ -106,13 +113,15 @@ import 时把项目的 `src/` 插到 `sys.path` 最前面。但 **`-t .` 不可�
 [`tests/test_lazy_import.py`](../tests/test_lazy_import.py) 的
 `test_imported_package_comes_from_this_project` 专门断言 import 到的包来自本仓库 `src/` 下。
 
+全量规模以 [CHANGELOG.md](../CHANGELOG.md) 最新条目为准（1.2.3 记录 410 tests OK、
+1.2.2 记录 406 tests OK），不要写死在别处。
+
 测试套件本身不依赖任何 SDK，可在干净环境跑通——这本身就是「核心层零依赖」的回归验证。
 给新基座写契约测试时，继承 `agent_harness.testing.BackendContract`（实现 `create_backend()`）
 即可自动校验运行时启停、会话异步上下文管理器、事件协议（类型合法 / 序号递增）、至多一个
 终态、缺失终态被 strict 契约拒绝、首个终态后停止消费、提前退出后上游流被显式关闭、
 usage 可解析与 `cancel()` 可用等不变量（各阶段超时由 `raw_stream_timeout`，默认 30 秒控制；
 可按需覆盖 `prompt` / `session_kwargs` / `check_ask` / `check_cancel`）。详见
-<!-- openwiki: broken internal link [testing/test-suite.md] file "testing/test-suite.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [测试体系](testing/test-suite.md)。
 
 ## 仓库级硬约束（改动前必读）
@@ -129,23 +138,22 @@ usage 可解析与 `cancel()` 可用等不变量（各阶段超时由 `raw_strea
   不得出现任何 SDK import；只有构造对应基座时才在 `backends/` 适配层内部加载。
   详见[架构总览](architecture/overview.md)。
 - **SDK 版本硬钉**：适配器依赖 SDK 内部结构，extras 里一律 `==` 锁定
-  （`openai-codex==0.172.0` / `deepseek-harness-sdk==0.2.2rc2` 等），Python 锁在
+  （`openai-codex==0.179.0` / `deepseek-harness-sdk==0.3.0rc2` 等），Python 锁在
   `>=3.12,<3.13`；放宽不是改一行配置的事。
 - **加新基座只改两处**：写一个适配器 + `registry.register()` 一行，核心层与业务代码
-  都不动。第三方适配器不得在核心层引入 SDK import。
-<!-- openwiki: broken internal link [integrations/third-party-backend.md] file "integrations/third-party-backend.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  详见[第三方基座接入](integrations/third-party-backend.md)。
+  都不动；同名重复注册默认报错，确需覆盖要显式 `replace=True`。
+  注册表与适配入口详见[架构总览](architecture/overview.md)，契约自验见
+  [测试体系](testing/test-suite.md) 的 `BackendContract` 一节，示例见
+  [examples/custom_backend.py](../examples/custom_backend.py)。
 - **公共 API 名字逐字保留，自 1.0 起纳入兼容性承诺**：`AgentRuntime` / `AgentSession` /
   `AgentEvent` / `EventType` / `ConversationRunner` / `TurnRequest` / `StepRunner` /
   `TurnJournal` / `RuntimePool` / `ExecutionPhase` / `TerminalPolicy` / `TerminalStream`、
   异常层级与 `classify_error()` 返回值、事件序号规则、终态语义均为 Stable；同一主版本内
   不破坏签名与已文档化语义，确需变更时走「新增 + 弃用期」。**
   [`tests/test_public_api.py`](../tests/test_public_api.py) 是这条承诺的可执行守卫**——
-  破坏其中任何一条都会让测试变红。改公共 API 前先读
-<!-- openwiki: broken internal link [architecture/contracts-and-registry.md] file "architecture/contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  [契约、注册表与任务作用域](architecture/contracts-and-registry.md)中的兼容性承诺一节，
-<!-- openwiki: broken internal link [testing/test-suite.md] file "testing/test-suite.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  守卫本身见[测试体系](testing/test-suite.md)。
+  破坏其中任何一条都会让测试变红。承诺范围表与 Stable/Internal 分级见
+  [架构总览](architecture/overview.md)的兼容性承诺一节，守卫本身见
+  [测试体系](testing/test-suite.md)。
 - **done 顺序**：checkpoint 成功后才发 `session.checkpointed`，最后才发 `turn.completed`
   ——生成完成 ≠ 会话已保存。详见[会话编排层](architecture/conversation-orchestration.md)。
 - **strict 终态契约（首个终态生效）**：`iter_session_events(strict=True)` 是默认口径，
@@ -153,56 +161,31 @@ usage 可解析与 `cancel()` 可用等不变量（各阶段超时由 `raw_strea
   详见[统一事件协议](concepts/event-protocol.md)与
   [会话编排层](architecture/conversation-orchestration.md)。
 
-## 导航地图：合并与重组说明
-
-本页同时承载重组后的导航地图，**旧页面已删除、内容并入新页**，旧链接一律不要再点：
-
-- 原 `concepts/capabilities.md` 的内容已并入
-<!-- openwiki: broken internal link [concepts/capability-model.md] file "concepts/capability-model.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  [能力模型与沙盒档位](concepts/capability-model.md)——能力声明、沙盒档位、执行报告的
-  唯一概念页。
-- 原 `concepts/contracts.md` 的内容已并入
-<!-- openwiki: broken internal link [architecture/contracts-and-registry.md] file "architecture/contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-  [契约、注册表与任务作用域](architecture/contracts-and-registry.md)——稳定接口面、
-  注册表解析与 `TaskAgentScope` 生命周期的唯一详述处。
-
 ## 任务路由表：想改什么，先读哪页
 
 | 你的任务意图 | 先读 |
 |---|---|
-| 理解整体分层、模块地图、为什么零核心依赖、惰性加载与版本史 | [架构总览](architecture/overview.md) |
-<!-- openwiki: broken internal link [architecture/contracts-and-registry.md] file "architecture/contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-| 改**契约**（`AgentRuntime` / `AgentSession`）、**注册表**、`resolve_backend` 解析顺序、`TaskAgentScope` 生命周期 | [契约、注册表与任务作用域](architecture/contracts-and-registry.md) |
-<!-- openwiki: broken internal link [architecture/contracts-and-registry.md] file "architecture/contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-<!-- openwiki: broken internal link [testing/test-suite.md] file "testing/test-suite.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-| **改公共 API 之前**，先看 1.0 兼容性承诺范围与 Stable/Internal 分级 | [契约、注册表与任务作用域](architecture/contracts-and-registry.md)（守卫：[测试体系](testing/test-suite.md)） |
+| 理解整体分层、模块地图、为什么零核心依赖、惰性加载、注册表与版本史 | [架构总览](architecture/overview.md) |
+| **改公共 API 之前**，先看 1.0 兼容性承诺范围与 Stable/Internal 分级 | [架构总览](architecture/overview.md)（守卫：[测试体系](testing/test-suite.md)） |
+| 改**契约**（`AgentRuntime` / `AgentSession`）、`resolve_backend` 解析顺序、`TaskAgentScope` 生命周期 | [架构总览](architecture/overview.md) |
 | 改**对话轮次行为**（事件流、checkpoint、done 顺序、终态记账） | [ConversationRunner 轮次编排](workflows/conversation-turn.md) + [会话编排层](architecture/conversation-orchestration.md) |
-| 改**池 / 重建**（容量 LRU、`config_fp` 重建、崩溃判 stale、空闲回收、`stats()` 口径） | [RuntimePool 池调度](workflows/pool-scheduling.md) |
+| 改**池调度 / 重建**（容量 LRU、`config_fp` 重建、崩溃判 stale、空闲回收、`stats()` 口径）或 **`TurnJournal`**（回放、序号缺口、`reset_required`） | [会话编排层](architecture/conversation-orchestration.md) |
 | 改**单步执行内核**（`StepRunner` / `StepRequest` / `StepOutcome`） | [会话编排层](architecture/conversation-orchestration.md) |
-| 排查**会话恢复 / checkpoint 交接**（`resume_detailed` 判定、快慢路径、state_missing、home 交接） | [会话恢复与交接](workflows/session-resume-and-handoff.md) |
-| 排查**事件丢失 / 断线重放 / 取消闭环**（`after_seq` 游标、`reset_required`、`cancel(turn_id)`） | [轮次取消与断线重放](workflows/turn-replay-and-cancel.md) |
+| 排查**会话恢复 / checkpoint 交接**（`resume_detailed` 判定、快慢路径、state_missing、home 交接、`append_turn` / `TaskContext` / `ResumeResult`） | [上下文交接](concepts/context-handoff.md) |
+<!-- openwiki: broken internal link [concepts/configuration.md] file "concepts/configuration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 | 改**配置 / 指纹 / effort 映射 / 环境变量** | [配置体系](concepts/configuration.md) |
-<!-- openwiki: broken internal link [concepts/capability-model.md] file "concepts/capability-model.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-| 改**能力声明 / 沙盒档位 / 执行报告**（`HarnessCapabilities` / `SandboxLevel`） | [能力模型](concepts/capability-model.md) |
-| 改**上下文交接 / 滚动摘要**（`append_turn` / `TaskContext` / `ResumeResult`） | [上下文交接](concepts/context-handoff.md) |
-| 排查**事件 / 终态 / 错误分类**（`AgentEvent`、序号与 wire 格式、`classify_error`） | [统一事件协议](concepts/event-protocol.md) |
-<!-- openwiki: broken internal link [integrations/third-party-backend.md] file "integrations/third-party-backend.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-<!-- openwiki: broken internal link [testing/contract-guards.md] file "testing/contract-guards.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-| **接第三方基座**：从零写一个适配器（成员清单、注册、自验） | [第三方基座接入](integrations/third-party-backend.md) + [契约守卫](testing/contract-guards.md) |
+| 排查**事件 / 终态 / 错误分类**（`AgentEvent`、序号与 wire 格式、`text.replace`、`classify_error`） | [统一事件协议](concepts/event-protocol.md) |
+| **接第三方基座**：从零写一个适配器（成员清单、注册、契约自验） | [架构总览](architecture/overview.md) 的注册表章节 + [测试体系](testing/test-suite.md) 的 `BackendContract`；示例：[examples/custom_backend.py](../examples/custom_backend.py)、[examples/custom_backend_session.py](../examples/custom_backend_session.py) |
 | 改 codex 适配链路（接入点配置注入、协议映射、沙盒覆盖、MCP 与技能收敛） | [codex 基座集成](integrations/codex-backend.md) |
 | 改 dsh 适配（同步 SDK 异步桥接、运行时池与启动锁、cancel 降级、问答能力） | [dsh 基座集成](integrations/dsh-backend.md) |
-<!-- openwiki: broken internal link [integrations/skills-and-mcp.md] file "integrations/skills-and-mcp.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-| 技能收敛与 MCP 清单注入两条跨基座公共链路 | [技能与 MCP 注入](integrations/skills-and-mcp.md) |
-<!-- openwiki: broken internal link [testing/test-suite.md] file "testing/test-suite.md" does not exist. Fix the href or restore the target, then delete this comment. -->
+| **dsh 真流式输出（stream bridge）**——`text-delta` 帧桥接、正文去重/最终对账、降级回退、`GEN_DSH_STREAM_*` 开关 | [DSH 流式桥接](workflows/dsh-stream-bridge.md) + [dsh 基座集成](integrations/dsh-backend.md) |
 | **跑测试**、看套件布局、故障矩阵、API 稳定性守卫、给新基座写契约测试 | [测试体系](testing/test-suite.md) |
 
 ## 建议阅读顺序
 
 1. 本页（定位与路由）
-2. [架构总览](architecture/overview.md)——分层结构与全局约束
-<!-- openwiki: broken internal link [architecture/contracts-and-registry.md] file "architecture/contracts-and-registry.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-3. [契约、注册表与任务作用域](architecture/contracts-and-registry.md) +
-   [统一事件协议](concepts/event-protocol.md)——对外稳定接口的两个支柱
+2. [架构总览](architecture/overview.md)——分层结构、全局约束、注册表与兼容性承诺
+3. [统一事件协议](concepts/event-protocol.md)——对外稳定接口的核心支柱
 4. [会话编排层](architecture/conversation-orchestration.md) +
    [ConversationRunner 轮次编排](workflows/conversation-turn.md)——一轮对话的完整过程
 5. 按任务进入上方路由表对应的 concepts / workflows / integrations / testing 页面
