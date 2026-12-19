@@ -25,9 +25,30 @@
    以完整文本覆盖该 step；无流式增量时保持旧行为（按块顺序逐个 ``delta``）。
    已结算过的 step 再收到不同内容的完整消息时，用 ``text_replace`` 覆盖正文
    （而不是再追加一段 ``delta`` 拼成 ``AAB``）。
-5. **无标识旧流兼容**：桥接增量缺 turn/step 时进入 ``None`` 分段；随后带标识
-   的完整消息沿用该已流式状态对账，修正也发到同一（无标识）分段，避免消费端
-   在 ``None`` 段与新 step 段各存一份拼成 ``AAB``。
+5. **无标识旧流兼容策略（明确边界）**：正常 DSH 桥接与持久事件都带
+   ``turn/step``；没有 ``turn/step`` 的事件只作为**单段旧流**兜底，消费端所有
+   无标识内容都落在同一个 ``None``（前端 ``__plain__``）分段。为此在内部维护
+   有序“影子分段” ``_plain_parts``（已认领的 step、无标识完整消息各占一段），
+   对外始终只向内联的无标识分段发对账后的合并结果：
+
+   a. 无标识内容（含被带标识消息认领的 step）按出现顺序累计；任一影子分段
+      变化（认领、对账修正、重试清空）时，用 ``text_replace``（无 ``turn/step``）
+      把**合并后的完整正文**发到无标识分段 —— 不留下空段占位，也不给消费端
+      制造额外的键顺序问题；连续「无标识 A → step1 A → 无标识 B → step2 BC」
+      最终正文为 ``ABC`` 而不是 ``BC``，所有消费端（TextAccumulator / 前端 /
+      简易按 key 拼接器）结果一致。
+   b. 无标识分段内某个 step 后续再被修正时，只替换该 step 影子分段并重发合并
+      正文，不影响其它无标识 step 已生成的有效正文。
+   c. 无标识完整消息到达时若没有无标识流状态、且恰好只有一个带标识 step 仍在
+      流式中，视为该 step 的收尾消息（按其 ``(turn, step)`` 结算/修正），不会
+      凭空多出一份无标识副本（避免 ``A + A = AA``）。
+   d. 无标识连续完整消息缺少可靠身份时无法区分「修正」与「两个独立回复」：
+      默认按**同一无标识消息分段的修正**处理（内容不同则合并后 ``text_replace``
+      覆盖，避免 ``A → AB`` 拼成 ``AAB``）；若两条消息都带可识别的消息身份
+      （``message.id`` / ``messageId`` / ``data.messageId`` / ``attemptId``）且
+      身份不同，则按**独立回复**追加为新影子分段（输出 ``delta`` 追加）。
+      注意所有无标识内容仍共用消费端的同一个无标识键，需要完整多 step 分段
+      语义时上游必须携带 ``turn/step``。
 6. **幂等**：重复 ``assistant/message``（同 step 同签名）静默丢弃。
 
 合并窗口
@@ -67,6 +88,33 @@ def _key_fields(key: tuple[int, int] | None) -> dict[str, int]:
     return {"turn": key[0], "step": key[1]}
 
 
+def _nonempty_str(value: Any) -> str:
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, (str, int)):
+        return str(value).strip()
+    return ""
+
+
+def _message_identity(data: Any, message: Any) -> str:
+    """尽量从完整消息里取一个身份，用于无标识流的「修正 vs 独立回复」判断。
+
+    只在消息自身或事件 data 上找消息级字段（不取事件/通知 id，那种每次事件都
+    不同会把重复消息误判成新回复）。取不到返回空串。
+    """
+    if isinstance(message, dict):
+        for name in ("id", "messageId", "message_id"):
+            ident = _nonempty_str(message.get(name))
+            if ident:
+                return ident
+    if isinstance(data, dict):
+        for name in ("messageId", "message_id", "attemptId"):
+            ident = _nonempty_str(data.get(name))
+            if ident:
+                return ident
+    return ""
+
+
 @dataclass
 class _StepState:
     key: tuple[int, int] | None
@@ -84,11 +132,17 @@ class DshStreamReconciler:
         self._tool_summary = tool_summary
         # 每个 (turn, step) 独立状态；无标识旧事件流用 None 作为 key
         self._active: dict[tuple[int, int] | None, _StepState] = {}
-        # key -> (最终正文, 工具摘要元组, 是否发在无标识分段)
-        # 第三项：无标识旧流被带 step 消息认领后，后续修正必须继续发到无标识分段，
-        # 否则消费端在无标识段保留旧文、又在 step 段新增整段 → 拼接重复。
+        # key -> (最终正文, 工具摘要元组, 是否落在无标识分段)
+        # 第三项：无标识旧流被带标注消息认领后，后续修正仍作用于无标识分段
+        # 的合并正文（该 step 不单独发带标识块，避免消费端键顺序错乱）。
         self._completed: dict[tuple[int, int], tuple[str, tuple[str, ...], bool]] = {}
-        self._last_plain_sig: tuple[str, tuple[str, ...]] | None = None
+        # 无标识分段的影子分段（有序）：token -> text
+        #   ("step", (turn, step))：被无标识流认领的带标识 step
+        #   ("msg", seq)：无标识完整消息 / 无流式增量的旧消息
+        self._plain_parts: list[tuple[Any, str]] = []
+        self._plain_msg_seq = 0
+        # 最近一条无标识完整消息影子分段的元数据（用于重复/修正/身份判断）
+        self._plain_last_msg: dict[str, Any] | None = None
         # 观测统计（供日志/测试）
         self.bridge_events = 0
         self.duplicate_chunks = 0
@@ -96,6 +150,32 @@ class DshStreamReconciler:
         self.duplicate_messages = 0
         self.retries = 0
         self.replacements = 0
+
+    # ---- 无标识分段影子状态 ---------------------------------------------
+
+    def _plain_prefix(self) -> str:
+        return "".join(text for _token, text in self._plain_parts)
+
+    def _pending_plain_text(self) -> str:
+        st = self._active.get(None)
+        if st is not None and st.streamed:
+            return st.visible
+        return ""
+
+    def _plain_combined(self) -> str:
+        """无标识分段当前应展示的完整正文（影子分段 + 尚未认领的流式增量）。"""
+        return self._plain_prefix() + self._pending_plain_text()
+
+    def _plain_set_part(self, token: Any, text: str) -> None:
+        for index, (existing, _old) in enumerate(self._plain_parts):
+            if existing == token:
+                self._plain_parts[index] = (token, text)
+                return
+        self._plain_parts.append((token, text))
+
+    def _new_plain_msg_token(self) -> tuple[str, int]:
+        self._plain_msg_seq += 1
+        return ("msg", self._plain_msg_seq)
 
     # ---- 桥接增量 ------------------------------------------------------
 
@@ -134,9 +214,11 @@ class DshStreamReconciler:
                 st.retired_attempts.add(st.attempt)
                 if st.visible:
                     st.visible = ""
+                    # 无标识流：清掉本段旧尝试时只能恢复到影子分段已确认的正文，
+                    # 不能把无标识分段整体清空（否则前面的无标识 step 会被抹掉）
                     chunks.append({
                         "type": "text_replace",
-                        "text": "",
+                        "text": self._plain_prefix() if key is None else "",
                         **_key_fields(key),
                         "reason": "retry",
                     })
@@ -153,7 +235,8 @@ class DshStreamReconciler:
                 return []
             st.seen_indexes.add(raw_index)
 
-        self._last_plain_sig = None
+        # 新的增量开始：此前无标识完整消息的修正窗口结束（与旧行为一致）
+        self._plain_last_msg = None
         st.visible += text
         st.streamed = True
         chunks.append({"type": "delta", "text": text, **_key_fields(key)})
@@ -230,6 +313,55 @@ class DshStreamReconciler:
                         chunks.append({"type": "tool", "text": summary})
         return chunks
 
+    def _finalize_plain_stream(
+        self,
+        st: _StepState,
+        content: list[Any],
+        full_text: str,
+        tool_summaries: list[str],
+    ) -> list[dict[str, Any]]:
+        """结算落在无标识分段里的流式状态：发「前缀 + 最终正文」合并替换。"""
+        chunks: list[dict[str, Any]] = []
+        prefix = self._plain_prefix()
+        if st.streamed:
+            pending: dict[str, Any] | None = None
+            if st.visible != full_text:
+                self.replacements += 1
+                pending = {
+                    "type": "text_replace",
+                    "text": prefix + full_text,
+                    "reason": "reconcile",
+                }
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                block_type = block.get("type")
+                if block_type == "text":
+                    if pending is not None and str(block.get("text") or ""):
+                        chunks.append(pending)
+                        pending = None
+                elif block_type == "tool-call":
+                    summary = self._tool_summary(block)
+                    if summary:
+                        chunks.append({"type": "tool", "text": summary})
+            if pending is not None:
+                chunks.append(pending)
+        else:
+            # 没有流式文本：按块顺序追加 delta（自然接在已有前缀之后）
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                block_type = block.get("type")
+                if block_type == "text":
+                    text = str(block.get("text") or "")
+                    if text:
+                        chunks.append({"type": "delta", "text": text})
+                elif block_type == "tool-call":
+                    summary = self._tool_summary(block)
+                    if summary:
+                        chunks.append({"type": "tool", "text": summary})
+        return chunks
+
     def _on_message(self, event: dict[str, Any]) -> list[dict[str, Any]]:
         data = event.get("data")
         key = step_key_of(data)
@@ -242,7 +374,7 @@ class DshStreamReconciler:
                 self._bound_completed()
             else:
                 self._active.pop(None, None)
-            self._last_plain_sig = None
+                self._plain_last_msg = None
             return []
 
         full_text_parts: list[str] = []
@@ -259,6 +391,7 @@ class DshStreamReconciler:
                     tool_summaries.append(summary)
         full_text = "".join(full_text_parts)
         signature = (full_text, tuple(tool_summaries))
+        identity = _message_identity(data, message)
 
         if key is not None:
             if key in self._completed:
@@ -266,20 +399,25 @@ class DshStreamReconciler:
                 if previous[:2] == signature:
                     self.duplicate_messages += 1
                     return []
-                # 同 step 不同内容（兼容旧桩数据/异常上游）：该 step 已结算过，
-                # 正文用 text_replace 整段覆盖，不能继续追加 delta（否则 AB 变 AAB）。
                 chunks: list[dict[str, Any]] = []
                 if full_text != previous[0]:
                     self.replacements += 1
-                    emit_fields = (
-                        _key_fields(None) if previous[2] else _key_fields(key)
-                    )
-                    chunks.append({
-                        "type": "text_replace",
-                        "text": full_text,
-                        **emit_fields,
-                        "reason": "reconcile",
-                    })
+                    if previous[2]:
+                        # 该 step 的正文落在无标识分段：更新对应影子分段并重发
+                        # 合并正文，其它无标识 step 的正文保持不变。
+                        self._plain_set_part(("step", key), full_text)
+                        chunks.append({
+                            "type": "text_replace",
+                            "text": self._plain_combined(),
+                            "reason": "reconcile",
+                        })
+                    else:
+                        chunks.append({
+                            "type": "text_replace",
+                            "text": full_text,
+                            **_key_fields(key),
+                            "reason": "reconcile",
+                        })
                 chunks.extend(self._new_tool_chunks(tool_summaries, previous[1]))
                 self._completed[key] = (
                     full_text, tuple(tool_summaries), previous[2],
@@ -287,54 +425,151 @@ class DshStreamReconciler:
                 return chunks
 
             st = self._active.pop(key, None)
-            emit_key_fields = _key_fields(key)
-            adopted_plain = False
-            if st is None:
-                # 无 turn/step 的旧流随后拿到带标识的消息：沿用已流式状态，
-                # 避免把已展示的增量当成不存在而重复输出整段
-                plain = self._active.get(None)
-                if plain is not None and plain.streamed:
-                    st = self._active.pop(None)
-                    adopted_plain = True
-                    emit_key_fields = _key_fields(None)
-                else:
-                    st = _StepState(key=key)
+            if st is not None:
+                # 该 step 自己有流式状态：正常按 (turn, step) 对账
+                chunks = self._finalize_message(
+                    st, _key_fields(key), content, full_text, tool_summaries,
+                )
+                self._completed[key] = (
+                    full_text, tuple(tool_summaries), False,
+                )
+                self._bound_completed()
+                return chunks
+
+            # 无 turn/step 的旧流随后拿到带标识的消息：沿用已流式状态，
+            # 整段并入无标识分段（发合并后的完整正文，避免键顺序/重复问题）
+            plain = self._active.pop(None, None)
+            if plain is not None and plain.streamed:
+                chunks = self._finalize_plain_stream(
+                    plain, content, full_text, tool_summaries,
+                )
+                self._plain_set_part(("step", key), full_text)
+                self._completed[key] = (
+                    full_text, tuple(tool_summaries), True,
+                )
+                self._plain_last_msg = None
+                self._bound_completed()
+                return chunks
+
+            # 没有任何流式状态：保持旧行为，按 content 块顺序输出带标识 delta
             chunks = self._finalize_message(
-                st, emit_key_fields, content, full_text, tool_summaries,
+                _StepState(key=key),
+                _key_fields(key),
+                content,
+                full_text,
+                tool_summaries,
             )
             self._completed[key] = (
-                full_text, tuple(tool_summaries), adopted_plain,
+                full_text, tuple(tool_summaries), False,
             )
             self._bound_completed()
-            self._last_plain_sig = None
             return chunks
 
-        # 无标识消息（旧流）
+        # ---- 无标识消息（旧流） ----
         st = self._active.pop(None, None)
-        if st is None and self._last_plain_sig is not None:
-            previous_plain = self._last_plain_sig
-            if previous_plain == signature:
+        if st is None and self._plain_last_msg is not None:
+            last = self._plain_last_msg
+            if last["sig"] == signature:
                 self.duplicate_messages += 1
                 return []
-            # 同无标识流再次收到不同完整消息：已输出过旧正文，改用 text_replace
-            # 覆盖该无标识分段（不再追加 delta 拼成 AAB）。
+            prev_identity = str(last.get("identity") or "")
+            if identity and prev_identity and identity != prev_identity:
+                # 身份不同的两条无标识完整消息 → 视为两个独立回复，追加新影子分段
+                chunks = self._finalize_message(
+                    _StepState(key=None),
+                    _key_fields(None),
+                    content,
+                    full_text,
+                    tool_summaries,
+                )
+                token = self._new_plain_msg_token()
+                self._plain_parts.append((token, full_text))
+                self._plain_last_msg = {
+                    "token": token,
+                    "sig": signature,
+                    "identity": identity,
+                    "text": full_text,
+                    "tools": tuple(tool_summaries),
+                }
+                return chunks
+            # 同无标识流再次收到不同完整消息：按同一消息影子分段的修正处理，
+            # 重发「前缀 + 新正文」合并替换（不再追加 delta 拼成 AAB）。
             chunks = []
-            if full_text != previous_plain[0]:
+            if full_text != last["text"]:
                 self.replacements += 1
+                self._plain_set_part(last["token"], full_text)
                 chunks.append({
                     "type": "text_replace",
-                    "text": full_text,
+                    "text": self._plain_combined(),
                     "reason": "reconcile",
                 })
-            chunks.extend(self._new_tool_chunks(tool_summaries, previous_plain[1]))
-            self._last_plain_sig = signature
+            chunks.extend(
+                self._new_tool_chunks(tool_summaries, tuple(last.get("tools") or ()))
+            )
+            self._plain_last_msg = {
+                **last,
+                "sig": signature,
+                "identity": identity or prev_identity,
+                "text": full_text,
+                "tools": tuple(tool_summaries),
+            }
             return chunks
+
         if st is None:
-            st = _StepState(key=None)
-        chunks = self._finalize_message(
-            st, _key_fields(None), content, full_text, tool_summaries,
+            # 反向兼容：step1 增量后再来一条无标识完整消息（无无标识流状态），
+            # 若恰好只有一个带标识 step 正在流式中，视为该 step 的收尾消息。
+            keyed_active = [
+                (k, state) for k, state in self._active.items()
+                if k is not None and state.streamed
+            ]
+            if len(keyed_active) == 1:
+                sole_key, sole_state = keyed_active[0]
+                self._active.pop(sole_key, None)
+                chunks = self._finalize_message(
+                    sole_state,
+                    _key_fields(sole_key),
+                    content,
+                    full_text,
+                    tool_summaries,
+                )
+                self._completed[sole_key] = (
+                    full_text, tuple(tool_summaries), False,
+                )
+                self._bound_completed()
+                return chunks
+
+            # 无流式状态的无标识完整消息：作为新的无标识影子分段输出并记录
+            chunks = self._finalize_message(
+                _StepState(key=None),
+                _key_fields(None),
+                content,
+                full_text,
+                tool_summaries,
+            )
+            token = self._new_plain_msg_token()
+            self._plain_parts.append((token, full_text))
+            self._plain_last_msg = {
+                "token": token,
+                "sig": signature,
+                "identity": identity,
+                "text": full_text,
+                "tools": tuple(tool_summaries),
+            }
+            return chunks
+
+        # 无标识增量流结束后收到无标识完整消息：合并到无标识分段
+        chunks = self._finalize_plain_stream(
+            st, content, full_text, tool_summaries,
         )
-        self._last_plain_sig = signature
+        token = self._new_plain_msg_token()
+        self._plain_parts.append((token, full_text))
+        self._plain_last_msg = {
+            "token": token,
+            "sig": signature,
+            "identity": identity,
+            "text": full_text,
+            "tools": tuple(tool_summaries),
+        }
         return chunks
 
     def _bound_completed(self) -> None:

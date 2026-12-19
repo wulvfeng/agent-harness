@@ -46,6 +46,10 @@ class TextAccumulator:
     同一 key 的多次追加合并到同一分段；``text.replace`` 只覆盖对应分段，
     不影响其它 ``(turn, step)`` 已生成的有效正文。分段顺序按首次出现位置
     保留，最终正文 = 各分段按该顺序拼接。
+
+    无标识事件（缺 ``turn/step``）全部落到同一个 ``None`` 分段（前端对应
+    ``__plain__``）；需要多个独立分段的流必须携带 ``turn/step``，无标识旧流
+    由上游 reconciler 负责把已认领的正文迁到带标识分段后再清空无标识段。
     """
 
     def __init__(self) -> None:
@@ -91,9 +95,22 @@ class TextAccumulator:
         self._segments[key] += value
 
     def replace(self, text: str, payload: Any = None) -> None:
-        """用完整文本替换对应分段（重试清空 / 最终对账修正）。"""
+        """用完整文本替换对应分段（重试清空 / 最终对账修正）。
+
+        ``text`` 为空表示重试清空：把该分段整体移除（不留空段在前），后续同 key
+        的增量按新的时间顺序重新起段 —— 这样无标识分段被迁移清空后，新无标识
+        内容会排在已迁出的 ``(turn, step)`` 分段之后，拼接顺序仍正确。
+        """
         value = str(text or "")
         key = text_key_of(payload)
+        if not value:
+            if key in self._segments:
+                self._segments.pop(key, None)
+                try:
+                    self._order.remove(key)
+                except ValueError:
+                    pass
+            return
         if key not in self._segments:
             self._order.append(key)
         self._segments[key] = value

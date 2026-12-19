@@ -33,6 +33,23 @@ class TextAccumulatorTests(unittest.TestCase):
         self.assertFalse(acc.apply(None))
         self.assertEqual(acc.text(), "ABC")
 
+    def test_replace_empty_drops_segment_and_reorders(self):
+        """text_replace 空串（重试清空/迁移释放）移除分段，后续同键增量重新起段。"""
+        acc = TextAccumulator()
+        acc.append("A", {"turn": 1, "step": 1})
+        acc.append("B", {"turn": 1, "step": 2})
+        acc.replace("", {"turn": 1, "step": 1})
+        self.assertEqual(acc.segments(), [{"text": "B", "turn": 1, "step": 2}])
+        acc.append("C", None)
+        self.assertEqual(acc.text(), "BC")
+        self.assertEqual(acc.segments(), [
+            {"text": "B", "turn": 1, "step": 2},
+            {"text": "C"},
+        ])
+        # replace 空串作用于不存在的分段是空操作
+        acc.replace("", {"turn": 9, "step": 9})
+        self.assertEqual(acc.text(), "BC")
+
     def test_keyless_and_plain_order(self):
         acc = TextAccumulator()
         acc.append("A")

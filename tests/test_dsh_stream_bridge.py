@@ -38,6 +38,7 @@ from agent_harness.backends.dsh_stream_state import (
     DshStreamReconciler,
     merge_delta_chunks,
 )
+from agent_harness import TextAccumulator
 from agent_harness.events import EventType, _events_for_chunk
 
 
@@ -58,8 +59,13 @@ def _chunk(text: str, *, turn=1, step=1, attempt="s:1", index=0) -> dict:
     return {"type": STREAM_BRIDGE_EVENT_TYPE, "data": data}
 
 
-def _message(blocks: list[dict], *, turn=1, step=1, with_meta=True) -> dict:
-    data: dict = {"message": {"role": "assistant", "content": list(blocks)}}
+def _message(
+    blocks: list[dict], *, turn=1, step=1, with_meta=True, msg_id: str | None = None,
+) -> dict:
+    message: dict = {"role": "assistant", "content": list(blocks)}
+    if msg_id is not None:
+        message["id"] = msg_id
+    data: dict = {"message": message}
     if with_meta and turn is not None:
         data["turn"] = turn
     if with_meta and step is not None:
@@ -297,6 +303,123 @@ class ReconcilerTests(unittest.TestCase):
             elif chunk["type"] == "text_replace":
                 segments["__plain__"] = chunk["text"]
         self.assertEqual(segments["__plain__"], "ABC")
+
+    def test_multiple_keyless_steps_do_not_overwrite_each_other(self):
+        """无标识 step 连续出现：合并到同一无标识分段，各段正文都保留且顺序正确。"""
+        r = _reconciler()
+        acc = TextAccumulator()
+        chunks: list[dict] = []
+        chunks += r.feed(_chunk("A", turn=None, step=None, attempt="s:1", index=0))
+        chunks += r.feed(_message([{"type": "text", "text": "A"}], turn=1, step=1))
+        chunks += r.feed(_chunk("B", turn=None, step=None, attempt="s:2", index=0))
+        chunks += r.feed(_message([{"type": "text", "text": "BC"}], turn=2, step=2))
+        for chunk in chunks:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "ABC")
+        # 简易按 key 拼接器（保留空段、不删键）也必须得到 ABC，不能是 BCA/BC
+        segments: dict[str, str] = {}
+        for chunk in chunks:
+            key = (
+                f"{chunk['turn']}:{chunk['step']}"
+                if isinstance(chunk.get("turn"), int) and isinstance(chunk.get("step"), int)
+                else "__plain__"
+            )
+            if chunk["type"] == "delta":
+                segments[key] = segments.get(key, "") + chunk["text"]
+            elif chunk["type"] == "text_replace":
+                segments[key] = chunk["text"]
+        self.assertEqual("".join(segments.values()), "ABC")
+        self.assertEqual(acc.segments(), [{"text": "ABC"}])
+        # 第三段无标识 step：继续累计为 ABCD
+        more = r.feed(_chunk("D", turn=None, step=None, attempt="s:3", index=0))
+        more += r.feed(_message([{"type": "text", "text": "D"}], turn=3, step=3))
+        for chunk in more:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "ABCD")
+        self.assertEqual(acc.segments(), [{"text": "ABCD"}])
+
+    def test_bound_plain_step_correction_preserves_other_plain_parts(self):
+        """无标识分段内某个 step 后续修正只替换自己的影子分段，其它 step 不受影响。"""
+        r = _reconciler()
+        chunks: list[dict] = []
+        chunks += r.feed(_chunk("A", turn=None, step=None, index=0))
+        chunks += r.feed(_message([{"type": "text", "text": "A"}], turn=1, step=1))
+        chunks += r.feed(_chunk("B", turn=None, step=None, attempt="s:2", index=0))
+        chunks += r.feed(_message([{"type": "text", "text": "BC"}], turn=2, step=2))
+        fix1 = r.feed(_message([{"type": "text", "text": "AX"}], turn=1, step=1))
+        self.assertEqual(fix1, [{
+            "type": "text_replace", "text": "AXBC", "reason": "reconcile",
+        }])
+        fix2 = r.feed(_message([{"type": "text", "text": "BZ"}], turn=2, step=2))
+        self.assertEqual(fix2, [{
+            "type": "text_replace", "text": "AXBZ", "reason": "reconcile",
+        }])
+        acc = TextAccumulator()
+        for chunk in chunks + fix1 + fix2:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "AXBZ")
+        self.assertEqual(acc.segments(), [{"text": "AXBZ"}])
+
+    def test_keyless_message_after_adopted_plain_appends_to_same_segment(self):
+        """已认领的无标识分段后又来无标识完整消息：追加到同一无标识分段。"""
+        r = _reconciler()
+        acc = TextAccumulator()
+        chunks: list[dict] = []
+        chunks += r.feed(_chunk("A", turn=None, step=None, index=0))
+        chunks += r.feed(_message([{"type": "text", "text": "A"}], turn=1, step=1))
+        chunks += r.feed(_message([{"type": "text", "text": "B"}], with_meta=False))
+        for chunk in chunks:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "AB")
+        self.assertEqual(acc.segments(), [{"text": "AB"}])
+
+    def test_keyed_delta_then_keyless_message_finalizes_sole_step(self):
+        """step1 增量后收到无标识完整消息：归属唯一在流的 step，不再多出无标识副本。"""
+        r = _reconciler()
+        first = r.feed(_chunk("A", step=1, index=0))
+        second = r.feed(_message([{"type": "text", "text": "A"}], with_meta=False))
+        self.assertEqual(first, [{"type": "delta", "text": "A", "turn": 1, "step": 1}])
+        self.assertEqual(second, [])
+        acc = TextAccumulator()
+        for chunk in first + second:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "A")
+
+    def test_keyed_delta_then_keyless_message_reconciles_with_step_key(self):
+        r = _reconciler()
+        r.feed(_chunk("A", step=1, index=0))
+        out = r.feed(_message([{"type": "text", "text": "AB"}], with_meta=False))
+        self.assertEqual(out, [{
+            "type": "text_replace", "text": "AB", "turn": 1, "step": 1,
+            "reason": "reconcile",
+        }])
+
+    def test_keyless_messages_with_distinct_identity_append(self):
+        """无标识连续完整消息身份不同：视为两个独立回复追加，不丢掉第一段。"""
+        r = _reconciler()
+        acc = TextAccumulator()
+        chunks: list[dict] = []
+        chunks += r.feed(_message([{"type": "text", "text": "A"}], with_meta=False, msg_id="m1"))
+        chunks += r.feed(_message([{"type": "text", "text": "B"}], with_meta=False, msg_id="m2"))
+        for chunk in chunks:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "AB")
+        # 同身份内容变化 → 仍按同一分段修正（text_replace 覆盖）
+        r2 = _reconciler()
+        r2.feed(_message([{"type": "text", "text": "A"}], with_meta=False, msg_id="m1"))
+        fix = r2.feed(_message([{"type": "text", "text": "AC"}], with_meta=False, msg_id="m1"))
+        self.assertEqual(fix[0]["type"], "text_replace")
+        self.assertEqual(fix[0]["text"], "AC")
+
+    def test_keyless_messages_without_identity_replace_and_document(self):
+        """无可靠身份时的兼容策略：同一无标识分段按修正覆盖（不拼成 AAB）。"""
+        r = _reconciler()
+        first = r.feed(_message([{"type": "text", "text": "A"}], with_meta=False))
+        second = r.feed(_message([{"type": "text", "text": "B"}], with_meta=False))
+        self.assertEqual(first, [{"type": "delta", "text": "A"}])
+        self.assertEqual(second, [
+            {"type": "text_replace", "text": "B", "reason": "reconcile"},
+        ])
 
     def test_second_message_same_step_replaces_instead_of_appending(self):
         """同 step 完整消息先 A 后 AB：第二次用 text_replace 覆盖，不拼成 AAB。"""

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.2 (2026-12-19)
+
+### DSH 流式收尾项（无标识流兼容策略 + 分段顺序）
+
+- **P2 无标识旧流兼容策略明确化**：没有 `turn/step` 的事件只作为单段旧流兜底，并在模块文档写清边界；正常 DSH 桥接/完整事件均携带 `turn/step`，不受影响。
+- **P2 多个无标识 step 不再互相覆盖**：无标识分段内部维护有序影子分段（已认领 step / 无标识完整消息），任一影子分段变化时向无标识分段发「合并后的完整正文」`text_replace`，不留下空段占位、也不制造额外键顺序问题；连续 `无标识 A/step1、无标识 B/step2(BC)` 在 TextAccumulator、前端及简易按 key 拼接器下均得到 `ABC`（而非 `BC`）。
+- **P2 反向孤立场景**：带标识 step 正在流式时收到无标识完整消息，若恰好只有一个在流 step，则视为该 step 的收尾（按其 `(turn, step)` 结算/修正），不再多出无标识副本造成 `AA`。
+- **P2 连续无标识完整消息策略**：优先使用消息身份（`message.id` / `messageId` / `message_id` / `data.messageId` / `attemptId`）——身份不同视为独立回复追加、身份相同视为同段修正；缺少身份时默认按同一无标识分段的修正覆盖（避免 `A→AB` 拼成 `AAB`），边界写入文档。
+- **分段清空语义统一**：`TextAccumulator.replace("")` 与前后台聊天气泡 `applyTextReplace("")` 改为移除空分段（后续同 key 增量重新起段），保证无标识段迁移/重试清空后拼接顺序正确。
+- **验证**：新增 7 项 Reconciler / TextAccumulator 回归用例，全量 **406 tests OK**；真实 dsh `0.3.0rc2`（独立包）与 `0.2.2rc2`（主项目）各配合本地假 Anthropic Messages SSE 网关 E2E 通过（增量实时到达、`done` 正文无重复）；Portal `useWorkflowRun` 实时预览改为按 `(turn, step)` 分段累计后截尾 400 字。
+
 ## 1.2.1 (2026-12-19)
 
 ### DSH 流式审查剩余项修复（P1–P3）
