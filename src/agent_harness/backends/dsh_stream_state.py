@@ -42,14 +42,25 @@
    c. 无标识完整消息到达时若没有无标识流状态、且恰好只有一个带标识 step 仍在
       流式中，视为该 step 的收尾消息（按其 ``(turn, step)`` 结算/修正），不会
       凭空多出一份无标识副本（避免 ``A + A = AA``）。
-   d. 无标识连续完整消息缺少可靠身份时无法区分「修正」与「两个独立回复」：
-      默认按**同一无标识消息分段的修正**处理（内容不同则合并后 ``text_replace``
-      覆盖，避免 ``A → AB`` 拼成 ``AAB``）；若两条消息都带可识别的消息身份
-      （``message.id`` / ``messageId`` / ``data.messageId`` / ``attemptId``）且
-      身份不同，则按**独立回复**追加为新影子分段（输出 ``delta`` 追加）。
+   d. 无标识连续完整消息的判断顺序**身份优先于内容**：
+      1) 两条消息都带可识别的消息身份（``message.id`` / ``messageId`` /
+         ``message_id`` / ``data.messageId`` / ``data.attemptId``）且身份不同
+         → 按**独立回复**追加为新影子分段（即使正文相同也保留，输出 ``AA``）；
+      2) 身份相同且内容相同 → 重复消息丢弃；
+      3) 身份相同但内容不同 → 同一影子分段的修正（``text_replace`` 覆盖）；
+      4) 缺少身份 → 按内容兼容判断：相同丢弃，不同按同一分段的修正覆盖
+         （避免 ``A → AB`` 拼成 ``AAB``）。
       注意所有无标识内容仍共用消费端的同一个无标识键，需要完整多 step 分段
       语义时上游必须携带 ``turn/step``。
-6. **幂等**：重复 ``assistant/message``（同 step 同签名）静默丢弃。
+   e. **已知兼容性限制**：带标识与无标识分段交替出现时（如「无标识 A →
+      step1 完成 → 带标识 step2 B → 无标识 C → step3 完成」），无标识内容
+      始终落在同一个无标识键里，消费端可能先看到 ``AC`` 再看到带标识的 ``B``
+      而得到 ``ACB``。这是旧流单键语义的固有边界，正常 DSH 事件都带
+      ``turn/step``，不会触发；如需修复需消费端协议级改动，暂不处理。
+6. **幂等**：重复 ``assistant/message``（同 step 同签名）静默丢弃；无标识流
+   被反向认领（唯一在流式 step 的收尾消息）后同样记录消息身份与签名，迟到的
+   重复无标识完整消息不会再次输出；同身份内容变化时按该 step 的 ``(turn, step)``
+   发 ``text_replace`` 修正。
 
 合并窗口
 -------------------------------------------------------------------
@@ -469,12 +480,12 @@ class DshStreamReconciler:
         st = self._active.pop(None, None)
         if st is None and self._plain_last_msg is not None:
             last = self._plain_last_msg
-            if last["sig"] == signature:
-                self.duplicate_messages += 1
-                return []
             prev_identity = str(last.get("identity") or "")
-            if identity and prev_identity and identity != prev_identity:
-                # 身份不同的两条无标识完整消息 → 视为两个独立回复，追加新影子分段
+            distinct_identity = bool(
+                identity and prev_identity and identity != prev_identity
+            )
+            if distinct_identity:
+                # 身份优先于内容：不同消息 ID 即使正文相同也是两条独立回复
                 chunks = self._finalize_message(
                     _StepState(key=None),
                     _key_fields(None),
@@ -486,26 +497,44 @@ class DshStreamReconciler:
                 self._plain_parts.append((token, full_text))
                 self._plain_last_msg = {
                     "token": token,
+                    "key": None,
                     "sig": signature,
                     "identity": identity,
                     "text": full_text,
                     "tools": tuple(tool_summaries),
                 }
                 return chunks
+            if last["sig"] == signature:
+                # 同身份同内容，或双方都缺身份时的重复投递
+                self.duplicate_messages += 1
+                return []
             # 同无标识流再次收到不同完整消息：按同一消息影子分段的修正处理，
             # 重发「前缀 + 新正文」合并替换（不再追加 delta 拼成 AAB）。
+            key = last.get("key")
             chunks = []
             if full_text != last["text"]:
                 self.replacements += 1
-                self._plain_set_part(last["token"], full_text)
-                chunks.append({
-                    "type": "text_replace",
-                    "text": self._plain_combined(),
-                    "reason": "reconcile",
-                })
+                if key is not None:
+                    # 反向认领后被修正：该 step 正文在带标识分段里，按原
+                    # (turn, step) 发 text_replace，不触碰其它无标识分段
+                    chunks.append({
+                        "type": "text_replace",
+                        "text": full_text,
+                        **_key_fields(key),
+                        "reason": "reconcile",
+                    })
+                else:
+                    self._plain_set_part(last["token"], full_text)
+                    chunks.append({
+                        "type": "text_replace",
+                        "text": self._plain_combined(),
+                        "reason": "reconcile",
+                    })
             chunks.extend(
                 self._new_tool_chunks(tool_summaries, tuple(last.get("tools") or ()))
             )
+            if key is not None:
+                self._completed[key] = (full_text, tuple(tool_summaries), False)
             self._plain_last_msg = {
                 **last,
                 "sig": signature,
@@ -535,6 +564,16 @@ class DshStreamReconciler:
                 self._completed[sole_key] = (
                     full_text, tuple(tool_summaries), False,
                 )
+                # 记录已消费的无标识完整消息：迟到/重复的同一条消息按身份+
+                # 签名去重，不再被当成新的无标识正文（避免 A + A = AA）
+                self._plain_last_msg = {
+                    "token": None,
+                    "key": sole_key,
+                    "sig": signature,
+                    "identity": identity,
+                    "text": full_text,
+                    "tools": tuple(tool_summaries),
+                }
                 self._bound_completed()
                 return chunks
 
@@ -550,6 +589,7 @@ class DshStreamReconciler:
             self._plain_parts.append((token, full_text))
             self._plain_last_msg = {
                 "token": token,
+                "key": None,
                 "sig": signature,
                 "identity": identity,
                 "text": full_text,

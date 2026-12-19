@@ -394,6 +394,74 @@ class ReconcilerTests(unittest.TestCase):
             "reason": "reconcile",
         }])
 
+    def test_keyless_messages_distinct_identity_same_text_both_kept(self):
+        """不同消息 ID 但正文相同：身份优先于内容，视为两条独立回复（AA）。"""
+        r = _reconciler()
+        acc = TextAccumulator()
+        chunks: list[dict] = []
+        chunks += r.feed(
+            _message([{"type": "text", "text": "A"}], with_meta=False, msg_id="msg-1")
+        )
+        chunks += r.feed(
+            _message([{"type": "text", "text": "A"}], with_meta=False, msg_id="msg-2")
+        )
+        for chunk in chunks:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "AA")
+
+    def test_reverse_adopted_keyless_message_duplicate_is_ignored(self):
+        """反向认领后重复投递同一条无标识完整消息不得再追加一份正文。"""
+        r = _reconciler()
+        acc = TextAccumulator()
+        chunks: list[dict] = []
+        chunks += r.feed(_chunk("A", step=1, index=0))
+        chunks += r.feed(
+            _message([{"type": "text", "text": "A"}], with_meta=False, msg_id="m1")
+        )
+        chunks += r.feed(
+            _message([{"type": "text", "text": "A"}], with_meta=False, msg_id="m1")
+        )
+        for chunk in chunks:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "A")
+        self.assertEqual(r.duplicate_messages, 1)
+
+    def test_reverse_adopted_keyless_message_revision_uses_step_key(self):
+        """反向认领后同身份内容变化：按原 (turn, step) 发 text_replace 修正。"""
+        r = _reconciler()
+        r.feed(_chunk("A", step=1, index=0))
+        first = r.feed(
+            _message([{"type": "text", "text": "A"}], with_meta=False, msg_id="m1")
+        )
+        self.assertEqual(first, [])
+        fix = r.feed(
+            _message([{"type": "text", "text": "AB"}], with_meta=False, msg_id="m1")
+        )
+        self.assertEqual(fix, [{
+            "type": "text_replace", "text": "AB", "turn": 1, "step": 1,
+            "reason": "reconcile",
+        }])
+        self.assertEqual(r.feed(
+            _message([{"type": "text", "text": "AB"}], with_meta=False, msg_id="m1")
+        ), [])
+        self.assertEqual(r.duplicate_messages, 1)
+
+    def test_reverse_adopted_keyless_message_distinct_identity_appends(self):
+        """反向认领后另一条不同身份的无标识消息：独立回复追加，不覆盖已认领段。"""
+        r = _reconciler()
+        acc = TextAccumulator()
+        chunks: list[dict] = []
+        chunks += r.feed(_chunk("A", step=1, index=0))
+        chunks += r.feed(
+            _message([{"type": "text", "text": "A"}], with_meta=False, msg_id="m1")
+        )
+        chunks += r.feed(
+            _message([{"type": "text", "text": "A"}], with_meta=False, msg_id="m2")
+        )
+        for chunk in chunks:
+            acc.apply(chunk)
+        self.assertEqual(acc.text(), "AA")
+
     def test_keyless_messages_with_distinct_identity_append(self):
         """无标识连续完整消息身份不同：视为两个独立回复追加，不丢掉第一段。"""
         r = _reconciler()
