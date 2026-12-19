@@ -1,6 +1,13 @@
 # Changelog
 
-## 未发布
+## 1.1.8 (2026-12-19)
+
+### 新增：DSH 真流式输出（实时文本增量桥接）
+
+- **根因**：dsh 运行时内部有瞬态流式帧 `agent/assistant-stream`（`text-delta` / `reasoning-delta` / `tool-call-delta` 等，Web/Desktop 客户端据此逐 token 渲染），但官方 Python SDK 的 `sdk` profile（`sdk-jsonrpc-server`）只转发持久 `session/event`，不转发该瞬态帧；适配层此前只从 step 结束后的完整 `assistant/message` 取文本 → 页面表现为整段一次性输出。
+- **修复**：启动 dsh 时通过 `--patch` 注入纯 ESM 小插件（`codeforge-stream-bridge.mjs`，写入 `$DSH_HOME/patches/`），监听 `agent/assistant-stream`，把 `text-delta` 帧包装成 `session.event` 形状的 JSON-RPC 通知写到 stdout；Python 侧 `_session_event_forwarder` 原样接收，`_map_events` 映射为 `delta`（真 token 级流式），并在该 step 的完整 `assistant/message` 到达时跳过已流式输出的正文、只保留 `tool-call` 工具事件。写盘失败 / 插件缺失时回退旧行为（step 结束整段输出），不阻断对话。
+- 仅依赖 dsh 核心的 `agent/assistant-stream` 事件与 `--patch` 本地插件加载能力（0.2.2rc2 实测；0.3.x 源码核对一致）。
+- **验证**：新增 8 项单元测试（流式映射、正文去重、无桥接回退、启动期 patch 注入）；全量 **361 OK**；打包版 dsh runtime + 本地假 Messages SSE 网关端到端实测，文本增量按 0.5s 间隔实时到达且最终正文不重复。
 
 ### 基座 SDK 升级与兼容性记录
 
