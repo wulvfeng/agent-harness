@@ -1,0 +1,615 @@
+{
+  "schemaVersion": 1,
+  "runId": "7a7ae770-ef1d-4e67-b56e-ef8864a575da",
+  "mode": "update",
+  "phase": "generating",
+  "startedAt": "2026-12-16T16:17:32.625Z",
+  "language": "zh",
+  "languageChanged": true,
+  "requiredRewritePages": [],
+  "initialPages": [],
+  "sourceFingerprint": "sha256:83f4da41a0ed24019dc83c9a595e7f095fc8a4c581cf458b03b6f95f64347260",
+  "targetGitHead": "ae5459c239e8f7da1643321fe66f80a22357f261",
+  "actor": {
+    "producerActor": "openwiki/0.10.0",
+    "metadataModel": "qwen4"
+  },
+  "previousLastUpdate": null,
+  "beforeContentSnapshot": "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+  "preparedWiki": {
+    "generatedProvenance": []
+  },
+  "plan": {
+    "pages": [
+      {
+        "id": "9ba7311b-f9dd-4432-a232-1d6eaff7a834",
+        "path": "/openwiki/architecture/conversation-orchestration.md",
+        "title": "架构：会话编排层（RuntimePool / TurnJournal / Runner / TerminalPolicy / TextAccumulator）",
+        "purpose": "编排层职责与不变量：按 (owner, session key) 池化运行时的 RuntimePool、多轮 ConversationRunner、有界回放 TurnJournal、单步内核 StepRunner、终态真相源 TerminalPolicy/TerminalStream、共用正文累计组件 TextAccumulator。",
+        "seedPaths": [
+          "src/agent_harness/conversation.py",
+          "src/agent_harness/journal.py",
+          "src/agent_harness/pool.py",
+          "src/agent_harness/session.py",
+          "src/agent_harness/steps.py",
+          "src/agent_harness/terminal.py",
+          "src/agent_harness/text_accumulator.py",
+          "src/agent_harness/user_input.py",
+          "tests/test_journal.py",
+          "tests/test_pool.py",
+          "tests/test_session_manager.py",
+          "tests/test_steps.py",
+          "tests/test_terminal.py",
+          "tests/test_text_accumulator.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/overview.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md",
+          "/openwiki/workflows/pool-scheduling.md",
+          "/openwiki/workflows/step-execution.md",
+          "/openwiki/workflows/turn-replay-and-cancel.md"
+        ],
+        "instructions": [
+          "保持不变量清单：同会话串行/异会话并行、config_fp 变更重建、崩溃标 stale、空闲回收、Journal 快照隔离与 reset_required 三条件。",
+          "全文用中文；保留现有页已覆盖的 1.2.1 TextAccumulator 章节（按 (turn, step) 分段、received_chars 与 content_chars 口径），核对与 src/agent_harness/text_accumulator.py 模块文档一致。",
+          "回链 quickstart、conversation-turn、pool-scheduling、turn-replay-and-cancel、event-protocol。",
+          "用 mermaid 状态/时序图表达一轮事件从泵（_TurnEventPump）到 TerminalPolicy 终态收口、再 checkpoint → session.checkpointed → turn.completed 的顺序保证。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "17fe51f8-c6bf-44fe-9bfe-8fcf96da24ed",
+        "path": "/openwiki/architecture/overview.md",
+        "title": "架构总览：分层 Harness 抽象与模块地图",
+        "purpose": "分层结构（调用方 → 契约/注册表/生命周期核心层 → 编排层 → 基座适配层 → SDK 子进程）、零核心依赖与惰性 SDK 加载规则、stream()/stream_events() 双轨设计、源模块到职责的地图；更新版本与 backends/ 模块拆分后的模块地图。",
+        "seedPaths": [
+          "CHANGELOG.md",
+          "README.md",
+          "pyproject.toml",
+          "src/agent_harness/__init__.py",
+          "src/agent_harness/backends/codex.py",
+          "src/agent_harness/backends/dsh.py",
+          "src/agent_harness/backends/dsh_stream_bridge.py",
+          "src/agent_harness/backends/dsh_stream_state.py",
+          "src/agent_harness/capabilities.py",
+          "src/agent_harness/contracts.py",
+          "src/agent_harness/conversation.py",
+          "src/agent_harness/journal.py",
+          "src/agent_harness/pool.py",
+          "src/agent_harness/registry.py",
+          "src/agent_harness/scope.py",
+          "src/agent_harness/steps.py",
+          "src/agent_harness/terminal.py",
+          "src/agent_harness/text_accumulator.py",
+          "tests/test_lazy_import.py",
+          "tests/test_public_api.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/integrations/dsh-stream-bridging.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "保留零核心依赖（dependencies = []）、SDK import 仅限适配层且惰性（tests/test_lazy_import.py 子进程守护）、公共 API 兼容性承诺三条硬约束的出处链接。",
+          "修复 stale claim：模块地图需反映 backends/ 在 1.2.0 的拆分——dsh.py 保留同步 SDK 异步桥接主体，流式桥接插件安装与降级管理拆到 dsh_stream_bridge.py，流式增量对账状态机拆到 dsh_stream_state.py，JS 插件在 backends/resources/dsh_stream_bridge.js；公共组件新增 text_accumulator.py（TextAccumulator，1.2.1）。",
+          "全文用中文；保留 frontmatter 格式；用一张 mermaid 分层图表达调用方→核心层→编排层→适配层→SDK 子进程的依赖方向。",
+          "版本口径：当前 1.2.3；SDK 钉住 openai-codex==0.179.0、deepseek-harness-sdk==0.3.0rc2（与 runtime-bin 同版本）；不要把 1.1.8 当作最新版本叙述。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "717a6892-76ef-4fb2-bbd2-5151092f4d19",
+        "path": "/openwiki/concepts/capability-model.md",
+        "title": "概念：能力模型与沙盒档位（HarnessCapabilities / SandboxLevel）",
+        "purpose": "能力保守声明模型：HarnessCapabilities 字段与 StreamChunkSpec、SandboxLevel/SandboxScope 档位与两基座的默认档位映射（codex danger-full-access、dsh permission_mode=danger-full-access）、SkillReport/UsageRecord/UserInputRequest/ExecutionReport 数据形状、effort 档位。",
+        "seedPaths": [
+          "src/agent_harness/__init__.py",
+          "src/agent_harness/capabilities.py",
+          "src/agent_harness/config.py",
+          "src/agent_harness/effort.py",
+          "tests/test_capabilities.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/overview.md",
+          "/openwiki/concepts/configuration.md",
+          "/openwiki/integrations/codex-backend.md",
+          "/openwiki/integrations/dsh-backend.md",
+          "/openwiki/integrations/third-party-backend.md",
+          "/openwiki/quickstart.md"
+        ],
+        "instructions": [
+          "effort 默认 low 的口径以 __init__.py 模块文档与 effort.py 为准。",
+          "全文用中文；以 capabilities.py 当前定义为准，强调『没声明 = 不支持』的保守声明原则与 StreamChunkSpec（流式块契约）不要与 codex.service.StreamChunk（运行时块）混用的 __init__.py 注释。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "25f65dcc-7498-4ac4-8042-e623e16b8506",
+        "path": "/openwiki/concepts/configuration.md",
+        "title": "概念：配置体系（接入点配置 / config_fingerprint / effort / 环境变量）",
+        "purpose": "接入点配置 dict 的字段与校验、config_fingerprint 参与字段、effort 档位映射、GEN_* 等环境变量（含 1.2.x 新增的 GEN_DSH_STREAM_MODE / GEN_DSH_STREAM_COALESCE_MS）。",
+        "seedPaths": [
+          "README.md",
+          "src/agent_harness/backends/codex.py",
+          "src/agent_harness/backends/dsh.py",
+          "src/agent_harness/backends/dsh_stream_bridge.py",
+          "src/agent_harness/config.py",
+          "src/agent_harness/effort.py",
+          "tests/test_v040.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/overview.md",
+          "/openwiki/integrations/codex-backend.md",
+          "/openwiki/integrations/dsh-backend.md",
+          "/openwiki/integrations/dsh-stream-bridging.md",
+          "/openwiki/quickstart.md"
+        ],
+        "instructions": [
+          "全文用中文；核对 config_fingerprint 的 FINGERPRINT_FIELDS 与 effort.py 映射以当前源码为准。",
+          "强调版本硬钉与配置指纹驱动 RuntimePool 重建的关系，回链 pool-scheduling 与 dsh-stream-bridging。",
+          "补充 DSH 流式开关：GEN_DSH_STREAM_MODE（auto/bridge/off）与 GEN_DSH_STREAM_COALESCE_MS（默认 30ms；1.2.1 修复数字 0 不再被 _blank_to_none 误吞而正确关闭合并窗口）；出处见 backends/dsh_stream_bridge.py 模块文档与 CHANGELOG 1.2.0/1.2.1。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "a1da38b8-acdd-4bc6-be65-ef88fa0aa0ca",
+        "path": "/openwiki/concepts/context-handoff.md",
+        "title": "概念：上下文交接与滚动摘要（append_turn / TaskContext / 历史注入）",
+        "purpose": "滚动上下文摘要 append_turn 的截断与注入规则、TaskContext 合并语义、ResumeResult 携带的 context/task_context 在轮次编排中的消费方式、history 与 prompt 分离的口径。",
+        "seedPaths": [
+          "src/agent_harness/conversation.py",
+          "src/agent_harness/handoff.py",
+          "src/agent_harness/session.py",
+          "tests/test_conversation.py",
+          "tests/test_handoff.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md",
+          "/openwiki/workflows/session-resume-and-handoff.md"
+        ],
+        "instructions": [
+          "全文用中文；核对 handoff.py 的 CONTEXT_DEFAULT_MAX_CHARS / TASK_CONTEXT_VERSION 与 conversation.py 中 append_turn 调用（resumed 且有 history 时摘要从本轮重新起算）以当前源码为准。",
+          "说明 checkpoint 时 new_context/handoff_chars<=0 的分支与 metrics（history_injected / handoff_injected / task_context_injected）口径。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "9e636d44-7eec-4a16-83a0-4e2d91649e5f",
+        "path": "/openwiki/concepts/event-protocol.md",
+        "title": "概念：统一事件协议 v1（AgentEvent / EventType / 终态语义）",
+        "purpose": "AgentEvent 字段与 wire 格式、EventType 全量清单（含 text.replace）、turn_id/sequence 连续性规则、strict 终态契约、usage 归一化；补充 1.2.x 引入/强化的 text.replace 与 (turn, step)/attemptId 分段语义。",
+        "seedPaths": [
+          "src/agent_harness/backends/dsh_stream_state.py",
+          "src/agent_harness/events.py",
+          "src/agent_harness/terminal.py",
+          "src/agent_harness/text_accumulator.py",
+          "tests/test_dsh_stream_bridge.py",
+          "tests/test_events.py",
+          "tests/test_text_accumulator.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/architecture/overview.md",
+          "/openwiki/integrations/dsh-stream-bridging.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "保留 strict 契约（iter_session_events(strict=True) 首个终态生效）与序号每轮从 1 连续递增、ConversationRunner 写入前统一重排的口径。",
+          "修复 stale claim：以 src/agent_harness/events.py 当前内容为准核对事件类型表——EventType.TEXT_REPLACE = \"text.replace\"（legacy 块名 text_replace），data 含 text/reason/turn?/step?；1.2.0 起同一 step 内 attemptId 变化先发 text_replace(text=\"\") 清旧尝试再流新尝试。",
+          "全文用中文；保留 frontmatter 与既有结构。",
+          "补充说明：turn/step 由 dsh 流式桥接携带，无 turn/step 的事件落同一 None 分段（消费端 __plain__）；完整分段语义需上游携带 turn/step。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "8a9465cc-2442-439e-a38f-f84c066924de",
+        "path": "/openwiki/integrations/codex-backend.md",
+        "title": "集成：codex 基座（app-server 进程级单实例桥接）",
+        "purpose": "backends/codex.py 与 codex/service 的适配链路：接入点配置注入、协议映射、沙盒覆盖（Sandbox.full_access + danger-full-access 默认）、审批 handler 私有路径依赖、MCP 与技能收敛、会话恢复；SDK 版本 0.172.0→0.179.0 升级的适配口径。",
+        "seedPaths": [
+          "pyproject.toml",
+          "src/agent_harness/backends/codex.py",
+          "src/agent_harness/codex",
+          "src/agent_harness/mcp.py",
+          "src/agent_harness/skills.py",
+          "src/agent_harness/user_input.py",
+          "tests/test_contract.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/overview.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/integrations/dsh-backend.md",
+          "/openwiki/integrations/dsh-stream-bridging.md",
+          "/openwiki/integrations/skills-and-mcp.md",
+          "/openwiki/quickstart.md"
+        ],
+        "instructions": [
+          "保留审批通道依赖 SDK 内部结构（_sync._approval_handler）的警示与版本硬钉的关系，回链 configuration 与 dsh-stream-bridging（用户输入桥 user_input.py 为两基座共用）。",
+          "全文用中文；核对 SDK 版本口径为 openai-codex==0.179.0 / openai-codex-cli-bin==0.179.0（CHANGELOG 1.1.8：0.172.0→0.179.0；保留『仅确认影响现有对接时才调整适配』的适配原则与后续复查点：client_turn_id、thread/sample/textDelta、WebSearchProvider 已移除）。"
+        ],
+        "status": "skipped"
+      },
+      {
+        "id": "4378f673-60fd-44dc-8415-bd34c8a99272",
+        "path": "/openwiki/integrations/dsh-backend.md",
+        "title": "集成：dsh 基座（同步 SDK 异步桥接与运行时池）",
+        "purpose": "backends/dsh.py 的适配层：(cwd, model, 技能根, 权限档) 运行时分槽池、asyncio.wait_for 整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、共享 DSH_HOME 启动串行化、session home export/import、on_user_question 问答与审批泵；SDK 版本 0.2.2rc2→0.3.0rc2 升级口径。",
+        "seedPaths": [
+          "CHANGELOG.md",
+          "pyproject.toml",
+          "src/agent_harness/backends/dsh.py",
+          "src/agent_harness/backends/dsh_stream_bridge.py",
+          "src/agent_harness/session_home.py",
+          "src/agent_harness/user_input.py"
+        ],
+        "relatedPages": [
+          "/openwiki/concepts/configuration.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/integrations/dsh-stream-bridging.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/pool-scheduling.md",
+          "/openwiki/workflows/session-resume-and-handoff.md"
+        ],
+        "instructions": [
+          "CHANGELOG 1.1.8 升级复查点需反映：DSH 新增可选 time_zone 与恢复参数 permission_mode（省略会保留历史会话权限；若恢复后权限与请求档位不符优先复现该路径）——可引用 pyproject.toml dsh extra 注释。",
+          "全文用中文；更新版本口径：deepseek-harness-sdk==0.3.0rc2 + deepseek-harness-runtime-bin==0.3.0rc2（原 0.2.2rc2 叙述改为历史）；保留依赖混淆警示（PyPI 第三方同名 deepseek-harness 包）。",
+          "流式桥接实现已拆出：本页只保留概述与指向 dsh-stream-bridging 页的链接（dsh_stream_bridge.py / dsh_stream_state.py / resources/dsh_stream_bridge.js），不重复对账细节。",
+          "补充 1.2.0 P1：插件/patch 改为内容寻址不可变文件 + 进程内按 dsh_home 加锁 + os.replace 有限重试，修复 Windows 并发初始化时流式静默降级。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "3696db00-005c-43d3-b7f7-3f1f1bca6f73",
+        "path": "/openwiki/integrations/dsh-stream-bridging.md",
+        "title": "集成：DSH 流式桥接与增量对账（dsh_stream_bridge / dsh_stream_state / TextAccumulator）",
+        "purpose": "1.1.8–1.2.3 的 DSH 真流式链路：--patch 注入 JS 插件把 agent/assistant-stream 的 text-delta 包装成 session.event 通知、GEN_DSH_STREAM_MODE/COALESCE 配置、DshStreamReconciler 按 (turn, step) 多 step 独立状态与 attempt 过滤、最终对账与 text_replace 修正、无标识旧流兜底与影子分段策略、已知兼容性限制（ACB 边界）、消费端 TextAccumulator 口径。",
+        "seedPaths": [
+          "CHANGELOG.md",
+          "src/agent_harness/backends/dsh_stream_bridge.py",
+          "src/agent_harness/backends/dsh_stream_state.py",
+          "src/agent_harness/backends/resources/dsh_stream_bridge.js",
+          "src/agent_harness/events.py",
+          "src/agent_harness/text_accumulator.py",
+          "tests/test_dsh_stream_bridge.py",
+          "tests/test_text_accumulator.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/concepts/configuration.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/integrations/dsh-backend.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "全文用中文；这是本轮新增页。以 dsh_stream_state.py 模块文档（6 条关键规则 + 合并窗口）与 CHANGELOG 1.1.8/1.2.0/1.2.1/1.2.2/1.2.3 为权威口径组织内容。",
+          "必须覆盖：(turn, step, attemptId, index) 去重、retired_attempts 失效 attempt 过滤、assistant/message 最终对账、无标识旧流的影子分段合并与身份优先于内容的判断顺序（4 步）、反向认领幂等（1.2.3）、已知限制『带标识与无标识交替 → 消费端可能得 ACB』属旧流单键语义固有边界。",
+          "指标口径：received_chars（实际接收增量含重试撤回）vs content_chars（最终有效正文）；测试回归见 tests/test_dsh_stream_bridge.py 与 tests/test_text_accumulator.py。",
+          "用 mermaid 图表达数据流：dsh runtime agent/assistant-stream → JS 桥接插件 → session.event JSON-RPC → Python _session_event_forwarder → DshStreamReconciler → delta/text_replace/tool 块 → iter_session_events → ConversationRunner/StepRunner/TextAccumulator。",
+          "配置节：GEN_DSH_STREAM_MODE（auto/bridge/off）、GEN_DSH_STREAM_COALESCE_MS（默认 30ms、首片立即发送、工具/修正/done 前强制刷新、数字 0 正确关闭合并窗口）；写盘/加载失败一律降级非流式不阻断对话。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "570638f8-fcbc-462b-8725-ac61b0a357af",
+        "path": "/openwiki/integrations/skills-and-mcp.md",
+        "title": "集成：技能收敛与 MCP 清单注入（跨基座公共链路）",
+        "purpose": "逐轮技能收敛（enabled/disabled 开关、keep_system_skills、dsh 恒 supported=False 的原因）与 MCP 清单→codex config_overrides 纯翻译层（transport 类型、凭据只传环境变量名、mcp_servers 覆盖的 merge 语义限制）。",
+        "seedPaths": [
+          "src/agent_harness/backends/codex.py",
+          "src/agent_harness/mcp.py",
+          "src/agent_harness/skills.py",
+          "tests/test_contract.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/integrations/codex-backend.md",
+          "/openwiki/integrations/dsh-backend.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "全文用中文；保留 mcp.py 模块文档中的实测依据（2026-11-14、mcp_servers={} 不能覆盖继承表只能逐项 enabled=false）与凭据边界（env_vars/bearer_token_env_var 只收环境变量名，真实值经 CodexConfig(env=...) 注入子进程，不落配置/日志）。",
+          "说明技能收敛发生在轮次编排 SKILLS 阶段（回链 conversation-turn 的 ExecutionPhase）。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "aa1b80dc-ad81-4c01-8c9b-50f44e808095",
+        "path": "/openwiki/integrations/third-party-backend.md",
+        "title": "集成：第三方基座接入（写一个适配器 + 注册一行）",
+        "purpose": "从零接第三方基座的最小路径：适配器需实现的成员清单、能力保守声明（没声明=不支持）、registry.register() 一行注册、可选会话恢复方法（或 resume=False 走新会话）、业务代码零改动的验证方式。",
+        "seedPaths": [
+          "examples/custom_backend.py",
+          "examples/custom_backend_session.py",
+          "src/agent_harness/contracts.py",
+          "src/agent_harness/registry.py",
+          "src/agent_harness/scope.py",
+          "src/agent_harness/testing.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/overview.md",
+          "/openwiki/concepts/capability-model.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/testing/contract-guards.md",
+          "/openwiki/workflows/session-resume-and-handoff.md"
+        ],
+        "instructions": [
+          "保留硬约束：第三方适配器不得在核心层引入 SDK import；加新基座只改两处（适配器 + 注册一行）。",
+          "全文用中文；以 examples/custom_backend.py 与 examples/custom_backend_session.py 为骨架示例，强调两者不需要任何 SDK 即可运行（零依赖回归验证的最短路径）。",
+          "契约不变量（终态唯一、序号递增、提前退出关闭上游流、cancel 可用）回链 testing/contract-guards，不重复展开。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "fda9486e-6b0a-43d4-95c6-4abfb46acf93",
+        "path": "/openwiki/testing/contract-guards.md",
+        "title": "测试：BackendContract 契约守卫（给新基座写契约测试）",
+        "purpose": "agent_harness.testing.BackendContract 的用法与不变量清单：运行时启停、会话异步上下文管理器、事件协议（类型合法/序号递增）、至多一个终态、缺失终态 strict 拒绝、首个终态后停止消费、提前退出关闭上游流、usage 可解析、cancel() 可用；raw_stream_timeout 默认 30 秒与各阶段超时覆盖点。",
+        "seedPaths": [
+          "examples/custom_backend.py",
+          "src/agent_harness/contracts.py",
+          "src/agent_harness/terminal.py",
+          "src/agent_harness/testing.py",
+          "tests/test_testing_contract.py"
+        ],
+        "relatedPages": [
+          "/openwiki/concepts/capability-model.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/integrations/third-party-backend.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/testing/test-suite.md"
+        ],
+        "instructions": [
+          "全文用中文；以 src/agent_harness/testing.py 当前实现为准列出可覆盖钩子（create_backend / prompt / session_kwargs / check_ask / check_cancel / raw_stream_timeout）。",
+          "用 mermaid 或列表表达每条不变量对应的断言场景；回链 third-party-backend 的接入步骤。"
+        ],
+        "status": "complete",
+        "completedBy": "openwiki/0.10.0"
+      },
+      {
+        "id": "397fe933-0416-48b5-ac64-b8937d1ce16a",
+        "path": "/openwiki/testing/test-suite.md",
+        "title": "测试：套件布局、运行方式与关键守卫",
+        "purpose": "测试运行口径（python -m unittest discover -s tests -t . -v、tests/__init__.py sys.path 注入、-t . 不可省）、套件布局（公共 API 守卫、惰性 import 守卫、事件/终态/故障矩阵、DSH 流式对账与 TextAccumulator 回归、user_input、pool/journal/steps 等）、当前规模 410 tests OK。",
+        "seedPaths": [
+          "src/agent_harness/testing.py",
+          "tests/__init__.py",
+          "tests/test_conversation.py",
+          "tests/test_dsh_stream_bridge.py",
+          "tests/test_events.py",
+          "tests/test_fault_matrix.py",
+          "tests/test_journal.py",
+          "tests/test_lazy_import.py",
+          "tests/test_pool.py",
+          "tests/test_public_api.py",
+          "tests/test_steps.py",
+          "tests/test_text_accumulator.py",
+          "tests/test_user_input.py",
+          "tests/test_v040.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/overview.md",
+          "/openwiki/integrations/dsh-stream-bridging.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/testing/contract-guards.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "全文用中文；按 tests/ 目录当前文件清单组织套件布局，测试总数口径更新为 CHANGELOG 1.2.3 记载的 410 tests OK。",
+          "回链 quickstart 与 contract-guards。",
+          "说明测试套件本身零 SDK 依赖，可在干净环境跑通，这即是核心层零依赖的回归验证。",
+          "重点守卫单独成节：test_public_api.py（1.0 兼容性承诺可执行守卫）、test_lazy_import.py（零依赖/惰性 import，含 test_imported_package_comes_from_this_project 断言包来自本仓库 src/）、test_testing_contract.py（BackendContract 契约套件自测）。"
+        ],
+        "status": "pending"
+      },
+      {
+        "id": "8ed9cf7c-5ced-48f3-a042-03b475e5c27e",
+        "path": "/openwiki/workflows/conversation-turn.md",
+        "title": "工作流：ConversationRunner 轮次编排（1.2.x 当前口径）",
+        "purpose": "一轮对话的完整生命周期：池租约获取、resume_detailed 判定、用户输入桥绑定、技能与上下文注入、流式事件泵消费（TextAccumulator 分段正文）、终态策略收口、checkpoint 落盘、session.checkpointed 与 turn.completed 顺序、取消/失败分支与指标记账。",
+        "seedPaths": [
+          "src/agent_harness/conversation.py",
+          "src/agent_harness/errors.py",
+          "src/agent_harness/handoff.py",
+          "src/agent_harness/journal.py",
+          "src/agent_harness/terminal.py",
+          "src/agent_harness/text_accumulator.py",
+          "src/agent_harness/user_input.py",
+          "tests/test_conversation.py",
+          "tests/test_fault_matrix.py",
+          "tests/test_user_input.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/architecture/overview.md",
+          "/openwiki/concepts/context-handoff.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/pool-scheduling.md",
+          "/openwiki/workflows/session-resume-and-handoff.md",
+          "/openwiki/workflows/step-execution.md",
+          "/openwiki/workflows/turn-replay-and-cancel.md"
+        ],
+        "instructions": [
+          "保留 TurnRequest 结构化输入、DuplicateTurnError、stats() 指标口径一节并按当前源码核对。",
+          "修复正文中断链：turn-replay.md 改为 turn-replay-and-cancel.md。",
+          "全文用中文；本页有 9 条 stale/unresolved claims 集中在 conversation.py L673-L999，必须以当前源码整体重核该区间后重写，不得沿用旧行号或旧行为描述。",
+          "按当前源码更新的关键事实：(1) 拿到独占租约后才创建并绑定本轮 UserInputBridge，Router 归 SessionManager 所有、每轮只换 Bridge（1.1.2）；resume_detailed 显式传 user_input_handler（允许交互传 Router，否则显式 None 关闭残留处理器）。(2) 正文累计改用共享 TextAccumulator：TEXT_DELTA 走 append、TEXT_REPLACE 走 replace；first_token_ms 在首个非空 delta 时记录。(3) 对外事件统一 replace(turn_id=请求 turn_id, sequence=next_seq())。(4) 成功终态后 reply_text 缺正文时用 text_state.text() 兜底，并区分 received_chars（含重试撤回的增量）与 content_chars（最终有效正文），两者都写入 session.checkpointed data 与 journal.finish result（chars 保持旧口径=received_chars）。(5) 失败/取消终态交付后由 policy.resolve(stream_iter) drain 取回一致异常；finally 中 release_ui → pump.aclose → policy.close → 关会话，且清理阶段不改写 phase。(6) 滚动摘要：resumed 且有 history 时 digest_base 置空重新起算。",
+          "用 mermaid 时序图表达 ACQUIRE → RESUME → SKILLS → STREAMING → CHECKPOINT 的阶段推进与取消/失败分支；ExecutionPhase 枚举以 conversation.py 当前定义为准。"
+        ],
+        "status": "pending"
+      },
+      {
+        "id": "058e5b7c-7766-42b7-bf62-2c576a8e9533",
+        "path": "/openwiki/workflows/pool-scheduling.md",
+        "title": "工作流：RuntimePool 池调度与租约生命周期",
+        "purpose": "(owner, session key) 池化语义：同会话串行/异会话并行、max_per_owner 与 max_entries 容量淘汰、config_fp 变更重建、崩溃标 stale、空闲回收 release_idle、健康检查与 stats() 口径。",
+        "seedPaths": [
+          "src/agent_harness/config.py",
+          "src/agent_harness/pool.py",
+          "src/agent_harness/session.py",
+          "tests/test_conversation.py",
+          "tests/test_pool.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/concepts/configuration.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md",
+          "/openwiki/workflows/session-resume-and-handoff.md"
+        ],
+        "instructions": [
+          "保留共享 CODEX_HOME/DSH_HOME 边界说明（池隔离进程级状态，home 级竞态由 backends.dsh 启动锁收敛），回链 dsh-backend 与 dsh-stream-bridging。",
+          "全文用中文；以 pool.py 模块文档与当前实现为准（模块头注释是权威口径来源）。",
+          "用 mermaid 状态图表达槽位生命周期：获取租约 → busy 占用 → 释放 → LRU 淘汰/空闲回收/stale 回收。"
+        ],
+        "status": "pending"
+      },
+      {
+        "id": "ae69d299-7d8f-4d17-bf9e-7c4505676d80",
+        "path": "/openwiki/workflows/session-resume-and-handoff.md",
+        "title": "工作流：会话恢复与 checkpoint 交接",
+        "purpose": "resume_detailed 的快慢路径判定、ResumeResult 字段（resumed/reason/context/task_context/previous_backend）、SessionStore 落盘与 session_home export/import 迁移、跨基座切换时的 previous_backend 语义。",
+        "seedPaths": [
+          "src/agent_harness/conversation.py",
+          "src/agent_harness/session.py",
+          "src/agent_harness/session_home.py",
+          "src/agent_harness/session_state.py",
+          "src/agent_harness/session_store.py",
+          "tests/test_session_home.py",
+          "tests/test_session_manager.py",
+          "tests/test_session_state.py",
+          "tests/test_session_store.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/concepts/context-handoff.md",
+          "/openwiki/integrations/dsh-backend.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "dsh 侧 session home 的 export/import 迁移细节回链 dsh-backend，不在此重复。",
+          "全文用中文；以 session.py / session_store.py / session_home.py 当前实现为准描述 ResumeResult 与 store 接口（FileSystemSessionStore / InMemorySessionStore / NullSessionStore）。",
+          "说明 checkpoint 成功后才发 session.checkpointed 的顺序保证，以及 previous_backend 在 session.checkpointed data 中的记录，回链 conversation-turn。"
+        ],
+        "status": "pending"
+      },
+      {
+        "id": "556b52b0-d0ab-4b91-ab60-9bccda0cf093",
+        "path": "/openwiki/workflows/step-execution.md",
+        "title": "工作流：StepRunner 单步执行内核",
+        "purpose": "StepRunner/StepRequest/StepOutcome：单轮（工作流步骤）执行的统一内核——iter_session_events strict 消费、结果归集（回复/字数/status/usage/工具事件/thread_id）、可选 TaskContext 与技能注入、run() 与 run_chat() 两种调用面、取消与超时异常口径。",
+        "seedPaths": [
+          "src/agent_harness/events.py",
+          "src/agent_harness/steps.py",
+          "src/agent_harness/terminal.py",
+          "src/agent_harness/text_accumulator.py",
+          "tests/test_steps.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "全文用中文；以 steps.py 当前实现为准，注意 StepOutcome.text_chars 保持有效正文口径（与 received_chars 区分，见 CHANGELOG 1.2.1）。",
+          "说明 StepRunner 与 ConversationRunner 的边界：聊天多轮编排 vs 工作流/容器执行器单步，两者共用 iter_session_events 与 TextAccumulator。"
+        ],
+        "status": "pending"
+      },
+      {
+        "id": "bf658791-8f6e-42c5-a718-e243db57b8c3",
+        "path": "/openwiki/workflows/turn-replay-and-cancel.md",
+        "title": "工作流：轮次取消与断线重放（TurnJournal / cancel）",
+        "purpose": "TurnJournal 有界内存日志、after_seq 游标回放、reset_required 三条件、快照深拷贝隔离、running/completed/failed/cancelled/interrupted 状态区分，以及 cancel(turn_id) 取消闭环与孤儿事件泵统计。",
+        "seedPaths": [
+          "src/agent_harness/conversation.py",
+          "src/agent_harness/journal.py",
+          "src/agent_harness/terminal.py",
+          "tests/test_conversation.py",
+          "tests/test_journal.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/quickstart.md",
+          "/openwiki/workflows/conversation-turn.md"
+        ],
+        "instructions": [
+          "conversation-turn.md 中原 turn-replay.md 的断链应指向本页。",
+          "全文用中文；以 journal.py 模块文档为权威口径（0.8.3 快照隔离/序号连续性），核对 ConversationRunner 中 cancel 事件路径与 orphan_pump_stats。",
+          "用 mermaid 序列图表达客户端 afterSeq 游标查询与 reset_required 触发场景。"
+        ],
+        "status": "pending"
+      },
+      {
+        "id": "baa847c8-6ce7-4849-bc3f-d496c2b28a03",
+        "path": "/openwiki/quickstart.md",
+        "title": "快速上手与任务路由地图",
+        "purpose": "Wiki 总入口：一段话认识 agent-harness（当前版本 1.2.3），安装 extras、最小 TaskAgentScope 示例、仓库级硬约束，以及「想改什么 → 先读哪页」的任务路由表；修复指向已不存在页面的断链并刷新版本与测试口径。",
+        "seedPaths": [
+          "CHANGELOG.md",
+          "README.md",
+          "examples/custom_backend.py",
+          "examples/custom_backend_session.py",
+          "examples/quickstart.py",
+          "pyproject.toml",
+          "src/agent_harness/__init__.py",
+          "tests/test_lazy_import.py",
+          "tests/test_public_api.py"
+        ],
+        "relatedPages": [
+          "/openwiki/architecture/conversation-orchestration.md",
+          "/openwiki/architecture/overview.md",
+          "/openwiki/concepts/capability-model.md",
+          "/openwiki/concepts/configuration.md",
+          "/openwiki/concepts/context-handoff.md",
+          "/openwiki/concepts/event-protocol.md",
+          "/openwiki/integrations/codex-backend.md",
+          "/openwiki/integrations/dsh-backend.md",
+          "/openwiki/integrations/dsh-stream-bridging.md",
+          "/openwiki/integrations/skills-and-mcp.md",
+          "/openwiki/integrations/third-party-backend.md",
+          "/openwiki/testing/test-suite.md",
+          "/openwiki/workflows/conversation-turn.md",
+          "/openwiki/workflows/pool-scheduling.md",
+          "/openwiki/workflows/session-resume-and-handoff.md",
+          "/openwiki/workflows/step-execution.md",
+          "/openwiki/workflows/turn-replay-and-cancel.md"
+        ],
+        "instructions": [
+          "SDK 硬钉口径按 pyproject.toml：openai-codex==0.179.0、openai-codex-cli-bin==0.179.0、deepseek-harness-sdk==0.3.0rc2、deepseek-harness-runtime-bin==0.3.0rc2、pydantic==2.13.5；核心 dependencies = []，Python >=3.12,<3.13。claim_e132e0a9f98341ec96e72ea3a0a08470 未解决：重新核对 pyproject.toml#L10-L55 后以当前事实为准重写。",
+          "保留全局硬约束一节（零核心依赖、SDK import 仅限适配层且惰性、版本硬钉、加新基座只改两处、公共 API 兼容性承诺、done 顺序、strict 终态契约）并按新页刷新出处链接。",
+          "修复断链：路由表中引用的 architecture/contracts-and-registry.md、concepts/capability-model.md、workflows/pool-scheduling.md、workflows/session-resume-and-handoff.md、workflows/turn-replay-and-cancel.md、workflows/step-execution.md、integrations/third-party-backend.md、integrations/skills-and-mcp.md、testing/test-suite.md、testing/contract-guards.md 均为未生成页面——保留链接（这些页已在计划中），但不得引用不存在的 turn-replay.md / session-resume.md / session-state.md 等旧页。",
+          "修复版本口径：pyproject.toml 当前 version 为 1.2.3；删除『当前版本 1.1.8』表述，改为指向 pyproject.toml version 字段与 CHANGELOG 最新条目；1.1.8→1.2.3 的关键演进为：DSH 真流式桥接加固（1.2.0）、审查修复与 TextAccumulator（1.2.1）、无标识流兼容与分段顺序（1.2.2）、消息身份优先级与反向认领幂等（1.2.3）。",
+          "全文用中文，沿用现有页 frontmatter（type/title/description/tags/sources/generated）格式。",
+          "全量测试口径更新为 CHANGELOG 记载的 410 tests OK（1.2.3），保留『python -m unittest discover -s tests -t . -v』与 tests/__init__.py sys.path 注入、-t . 不可省的说明。",
+          "路由表新增一行：改 DSH 流式对账 / TextAccumulator 分段正文 → integrations/dsh-stream-bridging + workflows/conversation-turn + concepts/event-protocol。"
+        ],
+        "status": "pending"
+      }
+    ],
+    "deletePages": [],
+    "deferredClaimPages": []
+  }
+}

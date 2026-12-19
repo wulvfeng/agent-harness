@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:6b367884e3eccaaa5f2be027b79cc387b14e202b5a1b16e87f9ea60090c3a7d1",
+  "pageVersion": "sha256:bd01abf622cc404ebf3a4d0d54ad11705b393daf8ad032623556ce7811f6fdc1",
   "claims": [
     {
       "id": "claim_0153808f00f3490ba263fc617e5bd39d",
@@ -132,11 +132,15 @@
     },
     {
       "id": "claim_e84296e4dbf24e64a65cb8fa87c322bc",
-      "statement": "test_dsh_stream_bridge.py 覆盖 dsh 流式桥接 P1/P2/P3 回归：重试换 attemptId 先发 text_replace(\"\") 清旧正文、最终 assistant/message 与已流式文本不一致时按 reason=\"reconcile\" 整段修正、按 (turn, step, attemptId, index) 去重丢弃迟到增量、不同 step 状态隔离、无标识旧流身份优先于内容的兼容策略；BridgeInstallTests 验证内容寻址不可变安装（文件名带 12 位哈希）、GEN_DSH_STREAM_COALESCE_MS 数字 0 正确关闭合并窗口；RuntimeBridgeModeTests 验证 stream_mode=off 跳过桥、spawn 时 patch 进入 harness config；EventProtocolTests 验证 delta/text_replace 映射与 merge_delta_chunks 尊重 step 边界。",
+      "statement": "test_dsh_stream_bridge.py 覆盖 dsh 流式桥接 P1/P2/P3 回归：重试换 attemptId 先发 text_replace(\"\") 清旧正文、最终 assistant/message 与已流式文本不一致时按 reason=\"reconcile\" 整段修正、按 (turn, step, attemptId, index) 去重丢弃迟到增量、不同 step 状态隔离、无标识旧流身份优先于内容的兼容策略；BridgeInstallTests 验证内容寻址不可变安装（文件名带 12 位哈希）、GEN_DSH_STREAM_COALESCE_MS 数字 0 正确关闭合并窗口；RuntimeBridgeModeTests 验证 stream_mode=\"off\" 时跳过桥安装且不创建 patches 目录（_stream_bridge_patch_path() 返回 None、_stream_bridge_installed 为 False、patches/ 不存在）、spawn 时 patch 进入 harness config；EventProtocolTests 验证 delta/text_replace 映射与 merge_delta_chunks 尊重 step 边界。",
       "evidence": [
         {
           "resource": "repo://tests/test_dsh_stream_bridge.py#L1-L6",
           "version": "repo-lines-v1:sha256:832d142171f5c6562d28ab5ea9b6a4b54318b5645c138e0f7b28abe3488f3b59:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTY3OGM3MzMxZTYzNGY2MjlhMThkYThjMzc5MmRlMGM0YjU0OGZlNzU3NzMzY2UwMzNkMzI4MjA1YWFiNWE4OCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGRmODU4N2RkYWJjNGRmODM5NzgzYWM0YjE4MmIyMmY0MzEyMTg2ODkzNGMyMzRlZTY5NTk5YTAyODA4NWZjNyJ9"
+        },
+        {
+          "resource": "repo://tests/test_dsh_stream_bridge.py#L397-L475",
+          "version": "repo-lines-v1:sha256:9b40dad73a477a2fad1b9c0de1d3b506faebf6e1b245355241b1b5e7deb00268:eyJzZWxlY3RlZExpbmVDb3VudCI6NzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI0NDU1YTUyYmVhMDJlZjRlY2Q0ZDM5MTAyZTQ4MDM1ODRhZTY4MzI3YjQ5MzI2YzVhNjYzNGRlYmZlYjcwNTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNhMDNiODNlYTUyMmNiZWQ1MTRmY2FjMjk3ZTUzNDJmMjhjNWNlY2Y3MzMwYThkMmQzZTM4OTZmMmIyYWYxOTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3ZDQxM2U2N2E0OGJiOTNkYmQ2ZTZlNjZmOTU4OGI3ODAwMmE0YWIxNGM4MWYyMmQwYWQwZDA4OTFhNDhiZGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhhNTYwYjY1YWZiZjVkYThlMmU1MWZjMTBlNTdkNjY5NGJiMjA0OWM5YjczZmM5MmIyMzZhYmFlNzMxYjQ4NTMifQ"
         },
         {
           "resource": "repo://tests/test_dsh_stream_bridge.py#L631-L685",
@@ -145,10 +149,6 @@
         {
           "resource": "repo://tests/test_dsh_stream_bridge.py#L757-L846",
           "version": "repo-lines-v1:sha256:56828fd58b3e350c599c52a3392213d75e8bbcba3ee4921610bf1054de48f352:eyJzZWxlY3RlZExpbmVDb3VudCI6OTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU2NWUxZmFhYzI5NzU3MDdmZWZhMTBlMDgzNmY3Mzc1MjU3YzJkMjFiOTVmMzA5ZWVjNjgzMTU2OTZiMDZiMjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIxZTgxMzE3OWU3YWNmNDFkYjlhN2JmNjIwMzQ2MzQ4ZWZiNzMzOWQzMzNlOTQ4ZDQ2ZGE2NzRmMDVkMTQ4ZTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQwZjllMjM5MzRiZDliYzc2N2JlMzBlNmFlNjE4MDRkYjUwZDFiMzBhODQ0NTUzZjZiNGE2YTA5YzBkZjYwNDAifQ"
-        },
-        {
-          "resource": "repo://tests/test_dsh_stream_bridge.py#L76-L121",
-          "version": "repo-lines-v1:sha256:166373c75cf2ce3079799452bd41579429e06933f1a6312fdf528dd309bb0ee6:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQwYzg1ZWJlNTNkNzhiZjViOTdkZjkzZmQxMzM3YmE2MTg5OWQzMzYwNjkxMTQ4MjRiZDI0Y2U0OGUzNWM3MzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNkZjVmYTJiODQ1YzQyYjkzNGQzZTlkOTEyNDM5MzRhMmZjYjBkN2RlM2NlNGU5NWQ5NWRhZjlmMGQ1ODQzMmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM2ZmVkMDkyNWUzN2NiYjgxZTYwOWZhN2FhYzZjM2FmODUwMzEyOTRiYWZiOTQ1ZmExN2YyZjExNWZkNGMwNjMifQ"
         },
         {
           "resource": "repo://tests/test_dsh_stream_bridge.py#L848-L878",
@@ -221,10 +221,38 @@
           "version": "repo-lines-v1:sha256:caa9ce146164d8d75637d7c4e169e074ed2ead09659170f49da534301c2f724c:eyJzZWxlY3RlZExpbmVDb3VudCI6NTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhZDU3Mzc5MmNlMzJmZTk5YTBhYTM4MDZlZDVjZGRlNGMzODZlNzg5NjUyNjA2YTVmYzViM2M4NTQxNjAzNzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFlYTJjMmVlOGJlYzc0NDRmYjdkNjljNTg3ZWY3YTQ4OTVjMGQ4YTEwN2MzYmJmYmI2ZTIwMzlkODI2OTcxYzAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzM2YwY2IxMzZjZWE3YmQwMDhjZDhiY2Q1MmNiMDE1YTk4YmEyYmNkNTZiNzBkNTZhNzk2OWY4ZWU1ZTQ4NjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVkYmY1YWZjZTViYWUxYTM1NTY2ZTNjY2E3ZTIwNGI0NWZkNTNlNTA4ODcwOWYzY2M5NmU1YjhiMWQzM2EyYzIifQ"
         }
       ]
+    },
+    {
+      "id": "claim_982cb96fda7946b8acb3e0123ba3a0d4",
+      "statement": "DshStreamReconciler 的反向认领幂等（1.2.3 回归）：无标识完整消息被唯一在流 step 反向认领（step1 delta A → 无标识 message(id=1) A）时同步记录已消费消息的身份与签名；迟到的重复同一条消息按身份 + 签名去重丢弃（duplicate_messages 计数、不再输出 AA），同身份内容变化按原 (turn, step) 发 text_replace 修正，不同身份则作为独立回复追加。",
+      "evidence": [
+        {
+          "resource": "repo://CHANGELOG.md#L8-L10",
+          "version": "repo-lines-v1:sha256:a5c6e8de6240f6c1493ddbc2bc44f40916d6a134c194d674a391fb1b453637b5:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTYwNjIzM2I4ZDEyZDM2MjVlZDFiNTA0OGQ0MGQzMzA2NDA4MjViMjQ3MTY3ZDQ5Yjc1NGJkYmIzMGYwODZiMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2NjZjUxYjFjMTdkM2YwMTFkNGYyODhmZGIwN2I5NmM1NTE2NjQ3ZDcyMTM4ZWU0MzkxYmZiNzdlODkwODMyNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWQxNjRmZTI4NDMzZDU2ZjU4ZjY1MmIwMTFlMmZmOTNlYjgxYjUxZTI3YzI2NGIxMTYyMDZkMTkwOTA2NTUyZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmQwZmU3N2FiMjEyMGU4YjUwZDhkOThkM2Y2NGEyNGFlNWE1YjI1MmFkYzVhYmJkNWE4MjczOGIwZmY0YmE4ZCJ9"
+        },
+        {
+          "resource": "repo://tests/test_dsh_stream_bridge.py#L407-L462",
+          "version": "repo-lines-v1:sha256:9a4b666c2f39c37ebecb8a5e67306da60c3881ebb8c176368956bdce744942a7:eyJzZWxlY3RlZExpbmVDb3VudCI6NTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0MWMzYjRmNzc4MDU0M2Q4ZjhlMTU1MjNjOTRiZWFjOGIzNGFlNTIxNzJkODA1MThiNWRmNGRmZjQxNDc5MzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRkZWIzMzUyMTYwMTUyZjViYTYwMThhYjZhNTlmNjA0NjgzMWI4OGU3YjczNzk4MGNjOWM3MTNhZWY1NmQyYjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNhMTYwYTU1OGVhMDIwMDU0MzhhMGI0YzcwMmM2MTYxMzMzMmY3NGVkNDc4NzY1OWNhNzliNWQ5MGIxMzhmYTIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_80c64d3f26564fb79767aaf440c56b07",
+      "statement": "无标识旧流完整消息的去重判断顺序为身份优先于内容（1.2.3 回归）：双方都有身份且身份不同 → 视为独立回复追加（msg-1 A + msg-2 A 得到 AA），身份相同且内容相同 → 重复丢弃，身份相同但内容不同 → 同段修正（text_replace），缺少身份时才按内容做兼容判断。",
+      "evidence": [
+        {
+          "resource": "repo://CHANGELOG.md#L8-L8",
+          "version": "repo-lines-v1:sha256:e606233b8d12d3625ed1b5048d40d330640825b247167d49b754bdbb30f086b1:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTYwNjIzM2I4ZDEyZDM2MjVlZDFiNTA0OGQ0MGQzMzA2NDA4MjViMjQ3MTY3ZDQ5Yjc1NGJkYmIzMGYwODZiMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTYwNjIzM2I4ZDEyZDM2MjVlZDFiNTA0OGQ0MGQzMzA2NDA4MjViMjQ3MTY3ZDQ5Yjc1NGJkYmIzMGYwODZiMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWQxNjRmZTI4NDMzZDU2ZjU4ZjY1MmIwMTFlMmZmOTNlYjgxYjUxZTI3YzI2NGIxMTYyMDZkMTkwOTA2NTUyZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWEwMWI0NmRkODRmMmY3M2M5MGMxMWM4ZTQyZjY5NWY3MDI0NGE2OWM4ZDhiZWM4NjQ1MmVmODAzNTgwYjYyYiJ9"
+        },
+        {
+          "resource": "repo://tests/test_dsh_stream_bridge.py#L397-L405",
+          "version": "repo-lines-v1:sha256:d708c6df7952f16a130349421c484a48702a9d20303fb4cfbaff9a521fa1ecc1:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjQ0NTVhNTJiZWEwMmVmNGVjZDRkMzkxMDJlNDgwMzU4NGFlNjgzMjdiNDkzMjZjNWE2NjM0ZGViZmViNzA1MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzBjM2ExNDcxZjEwNzI3ZDdkYTg2MzcyMDk4YmY2YjgyNTA0ZWRlMzdhYWFlYTA0ZWQ4NWZiMGIwZjlhZTVhNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTdkNDEzZTY3YTQ4YmI5M2RiZDZlNmU2NmY5NTg4Yjc4MDAyYTRhYjE0YzgxZjIyZDBhZDBkMDg5MWE0OGJkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzYyYjM2NWYxMTkyOGVlZTlmMDVjZDRkYzNhOWM1Mzk2ZWE3NDM1OTgxOTMzYzU1ODZlNzBjYzMxYjI5YTU0YyJ9"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.10.0",
-    "at": "2026-12-16T16:17:32.625Z"
+    "at": "2026-12-19T11:17:43.976Z"
   }
 }

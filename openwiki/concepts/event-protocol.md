@@ -1,7 +1,7 @@
 ---
 type: concept
 title: 统一事件协议 v1：AgentEvent、EventType 与错误分类
-description: agent-harness 跨基座归一化事件协议 v1 的完整口径——AgentEvent 数据模型与 wire 序列化、iter_agent_events/iter_session_events 双入口、usage 规则、HarnessError 异常族与 classify_error；events 层「最后一个终态为准」与 Runner 侧 TerminalPolicy「首个终态生效」的分工、session.checkpointed 终态顺序，以及 DSH 流式桥接经 text_replace/text.replace 与 codeforge/assistant-chunk 增量事件的 1.2 语义；含 1.0 起的事件协议稳定性承诺。
+description: agent-harness 跨基座归一化事件协议 v1 的完整口径——AgentEvent 数据模型与 wire 序列化、iter_agent_events/iter_session_events 双入口、usage 规则、HarnessError 异常族与 classify_error；events 层「最后一个终态为准」与 Runner 侧 TerminalPolicy「首个终态生效」的分工、session.checkpointed 终态顺序，以及 DSH 流式桥接经 text_replace/text.replace 与 codeforge/assistant-chunk 增量事件的 1.2 语义（无标识旧流兼容按「身份优先于内容」判定连续完整消息，反向认领幂等按消息身份+签名去重）；含 1.0 起的事件协议稳定性承诺。
 tags: [event-protocol, agent-event, event-type, wire-format, harness-error, classify-error, terminal-policy, usage, sequence, compatibility, text-replace, dsh-stream-bridge]
 sources:
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
@@ -30,7 +30,7 @@ sources:
     resource: repo://tests/test_events.py
   - id: openwiki-source-e57c0cc30106f6c130e549d1
     resource: repo://tests/test_public_api.py
-generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
+generated: { by: "openwiki/0.10.0", at: "2026-12-19T11:17:43.976Z" }
 verified:
   - by: openwiki/0.10.0
     at: 2026-12-16T16:17:32.625Z
@@ -325,13 +325,30 @@ profile 不转发；`src/agent_harness/backends/dsh_stream_bridge.py` 经 `--pat
   `__plain__`）；内部用有序「影子分段」`_plain_parts` 记录已认领 step
   （`("step", (turn, step))`）与无标识完整消息（`("msg", seq)`），对外只发
   「前缀 + 当前流式增量」合并后的完整正文（无标识 `text_replace`），保证
-  「无标识 A → step1 A → 无标识 B」最终拼成 `ABC` 而非 `BC`；无标识完整消息
-  若带可识别消息身份（message 上的 `id` / `messageId` / `message_id`，或 data
-  上的 `messageId` / `message_id` / `attemptId`）且与上一条不同，才按独立回复
-  追加为新影子分段，否则按同分段修正覆盖（双方都缺身份时按内容兼容判断）。
-  带标识消息随后到达时若存在无标识流式状态，整段并入无标识分段而不另发
-  带标识块（避免消费端键顺序错乱）；恰好只有一个带标识 step 在流式中时，
-  无标识完整消息视为该 step 的收尾消息（避免 A + A = AA）。
+  「无标识 A → step1 A → 无标识 B」最终拼成 `ABC` 而非 `BC`；带标识消息随后
+  到达时若存在无标识流式状态，整段并入无标识分段而不另发带标识块（避免消费端
+  键顺序错乱）。
+- **连续无标识完整消息：身份优先于内容**：判断顺序由 `_on_message` 实现、模块
+  文档为权威口径——
+  1. 双方都带可识别消息身份且身份**不同** → 按**独立回复**追加为新影子分段
+     （即使正文相同也保留，输出 `AA`）；
+  2. 身份相同且内容相同 → 重复投递，丢弃；
+  3. 身份相同但内容不同 → 同一影子分段的修正（`text_replace` 覆盖，不拼成
+     `AAB`）；
+  4. **双方都缺身份** → 才按内容兼容判断：相同丢弃，不同按同一分段的修正覆盖
+     （避免 `A → AB` 拼成 `AAB`）。
+  身份字段口径由 `_message_identity()` 钉死：只取消息级字段——message 上的
+  `id` / `messageId` / `message_id`，或事件 data 上的 `messageId` / `message_id` /
+  `attemptId`；刻意**不取事件/通知 id**，那种 id 每次事件都不同，会把重复消息
+  误判成新回复。
+- **反向认领幂等**：无标识完整消息到达时若没有无标识流状态、且恰好只有一个带
+  标识 step 仍在流式中，视为该 step 的收尾消息（按其 `(turn, step)` 结算/修正，
+  避免 A + A = AA），同时把该消息的身份与签名（正文 + 工具摘要）记入
+  `_plain_last_msg`。此后迟到的同一条消息按身份 + 签名去重丢弃，不再产生
+  `AA`；同身份但内容变化时按该 step 原 `(turn, step)` 发 `text_replace` 修正
+  （正文仍落在无标识分段的认领 step 则继续发无标识合并正文，不触碰其它影子
+  分段）；不同身份的无标识消息按独立回复追加，不覆盖已认领段。新增量开始到达
+  会清掉 `_plain_last_msg`，结束该消息的修正窗口。
 - **无标识旧流的边界**：缺 `turn/step` 的事件只作为单段旧流兜底——消费端所有
   无标识内容都落在同一个 `None` 分段；需要完整的多 step 分段语义时上游事件
   必须携带 `turn/step`（正常 DSH 桥接与持久事件都带）。带标识与无标识分段

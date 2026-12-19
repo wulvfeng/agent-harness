@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:e9af5946bb2453508c503eb14abaf8d996d3e28c25c13a5f469bcf7a852d3260",
+  "pageVersion": "sha256:12372ab330565e595a57d10ff4726a239160a4186e34094accb9cc875f95430f",
   "claims": [
     {
       "id": "claim_dfce6783ff484fd79ce62f019265b322",
@@ -141,42 +141,6 @@
       ]
     },
     {
-      "id": "claim_46a877ff84564625bd42d70d03694d61",
-      "statement": "session.checkpointed 是唯一不由 events.py 归一化层产出的事件：ConversationRunner 收到成功终态后先扣住（不分配序号、立即结束取流循环），manager.checkpoint() 成功后才构造 session.checkpointed（data 带 turn_id/session_id/resumed/resume_reason/previous_backend/history_applied/history_injected/summary_injected/task_context_injected/usage/chars/received_chars/content_chars/reply/skills/duration_ms/first_token_ms），最终 turn.completed 再取下一个连续序号；顺序不变量是 checkpoint 成功后才发 session.checkpointed、先于最终 turn.completed，失败/取消不产生这两个事件——消费方据此区分「模型生成完」与「会话可归档」。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/conversation.py#L24-L26",
-          "version": "repo-lines-v1:sha256:ef0929b418d0463a7136d8124cbe460facb0bceb05f9c70792093a4780e1cdfb:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTQwYTFhODc4ZTdjYjFhYTYxMzFiOGUyMDdhODlmMTRhYjY4NTIxZGQzZGJkMDRhYjhjNDkzNTY2ODBmNGZjMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGQ1NGFmNTI4MWRkN2I2YzIxN2Q1MDMxNWFjOGIzZGNlY2JjNjNkNGEzNWQzMGRkNjY4MThhYzRhMmJkOWM2MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTRhNzMyNmM2MWY5YzQzZDEyZGMwZGMzMjIyNDRhMjdiNzJiZjJiZGYxMDdlNmUzZGUzYzIyMGMzYWRhYjgwMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOGRmYmI4OTI2MGIzNDRjNTc2Nzc1NjU3M2UwZDhkMDFhYTRlMGJkMzQxOTE2ODhiMzlhZDc0MDZmOTQ0OWMwYyJ9"
-        },
-        {
-          "resource": "repo://src/agent_harness/conversation.py#L813-L822",
-          "version": "repo-lines-v1:sha256:11671b9ba76d1eb2bb04defdc1d0c394c2fb1b2f34eda70121198db641e245a8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE0YWQ3YjlkNzc3OTUwYjM5MWJlZTQ1N2JjNDE2NGIxYWMxZTdhZjBkNGE5MWZkOGIxZjIyNzU3MDAzNjBlNGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA5MzJkYTcyMGZkNTMwNDY0OGNlYWE5M2IzMDFkZDY0YTg5NDA0NjRjMWIwMjc1NGRjMDE1MjRmNDBiYWE0ZGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhmMDU3Yzg0ZGQ2M2FjYjYzMzQyOGFmMjc1MDllYTRmODViMWY3MDY2M2U1ZWI0YzZmZTk4YzU3MTUxODcwYmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk2ZWFkZmQwZGJlNTY5MzFhMWY0YTM5OTdmY2NhNjkyMjg3MWYyYzI1OWYxZmIxMGI1OTY3NDlkZTA5Yzg5YTEifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/conversation.py#L906-L957",
-          "version": "repo-lines-v1:sha256:e2a7a91e9b7cb81752dc6f828ded745cafd3ddd71b34a0106c5e146c551c327c:eyJzZWxlY3RlZExpbmVDb3VudCI6NTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQwMDEwNWUwYTY4NTIxYzNkMzMyNjE1MzkwZTg1OWUzOWNmMjQxMjc0YTdkNzgxZDE5NmEzYWRhMDdiMTBmZDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjViYTQxMmU0MjhkODFkMDZkYjIxNjM5ZDIxMzlmMzUzNTNlN2FlYThlMGYzN2E3YWEzMzlmMTZiN2RkY2RlMWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjEzNzE5ZDg3NTZmYTgyMDUwNjhmYzc4ZWRiZGRiMzdmZTJiZThkNzY5NGE5YzA2MTNkNWU3Y2M5NTg5YjMzZTEifQ"
-        }
-      ]
-    },
-    {
-      "id": "claim_7ea2700cd0174a82b48c2b5530d61802",
-      "statement": "ConversationRunner 对部分基座 done 块不带正文的情况做增量兜底：收到成功终态后用 TextAccumulator 累计的分段正文（text.delta 追加、text.replace 修正后的 text()）拼出 reply_text 回填进终态事件 data 的 text 与 session.checkpointed.data[\"reply\"]，避免 checkpoint/上下文摘要/Journal 写入空回复；对外过程事件先统一 replace 成请求 turn_id 与连续序号，经 record() 写入 Journal 后再 yield；失败/取消终态在交出前先记账（account_failed/account_cancelled，受 terminal_recorded 一次性承诺保护），成功终态则在 record 两事件、journal.finish 之后才 yield，且期间 detach_active 不再接受取消。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/conversation.py#L834-L861",
-          "version": "repo-lines-v1:sha256:6627a678917c7fb2e8f4696ce3cbb3d56b6fa7230a0f79b94914824fee3efe3f:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgxZjQ0ZDU2MTY1MTY4MWEwMzA3OTJkNzU3NTNmMjc0Zjg0ODY5ZTNkODdlMDI2ZTBlZTRhNzgzOTkyY2EyMzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImExNzJiOGQ5MTcxYTA4MzgyZDg2YzY0MzA2YmFmZmZmMmIzMTU1NWE3ODVmMzA3ODU1MmE0ZTI2M2FkNThlOGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk2Njc3YmY0MTZiMjRmMmNhODFiZDE1ODVkMmRhNDA2OWM5MzZjY2YyMTFlMTQ0NzRiY2MzZjUxYzgyOWRhOTQifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/conversation.py#L866-L884",
-          "version": "repo-lines-v1:sha256:06566974ff454b87a615342bad9ca62e8bf5bf6c773f7d964c26b9e176644b62:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhZDZjOGVhYTg1M2RmYjcwNzIwNTFhNWY1OTYyOWJiNzZmMDJkMTMzMDQyZjY0MTQzNDNmYTAxOWFiOGU2ZDgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhZDZjOGVhYTg1M2RmYjcwNzIwNTFhNWY1OTYyOWJiNzZmMDJkMTMzMDQyZjY0MTQzNDNmYTAxOWFiOGU2ZDgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ4MzAzMTY0NWFjZGNkY2FiN2FjYTE2YjI3OWJhMTdjYzQ3YWU3ZmNmYmY3YzYyMTliZTJmODZhZmQ0OWFjYjkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIyZDc2MjdjNzk3ODAyMzIyNTc4MzA5Y2UwZTg3ODA4YjNlZDJkNDkzN2JlMzczZWI2NzFmNjE1MDcwMzQ0ODYifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/conversation.py#L958-L987",
-          "version": "repo-lines-v1:sha256:6c3712b78c6d470b94d162f3d9ae69fe06994b85b80d625ec54c4baffabbbc75:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEyOTRiZjhmMWM1MWJkYTY3MjBiZWFjMmEyNDVjYmRkZjNhZmZlZTlhNmE2M2FkNWQyODlhODE0ZDQwZWU2ZmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVhZGE5NDk5NmFkOTY4YzVhOTFjMDM2MmRhZWMxYTMzMWY5MmFmYzhiNmYyMTc4YjY0NzFlZGVhMDc2YmQxNDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxMGNjODc2NWI5MmMyMzI5MDMwNmYxZWQyMTAxNzc0YTY1NjdhMGQ5ZDE1Nzk4OWMxODc3ODdlNjEyMDUwOTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmYWFkZGQ5NjE2ODAzNzc0YmM4MjM3MjhiMjk1MWIxZjQ2ZGUwNWZhM2RiMDk2MjA2ZjQ1NzJjNDZlNGM0YTAifQ"
-        }
-      ]
-    },
-    {
       "id": "claim_b03b065094e04ca6b0a763e40098da1e",
       "statement": "ExecutionPhase（0.8.4）是写进编排层补发终态事件 data[\"phase\"] 的七值枚举（acquire/startup/resume/skills/streaming/checkpoint/cleanup）：terminal_event_for() 把流外阶段与流内未产出终态的异常统一补发成终态事件（HarnessCancelledError → turn.cancelled，其余 → turn.failed，data 含 error/error_type/turn_id/phase），补发并记账后原始异常原样抛出、不改写类型；用户主动取消产出 data.reason=\"user\" 的 turn.cancelled；清理路径（finally）刻意不改写 phase，避免 checkpoint 阶段异常被误标成 cleanup。ExecutionPhase 枚举值与 data[\"phase\"] 口径属 1.0 兼容性承诺。",
       "evidence": [
@@ -257,54 +221,6 @@
       ]
     },
     {
-      "id": "claim_8d391eb75a2e45af80a22c6b028dd773",
-      "statement": "dsh 真流式增量的对账与去重口径（DshStreamReconciler，backends/dsh_stream_state.py）：每个 (turn, step)（无标识旧流用 None）在 _active 持 _StepState（attempt/retired_attempts/streamed/visible/seen_indexes），已结算真相记在 _completed（上限 512）。桥接增量按 (turn, step, attemptId, index) 做身份去重，同 step 换 attempt（上游重试）先发 text_replace(text=\"\", reason=\"retry\") 清掉旧尝试已展示文本再流新尝试增量，已失效 attempt 的迟到事件忽略；step 结束的完整 assistant/message 是该 step 最终真相——已流式且正文一致时只保留 tool-call 工具事件，不一致（丢中间片段、乱序、改写）在首个非空 text 块位置发 text_replace(reason=\"reconcile\") 覆盖该 step；已结算 step 的迟到/重复增量与同签名（正文+工具摘要）重复 assistant/message 一律丢弃，工具行只补发新增摘要；该 step 未流过增量时保持旧行为，把完整消息的 text 块按顺序回退成 delta。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/backends/dsh_stream_state.py#L129-L139",
-          "version": "repo-lines-v1:sha256:db3205b67d759cfa3a264c5a08b0f6dc038ab2d4e73742e18a4fb45cbb44a017:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI2ZmJhZTBiOTFkNDRmYzBkNDlmNWRlNjkxZGE2ZmM0MzFmMjYwMTM0YmY3MzFlMGUyMWY3NjQ4MDk0MzM0Y2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVlN2ExOGJmNzg4MWQxMTI2YThmYWE0ZTFmNjY3YjJlOTNiOWQ1Y2EyYTAzMzMyMzI0YmY2MDUzY2EzMDhlZjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJlNGQ1YTY2MTVmMzczNGRjOGI5OTk5OWI3NGI2ODIyMmQxZWE4MWUwN2FhMTUxNWVlNTNkOGJlNDExNGI4YTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBmODM5Y2I3NTQ2YTIwNzg5MDdhYjZmNjUzOTJmYjlhODcxZjNjOTJlNzdlMTYzMDJmZjZhZGYwYzI2ZThjNTIifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/backends/dsh_stream_state.py#L14-L36",
-          "version": "repo-lines-v1:sha256:ae03f79e15919d3105832c10e333c3d13b50727be1a519cacb321c8452e2c028:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI2M2NhMTE2NTVjMmJlYzBmZjY2ZTljNjJkNjViNWQ4MjcyOTVhNTIwOTE3MDIwOWVmMzQ2MGUxYjYwZTZjOWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVmYzk2YWEzOTdmNTM5OThhY2I1ZTk2OGNhOWNkMmYwNDY1MTRmOWJiZTMyODI4MjQzN2RlOWI3NDczMjVlZjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI4MWQ4MmI5ZmUxYzA3N2RiMzczNTAzNmEzMmNmMDRmNDQ3OGMyMDExOTcyM2Y2MjNmMGU2MjJkOTBhM2Q1N2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZiYTQ5OTQ5OWQ5ZTYwM2U2OWIwNGI4OWYzODhmYmNkYjUwNWU3MWQyNWIwMjVkZGYyYTk2Y2NiMDc1ZWNhM2YifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/backends/dsh_stream_state.py#L202-L266",
-          "version": "repo-lines-v1:sha256:0ceee88974bf7549bbd4527f7e6ecaf70f0a501f4a430be9598758c52ea5d036:eyJzZWxlY3RlZExpbmVDb3VudCI6NjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNiYWZmN2E0ZTM5NDQ4ZDE2ZDQwYWMwYzkzMGZiNWRiN2VmNzUwN2UxMjE0NjJiYWI4MmE5ZmVkNTU2ZGNiMzAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMxNWY3MDA4NDEyOTBhYmRjNzRlYjM5MjI3NGQzZjZkMDVmYjU5NWE3YTNmMjViMzVkZDViYjFmYTA1ODZhN2YiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBmZTE3MTBhZDdmY2FlMjM3MDY2MmZkMWI3YzRjN2NmMDFkOTEyOWYwYjAwNDQwYzczNWViZDYxYWI2MDk1ZWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM3OTMwNmVlZDg5MDhjMWFjNzg5NjI4NGI5NGE2Mzc0ZmVmMmNhODM1ZjM5ZWQwYmI1MjUzMzY2ZDE4MjQyYzQifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/backends/dsh_stream_state.py#L273-L372",
-          "version": "repo-lines-v1:sha256:975ab4fd4d5fe6a142528c4b42fecf0d184f4ea4559b35c3addd3c6ea71f22db:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiNzFiZmI0NjExMjA1YzE0MWI2ZjViOTNkMWU5ZmQ1YWVhZmU5YmRlNmRjZTA0MmY0NGQ1MTA0MDc1MWMwZWYwIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJlMzZjYzFlYWEyM2ViZTAwYWNhOWQ3N2VlNTFkNGEwNTNiZTRmYjQ5YTM0ZGIyYWVjMGFhYjRjZGExMzExNmY1IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI3ZTc5ZjE1ODc5M2IyNWQwZGI0MDA0YTZlNTQ5NWRjNzkwOTk5NDg0ZjQ2OGE2ZjYyMWNlZWMyM2IwMWNiOTdkIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIxYzAyMmQ1OTQxOGU1ZmM3ODg4ZmFmMjg1NmU4MGU5MjVkYzkwNTVlMjJhNTc5YWFhMGY1MGJkYTIzZjk3NTFkIn0"
-        },
-        {
-          "resource": "repo://tests/test_dsh_stream_bridge.py#L95-L169",
-          "version": "repo-lines-v1:sha256:61bbdab15ec5af883978fc70adb0a590980b34911efc81409e75c11c50471f97:eyJzZWxlY3RlZExpbmVDb3VudCI6NzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjMWU0OGU0OGI5YjliMGIwMjZiZmNhOGZjZDZmYTk2OTBjMjVkYjk3YzJhYTkyYWQ0YzRiODc3NTJiZjg0YTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlOGYxOGU0YjE1MDM0ZWUwYTQyNjc0YjhlZTcyY2NjOTkwMjVhMTI0MjJjZTA0M2NjNjEyNTNjOGY3ZDU4OGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMwYTc2YTAzNGE0YTFiYTI4NDQ5NjkxM2ViY2E0NmExMDhhMDg4Y2FlYjMxYTliZmJiOTMwZTVmZjExYWRkODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcwMTc5MDBiYzhjNzE3ZjgzNzc4Y2JmZjlhM2YzMDc5NjIwNTU5YTA3ODNjZTE2ZDViNjVmZDk5Mzk4MTQ4YTMifQ"
-        }
-      ]
-    },
-    {
-      "id": "claim_65b082d0eea347868040d3ada6620226",
-      "statement": "text_replace 块与 delta 块一样经 _events_for_chunk 归一成 v1 事件上 wire：text_replace → text.replace 事件，data 携带 text / reason 及源块上的 turn / step 整数（delta 的 turn/step 同样原样进入 text.delta 的 data）；消费侧唯一实现 TextAccumulator（text_accumulator.py，ConversationRunner 与 StepRunner 共用）按 (turn, step) 分段维护正文——text.delta 追加、text.replace 以 data[\"text\"] 整段替换对应分段、text=\"\" 即移除该分段（后续同 key 增量按新时间顺序重新起段），无 turn/step 标识的增量归入 None 分段（前端 __plain__）；指标口径区分 received_chars（实收增量，含被撤回的旧尝试）与 content_chars（最终有效正文）。消费方（SSE/前端）需据此做逐 step 覆盖渲染，而不是假设 text.delta 只增不改。",
-      "evidence": [
-        {
-          "resource": "repo://src/agent_harness/conversation.py#L823-L833",
-          "version": "repo-lines-v1:sha256:3af047cc1b96ac9b0e027de8f4ee5832b25afda8f058bd77846db8246f2c9777:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQyYjY4NGI2ODhlZTdjMWU0ZjJlNWRlYTUzODcwZTE0YWU4YTU3NTIyN2EwZjg3ZWRiN2Y2Zjc3MTBhZDRhMTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE3MTE4MTM1NGJkNDk3ODhkYjdkZjNkNzA5ZmMxNzdlNTY3YjRhODk5NTg2OWM5YzZlNjM4MGNhZDQyMDE5OGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxYTk0ODg4MTcxNjU4YzQ3MzRlYjIwMjFiMmQ5MzUwN2UzMDM4YmMwOTA1MzExMTE4MjlmNmY0MTcxYzhmYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY4OTQ5MzZlZDk2ZGRlZGZhMmJiMzI0MTQ5NDM0NzVmN2Y4NmVjZWI2ZTM2MDAxYjQ3YmE0ODZmZDIyZGViNzgifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/events.py#L445-L478",
-          "version": "repo-lines-v1:sha256:710d73599470e53486041d2ee81ac9887afb83dd414b62bfbb41292e8eb09fae:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0MzJkM2RkMDJhOWNiMWRkODRkYjM1MTliNTEzNzA4N2M1ZTMyYWFmNWFiZWVjZTMxYzRkMDFhNTA1ZjIyY2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIxOTYwOWM4ZWFiMDI1MTAyOGI5ZTZmYjI2OTg4MGMzOGQ0ZmIzZDk0Y2JhNGY5YzZlYWUyYzM3NWIxYWZjZGIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjljYTA1NThlMDg5OTAxZTZiNWEzMzBkNGEyMmVjYWNlYjIxMmVlNmYwNzJkYzc2ZWRlZGY3MThlMzRlYTIyNGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgyMmEzMjJhODE3YTk5NzcyZjc0MWVjNjE0OTE0ZjMyODNkZjlmMWUzNmQxZDBlMjcxMzMwOWNjNDA0ZmQ0MDUifQ"
-        },
-        {
-          "resource": "repo://src/agent_harness/text_accumulator.py#L44-L120",
-          "version": "repo-lines-v1:sha256:ec7dd1377850a157be1b02fcf0aaf04b410506282adbb53b81392a94afbacf81:eyJzZWxlY3RlZExpbmVDb3VudCI6NzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzOWI3OThhMTUzMDZjNTcyMTk2NThmNDM0MTkxMzIwZjhlNjliMzczMzllYjc2ODBjMDQwNDJiZWEwZThhN2MiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRmODIxYmY1NGZmZjk1MzVmMjllMTQ2MGY4MTczM2EwMWU1MTZjNjc4ZTQ5ZDQ4ODc1YzMyMTU4NDRhZjcwMzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI4NDY4OTlmMzNmMTg0NDFhNzkyY2I2ZmRjNzQyNmM4M2UzZTBmZGQ3YWM0YTliZDc1MjI3OTY1NTlmNGMxZTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJmMDRjZDMwNWQ1ZWYzNTUzMTgxMzFlMDBmNjVhYjhjNDNmZjZjZjEzODgzNTU0YWEwNzMzMGE4ZWE0YTQ5OTEifQ"
-        },
-        {
-          "resource": "repo://tests/test_dsh_stream_bridge.py#L848-L876",
-          "version": "repo-lines-v1:sha256:f6064426a6de4ee71bfc8496fab95dc6e49b048f8041ef6537d7ad9a6b3b47c2:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMxMzg3YzAyYTBlZDNlYzIxNmI0ZmFkM2IzMTljNTI5M2UxM2YyMmQwMmMxOGExMTBkZTg5MGMzOGUwNzcyNDYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU2ZGZiZjQ1M2Y3ZjFiZWJhYjcyODM2MWIwZjM5M2VlYjRjMWZiNjY4ZjllYTIyYjkxNmRhY2Y1ZGZmODFkODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNkNDEzNDBjYzIzOWExNTljZTliNjAyMmU5ZjYzMjI4MzJlMmVhZDc2Y2FlOWU0NzU0ZDIxMGViOGZiNmQ1ZTgifQ"
-        }
-      ]
-    },
-    {
       "id": "claim_b3976285269b4598a8053f80b8628e75",
       "statement": "dsh 的 usage 记录窗口口径：DshCallRecord 的 input/output/total_tokens 由 _fill_usage 在 ask 收尾时从运行时事件倒序尽力抽取（不伪造 0）；dsh 运行时 usage 不上报窗口，DshSession.ask 用 _resolve_context_window(cfg, model) 补进记录——model_catalog 目录条目 context_window 优先、回落配置顶层 model_context_window、都没有则 None（不猜数字），归一化后成为 usage.model_context_window 并经 usage_provider 到达 usage.updated，前端「上下文占用」因此与 codex 同口径。tests/test_events.py::TestDshUsageContextWindow 钉死目录优先/回落/缺省三档与窗口随 stream_events 下发。",
       "evidence": [
@@ -327,24 +243,64 @@
       ]
     },
     {
-      "id": "claim_a353dc04888a4b129df4216f20b25c29",
-      "statement": "ConversationRunner 的取数经 _TurnEventPump（1.1.0）而非裸 async for：一个可取消事件泵同时合并 SDK 原始事件流与用户输入队列（UserInputBridge），产出标成 (\"raw\", AgentEvent) 或 (\"ui\", {...})；ui 路直接构造成 user.input.request / user.input.resolved 事件（分配序号、写 Journal、交出）。关键不变量：未完成的 __anext__ 任务跨调用复用——SDK 线程阻塞在审批 handler 上时绝不能因用户输入到达而取消该任务（会关掉业务流）；取消时先中止输入桥再限时收尾（避免 pump 等流收尾 → 流等审批线程 → abort 等 pump 的循环等待）；收尾超时的任务登记为孤儿（orphan_pump_stats() 可观测）并置 close_failed，本轮结束后由池 invalidate 废弃该运行时，不带病复用。",
+      "id": "claim_13cf043088e64f508c019d0e4deaf98b",
+      "statement": "codeforge/assistant-chunk 是协议上游的桥接通知而非 v1 EventType 成员：dsh_stream_bridge.py 经 --patch 注入 JS 插件把运行时瞬态帧 agent/assistant-stream 的 text-delta 包装成 session.event 形态通知（STREAM_BRIDGE_EVENT_TYPE 常量）；DshStreamReconciler 把它对账成 legacy 块（delta / text_replace / tool），再经 events._events_for_chunk 归一成 v1 的 text.delta / text.replace 事件上 wire；桥接安装失败一律降级为非流式（step 结束整段输出），不阻断对话。",
       "evidence": [
         {
-          "resource": "repo://src/agent_harness/conversation.py#L1006-L1032",
-          "version": "repo-lines-v1:sha256:3b6343b10d6bbb2f28c42df67656910958926cb160532a9d33ba061034402e34:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU3OTJkZTVkOGUzYTRhYzQ4N2Y0NTVhNDdlNzk3MTdmMjI1MDgxMzRiOWRlZjA3ZjNjZDk4NDJmYmE1ZjUwZmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk5YTA4ZGUzN2YyOTJmOWJlNjQ0NjJlMWIyODRiNzMyN2ExNWMyOTk0NmQzNjA5MzUyOWRkNThlZTY1YTc5ZWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjAyYzMyZDMyYTAxZThmODlhMmU1ZjlkYTU4YTVjY2JlYjU0NmFiOWJkNDE5ZjIxYzExMmUxZDQ0MWJlODRiNWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNiZTkzMWU2YmVkZDAyZWNlOTM2ZTYxMzA1ZWE0NWZkZTI0YWYwOTAwODBiMGNjNzM4Y2RhZWVkNDc4MWQ4YzMifQ"
+          "resource": "repo://src/agent_harness/backends/dsh.py#L1559-L1568",
+          "version": "repo-lines-v1:sha256:7d58d34a1ebb3e58b529efb7dff175cc2715dc16cd71400ceec99a295d5c1fa1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjOGQwNzM0YTM2OWQ0MDA2MDZhNWFhOWE4MTEzMzdiNGQwODVhZGI5NDU3ZGQwZDQ1NmFlMTVhZDQzZjE5ZWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhlM2I1OTkwYTY3NThmZTVhMjBjNzExYzZkNjY0MzhiMjE5Mzk2NGNkN2Q5ZjRmZjM3ZDYxOWFlODE3N2Q2N2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQwZmUxY2EzYzg4ODA5MzRiZDhiMDE2NWYxMDQzZGU2NGEyODBjZjhjMDJmNDdjYTA3MzExOGNkM2Q3MjA5Y2QiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU4YzU0NjgwNzc5Y2JkMjQ4NWIwY2Q2M2QzZmExYTcwOTA2ZmI0MzgzZGZmZDNiYzZlYTE0NDJmNmYwMzc3YzUifQ"
         },
         {
-          "resource": "repo://src/agent_harness/conversation.py#L210-L240",
-          "version": "repo-lines-v1:sha256:a8d98f60892f0ec503259a7017780d7f0d926c09d2a19c4b61ddff2a4c2e47d2:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2NzUzZGVkYjM0M2MyNzM3NTQ2NDBlZjY2MmJhMGE4ZmQ3ZWRkNzlhZjgzMTY5MjNiYTZiY2IxNDNkZTA3MzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJlMjNmMzhkZDAxZjY1MjYyZWNhODk4NDc3Njg5ZTg2NGIyZmIwMDFlNDEyNjE4MDU4MjY1MmE3MGVmZThlMjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBmOGNmNmU2MjBjMDg2ZDAzMTIyYzIxNThkMTY2ODZkMmIzYzBkZGE3YjY1ZDdkMjc4YjVkNWFlOGE2MDMxMmIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZhMWM2MWM3MDYxMGE3NTg0YTg1ZDhmZTdkOWMxN2VmOTVkZTU1NTUyN2EyNTU0NTMwODJjMzM1YTc0OGI1MDQifQ"
+          "resource": "repo://src/agent_harness/backends/dsh_stream_bridge.py#L1-L34",
+          "version": "repo-lines-v1:sha256:a56de125540cda038481fdab6657fac0ad3f81207da9f092087887149bdbf913:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRlOWU0OGM3OWY2NmQ5NDIxODRjZjA4YjBkY2E3Y2E5Nzg3NDgxYjRlMTg2YTY4NzY5YTUxOTM3MjgzZTFiNTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMwMzA3N2VmYzg1NjU3ZmYxNjI3ZGExYjMxNTY1ODA5N2ZiOTI3N2IzMDA0MmM4ZTE0YjUyNTcwNTdhYTk2NTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRjNGI1NDQxODY2NzlmY2Q3ZmI4OTM2MTFjNDFlMDhlODJhOWQwYmFlODRlMGExNTliNWZhMGRjYWYxOGMyZDgifQ"
         },
         {
-          "resource": "repo://src/agent_harness/conversation.py#L242-L300",
-          "version": "repo-lines-v1:sha256:e76278795960ee6644afd852c6463d319e9b512f4a7a9f9437323ec25cf92d86:eyJzZWxlY3RlZExpbmVDb3VudCI6NTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhNTExNmMyYjRkZjdmMDMwYWM1NjM2ZDdmZTY4NjVjYzA2ZTczN2Y0NWZhZTJjZGFmMTliMTA5ZTU0ZWFkYjciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc1YjA2NzIyMzM1YjVmZmViN2JkOWUzMzhlNTU0ZjE4NTk4MjZiNGQ1MDhkMjhlZjZlZTAxMDdjOTA2NmU0MDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM3NTdiMDYwN2E4MDM0ODNjOTJiNmIzN2VhYmY2Zjk3NTU0NTMxYWM4ODE4MDczZTc3ODAyZmYxZDg4YWQ5MTUifQ"
+          "resource": "repo://src/agent_harness/backends/dsh_stream_state.py#L565-L587",
+          "version": "repo-lines-v1:sha256:40fc55553c11c9785a31e0f64011fe2a0f3f26ec0486d1cd777eab8cf15e29e3:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVkZjBlMWY5MWNhZDFjNWYwNDUxMWJlMTA2NzY1ZmFiYWY2YTA4YzQ0NTc3YTc1OWIxZDhmZjA5NGI0MzYxZDYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU1MDMyZTk2NGQwOTMyMzUxZTVkMTg1MjY5MjgxYjE3MWEzYTA5YjA4YjI4NmU2NjFlYTQ3MDMyM2M4MmViNGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZmNzM4ZjBjZmViYmRmNGRjMzNmYzNhMzMzODUyODFjMmEyZDFlOTQwOWJiZWM4NDFmN2IyNzAwZjg4NGUzYTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyYWJmZjcxYjZmZTIzYzZhYzUwM2U2OTgyYmMzNTk2OTU3YmViODRhMmRjNTMwNjZkYjYxNTk0M2Y2NjlhYTcifQ"
         },
         {
-          "resource": "repo://src/agent_harness/conversation.py#L768-L808",
-          "version": "repo-lines-v1:sha256:9fe903ccd827a31cb04207d9bdde72f866f2b00a6778976ba0cc8d10ff69809a:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg1YTJmM2ZkOGYwMmFhOGJlMzRlNDdhMDdkZmUzY2Q1NTFlZjY2ZGY4NjEyZGVmODQ2YTI0NWNhZGY5NzYzODYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY0ZjliYTRlZjYzNGI0MDZiNzMyYWYxNmMxNzhmOThmMzMzODVkN2RiYTY5YTFhMGJmNzMxNDU4N2U3MDZmNDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA0ZGJmZjJkNTI4MTQyNTRmZWYzODk4NjFhZTE4NTVlZGRmMWRjMTU3ZTM4MmQyNzExN2IyNWYxZWU4MDIxZGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY5ZmM3MGRhOWUwM2ZhNTkxMjAyNDdmYzM2ODczNDJlOGM1NGMzNGZkNmE5MTY1M2ZiOTdiZGE5MTA2NDFhYTcifQ"
+          "resource": "repo://src/agent_harness/events.py#L445-L474",
+          "version": "repo-lines-v1:sha256:ad46b934e8e6862bda1f4e4ba0a35601810ba10002475ba8c5660d549597dad8:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0MzJkM2RkMDJhOWNiMWRkODRkYjM1MTliNTEzNzA4N2M1ZTMyYWFmNWFiZWVjZTMxYzRkMDFhNTA1ZjIyY2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjljYTA1NThlMDg5OTAxZTZiNWEzMzBkNGEyMmVjYWNlYjIxMmVlNmYwNzJkYzc2ZWRlZGY3MThlMzRlYTIyNGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM4MDZkZDRhYjUxZDJlNzU0MTE0ZmRhY2NlZTVhMjlkZThmNjA0ZWVkOWY2OTU2ZDBkOTY1MDk4MzE3NjMyMTcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6c24a26f76a8452ca6f9c92a4679f494",
+      "statement": "EventType 词表自 1.2 起共 14 项：新增 text.replace（TEXT_REPLACE = \"text.replace\"），tests/test_events.py::test_event_type_vocabulary 钉死全集合；它是「新增不改旧」的增量事件——只加成员、不动既有 wire 值，1.0 稳定性承诺（EVENT_PROTOCOL_VERSION == 1、既有事件类型 wire 值固定）不受影响。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/events.py#L70-L87",
+          "version": "repo-lines-v1:sha256:1249f036a686ef4b63ed32b254b2bcdb7f878eb83146652f578fdb4d2769885a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM5MjAwOGQzM2IyYTkxY2NlNWU0OWYzNTA2N2YxODRlYjQwMWI2MDRhYWU4YmFlNmUxMTE5MGM1YWZmODkwYTkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNTY3NjdiZTY5NGRiNDFkOWIyZjljMGY5ZTYyZjRhYzJlMThlZmQxYzA2N2I0NjNiNGVlNDIwOTUzZDFiYzgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdkYWZmNzRhMWYxNWJmNTJkNjFhYjM1NDJmYjMyYzM0ZTljZDk4NDgxNmIwZDdmYTFiOTEyOWI5Y2ZkZDQ4MjgifQ"
+        },
+        {
+          "resource": "repo://tests/test_events.py#L405-L423",
+          "version": "repo-lines-v1:sha256:ff2ed893401b29e9e47d1effa7be6dad5fae757855cc4a7baf3ad84f66275c56:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhYjQzNTJkZjI4N2UzNTEwOTFjYmZmYjFhMDg2YzljZDg5ZWI0NzQzODVjMzg0YzY2NTc0ZTdjOWNjYWViMTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM2MjJlNjkwNzUxZmY0ZTYxOTFkMDQ2YTMyOTMwNzkzMjZhNTA5YjY2NzQwNTMwM2RmMDAzMjRjMDViNzM3MjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZlOTY1YmRkMWE4YmRkNTY2Y2RhYmJmNjA1ZTIwOTFjNzBkNmYyYWNjODJlZWQ4ZDJlOTMyNjZjMzg3Y2IzNjgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI3NjA0NDNmNDUxNTgwOGU0ZDM0NzE4OTA1ZmY1NTFkZmZlZDIxYWJjMTQxYTRmMTE0ZTdkZGQ5MjA3MTEwYzkifQ"
+        },
+        {
+          "resource": "repo://tests/test_public_api.py#L139-L155",
+          "version": "repo-lines-v1:sha256:2608e3f0b7c5a16c1a1d6623ae416575a0fb50cc133ea8b0ac605bf53c9ab631:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxN2ViNzk4OWJhNTliZDY5NDhlZmY0ZWVhN2JlYjAwODk5OTNmNjQ5ZmM1NzA2ZTUyYzYwMTNkNTBmZDEyOTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUxMTI4YWEyZDYyMTMyZmNjYmVlMTk4M2Q2NzFkZWUwYjI4ZmVjNmZiODViYjhjNTk0ZGUzZTE5M2NjZmRhMGYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIyNWMxNjM1NDRjZDRlNDlkZGJlYzE3OWJkNWZhMThkMmI1ZTc4ZTQzYWUyZWFlNjQxYTcyZjZkOTJhYjAwYTAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_7064cf62ba9a4c04a89ab9e78be90f86",
+      "statement": "TextAccumulator（src/agent_harness/text_accumulator.py）是 (turn, step) 分段正文累计的唯一实现，ConversationRunner 与 StepRunner 共用：text.delta 追加、text.replace 以 data[\"text\"] 整段替换对应分段、text=\"\" 清空该分段（后续同 key 增量按新时间顺序重新起段），无 turn/step 标识的内容归入 None 分段；指标口径区分 received_chars（实际收到的增量字符数，含被重试撤回的旧尝试）与 content_chars（最终有效正文长度）。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/conversation.py#L755-L758",
+          "version": "repo-lines-v1:sha256:ed069cef942b4e42c8cfdaa9f373a14a3aa137627f83a290549822f92ff29bc4:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmFmYzBjYTVjMGE1ZjMyYTNlZTFiOGQxY2U3Yjg1OTZkM2I2OTAwNjc1N2RjYmI3NTJmZmZhYTQzZGM2NmI0ZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzdjNDRjZWIxZTBjM2MzY2MzMjBiZmEyYjBkMmJjNDE1MWJjNWNmMzBlY2YwMTY4ZTJiOTRkMWNhMDg5OGM4MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZGM2NTk1ZTE1MzNhNzVhNTJhMGQyMmRkNjhlMjMzYzI0MmYyYzQ3ZWQwZjY3ZDQzYjIzOTUwYmYyZjgyNmYzMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWVkNTQ4ZjVmMDE2ODc1Y2M0Y2ZiMmNhNDQ2OTY0NmM2NDgyYTM0OWM5MGMwZTA5YzY3N2RiNjFhNDhjYjk4OCJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/steps.py#L151-L151",
+          "version": "repo-lines-v1:sha256:44242007bbb8744ae668e29d5078d3fc4c1e6293af6c7ad90f307c47b930b8c8:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNDQyNDIwMDdiYmI4NzQ0YWU2NjhlMjlkNTA3OGQzZmM0YzFlNjI5M2FmNmM3YWQ5MGYzMDdjNDdiOTMwYjhjOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDQyNDIwMDdiYmI4NzQ0YWU2NjhlMjlkNTA3OGQzZmM0YzFlNjI5M2FmNmM3YWQ5MGYzMDdjNDdiOTMwYjhjOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTg5YzdkODM0MDQxNjJjYmFhNmQyNjY2YWY3OGY4NzU3NzVjZTJlYWJkYjVhNDgzYzJlMzNlMjkwNzIwOThlYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmI3Njg3ZWQ4MTgzZWNhNjk4MDk4YWM4ZjE0ZTFmZDA0NmNkMWZlODg0NDUyOThkMGVlY2I2OGRiOTk2NDAzNyJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/text_accumulator.py#L109-L137",
+          "version": "repo-lines-v1:sha256:63f36388246d6b811b62930d82a7681dd3e9d1a28ecd0b315a41195be5ea37b5:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ3M2E5MDY4ZjdhYmM0NTY1NmI5ZjQ1YThlMTRiMTkxMDJhOGIwZjIxOWJlMGI2NTY1MTY3ZTM5ODUzZmEyNDEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNjMjg4N2IwZmU5N2FmZWVlM2M5MDY0YWU1YmU3OTdjOWVlYzY2OGQ4NDU1OWYyN2NiYzkwODZlZTUxNjk0ODkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjllNTg1ZjU1MGUyMjc3MTkxMzk1Mjk2ODcxODc3MGFiYWEwYjE5ZWM3ZjliMDNjNTU1OGQ2Y2M0NjFkM2I1OTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBmMzU0OGEyNjI5NDI4NzZiZmY4ZjdmNTE3MzMzYTljMzQzNjdlNDFhZmJhYTRmZTk0NzRhNTMwYmRhNjZhNDgifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/text_accumulator.py#L43-L107",
+          "version": "repo-lines-v1:sha256:cf4edba8ec1e43be2900b45dbb91e25572379ba6dce23ef6e455f9f4fa0fb330:eyJzZWxlY3RlZExpbmVDb3VudCI6NjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZmOTg2ZWIyZTNmMzM5ZjRlODYzN2NiZWY1OTJiNjVkN2VhNjViMWZhOTVjNWMzNGJlZDAyZWUzNmRhYmViMmEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJlNTMwMDE4ZThiOTVkMzIyNmRjZDYwZjUxNzVhMzJmNzE3YmIzZmYyMzJiNzZlNGIzZDk5MjJiYmNhN2RlY2EiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ3MDE0OWUwNjlhZDY3ZWNjZjQ3MzY0NmZmMWM3NTAwNTBkMzI5ZDExMDAxOGRjNTc2Njg3OGVhZmExZDYwN2QiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2NTg4ZTUyNzg5NjM1Yjg5OTFkMTU2Mzg0YTJiYWViYWJlZjBkNTcwZWY5ODQ3YzBiNDQyZTNiMTkxMTdlN2MifQ"
         }
       ]
     }

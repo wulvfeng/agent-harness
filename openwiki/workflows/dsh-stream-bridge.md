@@ -3,9 +3,6 @@ type: workflow
 title: 工作流：DSH 真流式桥接（--patch 插件 → 对账状态机 → text.replace）
 description: dsh 基座真 token 级流式输出的端到端链路——瞬态帧 agent/assistant-stream 经 --patch 注入的 ESM 桥接插件转成 codeforge/assistant-chunk 通知、dsh_stream_bridge.py 的内容寻址安装与并发锁、DshStreamReconciler 的去重/重试/最终对账/无标识影子分段规则、GEN_DSH_STREAM_MODE 与合并窗口开关，以及失败时回退 step 结束整段输出的降级语义。
 tags: [dsh, streaming, stream-bridge, reconciler, text-replace, workflow]
-verified:
-  - by: openwiki/0.10.0
-    at: 2026-12-16T16:17:32.625Z
 sources:
   - id: openwiki-source-ce4e26e4187bc69f58f2a290
     resource: repo://src/agent_harness/backends/dsh_stream_bridge.py
@@ -22,6 +19,9 @@ sources:
   - id: openwiki-source-b3bba3e8acb11971ebad6d0f
     resource: repo://tests/test_dsh_stream_bridge.py
 generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
+verified:
+  - by: openwiki/0.10.0
+    at: 2026-12-16T16:17:32.625Z
 ---
 
 # 工作流：DSH 真流式桥接（--patch 插件 → 对账状态机 → text.replace）

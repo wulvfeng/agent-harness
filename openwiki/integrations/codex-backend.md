@@ -29,11 +29,9 @@ sources:
     resource: repo://src/agent_harness/session.py
   - id: openwiki-source-f65ca95c20c9a2ee4b472617
     resource: repo://tests/test_lazy_import.py
-  - id: openwiki-source-e57c0cc30106f6c130e549d1
-    resource: repo://tests/test_public_api.py
   - id: openwiki-source-a4705dd60ff1ea0de46fa087
     resource: repo://tests/test_v040.py
-generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
+generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 集成：codex 基座（backends/codex 与 codex/ 引擎包）
@@ -208,7 +206,6 @@ sequenceDiagram
 ## 关联页面
 
 - [架构总览](../architecture/overview.md)：分层结构与惰性 SDK 加载规则（codex 适配层与引擎包在其中的位置）
-<!-- openwiki: broken internal link [../concepts/configuration.md] file "../concepts/configuration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [Configuration](../concepts/configuration.md)：接入点配置 dict 的字段来源与约定键（MCP 三键、extra、user_input_handler）
 - [统一事件协议 v1](../concepts/event-protocol.md)：`stream_events()` 归一目标 `AgentEvent` 的协议口径
 - [dsh 基座](dsh-backend.md)：另一基座的对照实现（MCP 的 sse 端点由 dsh 承接）

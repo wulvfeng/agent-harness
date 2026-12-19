@@ -5,7 +5,7 @@ description: tests/ 套件的任务地图——权威跑法（python -m unittest
 tags: [testing, unittest, backend-contract, public-api, fault-matrix, test-suite, agent-harness]
 verified:
   - by: openwiki/0.10.0
-    at: 2026-12-16T16:17:32.625Z
+    at: 2026-12-19T11:17:43.976Z
 sources:
   - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
     resource: repo://CHANGELOG.md
@@ -37,7 +37,7 @@ sources:
     resource: repo://tests/test_text_accumulator.py
   - id: openwiki-source-604258050ac626a2f402fe05
     resource: repo://tests/test_user_input.py
-generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
+generated: { by: "openwiki/0.10.0", at: "2026-12-19T11:17:43.976Z" }
 ---
 
 # 测试体系：套件布局、故障矩阵、API 守卫与契约自验
@@ -201,13 +201,19 @@ dsh 实时文本增量桥接的 P1/P2/P3 回归：
   清旧尝试正文；最终 `assistant/message` 与已流式文本不一致时按
   `reason="reconcile"` 整段修正；按 `(turn, step, attemptId, index)` 去重、
   丢弃迟到增量；不同 step 状态隔离不互踩；**无标识旧流兼容策略**——身份优先于内容
-  判断（不同消息 ID 相同正文视为独立回复、相同身份内容变化按原 `(turn, step)` 修正），
-  无标识分段内部维护有序影子分段，任一变化发合并后的完整正文。
+  判断（不同消息 ID 相同正文视为独立回复、输出 `AA`；相同身份内容变化按原
+  `(turn, step)` 修正），无标识分段内部维护有序影子分段，任一变化发合并后的完整正文；
+  **反向认领幂等**（1.2.3 新增回归）——无标识完整消息被唯一在流 step 反向认领后，
+  同步记录已消费消息的身份与签名，迟到的重复消息按身份 + 签名去重丢弃（不再输出
+  `AA`），同身份内容变化按原 `(turn, step)` 发 `text_replace` 修正，不同身份则作为
+  独立回复追加。
 - **桥安装**（`BridgeInstallTests`）：`install_stream_bridge` 写内容寻址不可变文件
   （文件名带 12 位内容哈希）、`GEN_DSH_STREAM_COALESCE_MS` 解析（数字 `0` 正确关闭
   合并窗口、非法值回落 30ms）、`normalize_stream_mode` 归一化。
-- **运行时集成**（`RuntimeBridgeModeTests`）：`stream_mode="off"` 跳过桥且建
-  patches 目录；spawn 时 patch 进入 harness config。
+- **运行时集成**（`RuntimeBridgeModeTests`）：`stream_mode="off"` 跳过桥安装且
+  **不创建** patches 目录（断言 `_stream_bridge_patch_path()` 返回 None、
+  `_stream_bridge_installed` 为 False、`patches/` 不存在）；spawn 时 patch 进入
+  harness config。
 - **事件映射**（`EventProtocolTests`）：`_events_for_chunk` 对 `delta` /
   `text_replace`（含 `reason` 透传）的映射，`merge_delta_chunks` 尊重 step 边界。
 

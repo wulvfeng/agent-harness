@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:dc09d697b14116883b5d42d55fde14fe8adb728767dfc337e3a1a2a051930b8f",
+  "claims": [
+    {
+      "id": "claim_aabbafbbb9724507978d2793ea5b8514",
+      "statement": "第三方基座接入的核心约束是：适配器不得在核心层引入 SDK import（contracts.py/registry.py/capabilities.py/session.py 零 Django、零 SDK 依赖，只依赖 stdlib，SDK 仅在内置 backends/ 适配层构造时惰性 import），且新增一个基座只需写一个适配器 + HarnessRegistry.register() 一行，不改工厂代码与业务代码。",
+      "evidence": [
+        {
+          "resource": "repo://examples/custom_backend.py#L1-L10",
+          "version": "repo-lines-v1:sha256:3f88cf7be9346cbd88b82334043bb4a115356c6201c661d63fa16344270db67d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg5OGZmOTczOWU2YTI0ZTIxZTkzYWE1MDIzYTc1OTJhZThlZjcxMGEyYWU5ODg3OTgwY2Q0YjZhYWU2MjY1YjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMDNlY2RkNGE0ZDEwZjE5YzczZmQ0MmZkMTI0MzdmZDMzNTRhODI2ODE2MDVkYTUyNTVhOTdhMzkwNjhkYmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1YjZlODcwNmI0MzA0N2YyYTZkYjY3ZjEzMjYzODU5NTYwNGU2N2YzNjk2Njg3NmNlMDE1OGYwMDUzZTZiZDEifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/contracts.py#L1-L11",
+          "version": "repo-lines-v1:sha256:600bc9bd9e632417b7060e3a21c507ef5292feb51ee05fef518ccc3525b0ea0a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM3NTE3NjI0YjM0Y2FmMGUwMDVmMjFlZGVjYzQ3NGNiODk5MmZkMGU5YjZhYjEyNzU2NDFjMzYzYzc0MjVhOTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMDNlY2RkNGE0ZDEwZjE5YzczZmQ0MmZkMTI0MzdmZDMzNTRhODI2ODE2MDVkYTUyNTVhOTdhMzkwNjhkYmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1YjZlODcwNmI0MzA0N2YyYTZkYjY3ZjEzMjYzODU5NTYwNGU2N2YzNjk2Njg3NmNlMDE1OGYwMDUzZTZiZDEifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/registry.py#L1-L8",
+          "version": "repo-lines-v1:sha256:18143ab040ae1f29f229ffa4b2d20f3d3d312f74eb39a5cf4834ce8604d952b1:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjBiZmNkOWJkNjk2M2Y1NTNlNjZlYTZjNTYyNmE0OGIyZGU2ZTVjNjM0NDk2NWNjODczNTBkZTdhOGFlZDNhMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTMwM2VjZGQ0YTRkMTBmMTljNzNmZDQyZmQxMjQzN2ZkMzM1NGE4MjY4MTYwNWRhNTI1NWE5N2EzOTA2OGRiYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTViNmU4NzA2YjQzMDQ3ZjJhNmRiNjdmMTMyNjM4NTk1NjA0ZTY3ZjM2OTY2ODc2Y2UwMTU4ZjAwNTNlNmJkMSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_77d09676944047319a934401fb366636",
+      "statement": "适配器运行时须满足 AgentRuntime 协议（contracts.py）：async start()、async close()、session(*, thread_id, cwd, skills, sandbox, **kwargs) 返回会话对象；HarnessSpec.factory 返回未启动的实例，start() 统一由 TaskAgentScope 调用。",
+      "evidence": [
+        {
+          "resource": "repo://examples/custom_backend.py#L59-L79",
+          "version": "repo-lines-v1:sha256:a6abaacb7d720a0af5adc0225933154b4a46a574d080651d68d221bb0824cdcd:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY5ZTlmNmEyZjRkMjZmMTMwZDhiZTM2NzA1NzA4NTIxMmRlYmMxMzZjNTUzM2NmYTllNDk3NDFlYzQ2MzJiMmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRhYzU4ZjRlZmIyODQ2MWEyZWRkOGJjNjg4ZTU1MTYxMjAwYTVhNjRlY2M5NjgwZmZiMmMzNzZmNWY3MDkxZWMifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/contracts.py#L86-L101",
+          "version": "repo-lines-v1:sha256:0f4e852a3d90f9ecb987415ad5aceabf262b497a72608daf0cde90ff54fa9d1b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM3NmU0MzdhZThiNmVkYWE3YzFkNGE0MjI1NzgzNjM4ZmVjMmY0ZDRiZmMwNjdlNDk5ZDcyMGUxODA5N2I5MjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQzYzYyNWY5MWRmYjhlNGMzZDFlYjFjN2NjNDU3NWNjOGE1NWJhOGE2N2E4ZmM1MjA1MjYwYTBiZDgyYTgyYjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE0NjYxOTMwNjc1MTdlNDRkZjVlYzM2YmUyZjYzZjU5ZGM5NTI0MTdhZGY0ODgyOWMxYzk2Yzk3ODExNzJhYjAifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/registry.py#L19-L48",
+          "version": "repo-lines-v1:sha256:ede0d8da0f3b88c6eca917564f19466b625ec256a09500b69c00034434ec274c:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2OWExMzk3NWMyNTZlYzgzMjBlMjAxNjA4M2M5NmRmNjM3Y2EzZDM1YmViZGUyMzE0YmVlM2E0NzExYjU2Y2EiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYxYTkzYTkyOWYxOWU4Y2E4NGYwYmVjNDUwOTdkOGRmZWVlM2E3ODMyMTRiNjA3NWU3Zjk1MTJjZjgzMmVhOWYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYyMDA5N2U0YWE1MDA2OGJhMTU3ZjlhMjczOWZhZDg2OTk1ZTFlMGNkY2NkYWRjNTg5N2MyMDM0Yzc0ZDNlZmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNjYzMyY2VhMDJlYWEyYTIxMWE5NjgyYzE1MjRjOTBkMzQwYjg5NGE3NzEwYWJiZDJhZjllNDY2NmVhNmFmOWQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e5339e2f075b4f1f9b421e056467acc6",
+      "statement": "适配器会话须满足 AgentSession 协议：thread_id: str、last_record、__aenter__/__aexit__、ask()、stream()、cancel(reason=...)；ask 是会话级方法（契约在 AgentSession 上而非运行时上），未实现 cancel 的基座不满足本契约，业务层用 hasattr 兜底。",
+      "evidence": [
+        {
+          "resource": "repo://examples/custom_backend.py#L108-L118",
+          "version": "repo-lines-v1:sha256:7dd266d233b629d0721ca9633ae73b4532c5656fafbe8bdf7fa6be3572dc41a8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk3MGVkZTgzZTcxYjUzM2U3MTdiYTBjMjUwZWIwOGRjNGFkM2M2ODdhNzU1M2MxMjU4NGM1ZTllYWNiNGIxOTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFjMDBlY2JmMTMzMjAzMmQ0MjZkMTA5NTdkY2FmNThkODkyZGM2OTBjMTI4OGQ3MWU2NzhiZmYxMGMxNTRlYWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJhNzI4ZmFmNzQ4NGNlMThkOTZmOGVkNjc2OTU2YjRjM2I3OTk2YzNiNTlmZTU1Y2FkNTg3OGQyM2NjNDdlZTcifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/contracts.py#L45-L83",
+          "version": "repo-lines-v1:sha256:b029d01576d01cb1c847d20dee1106011a3c86ee71770bf5bc3e390ad1380112:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY4ZTkzNTc4NzBjMzBjNDBiYThhY2ZiZGY1MjdiNjkxNjNhMzExNWVjOTg2MGNjOWNiMWIwMGJjMDNlNTcxYjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQzYzYyNWY5MWRmYjhlNGMzZDFlYjFjN2NjNDU3NWNjOGE1NWJhOGE2N2E4ZmM1MjA1MjYwYTBiZDgyYTgyYjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2NTMzODJhN2QzYTlkODM1YzNiY2FlMzliMmUzOTk1YjY4ZGFiN2I4MDdjNjNmMzI0YzQ2ZWJiYTJjMDNiZDUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ec9a5fcf4cf544adbd9bde43528db242",
+      "statement": "流式块最小契约是 StreamChunkSpec：四种 type delta/tool/item/done，只保证 type/text/item 三个字段，平台消费端以 getattr/dict 双分支只读这三个；基座不产出 status（status 是编排层消息，由平台发布）。",
+      "evidence": [
+        {
+          "resource": "repo://examples/custom_backend.py#L47-L55",
+          "version": "repo-lines-v1:sha256:612759e69e477bd06f53dd86fa632e411f7e4ac581157caebc45a3c4f0d6e65b:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmQ3OWRiNzI2MmNkNzVmMTFlZWZjZGYwNTFiODAzYTg3NzI3MzlkYjkzN2M2ZmYwZmViOGI2ZGEzNDFhMjAxMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZWU3Yzk1N2JjYjQ0ZmI2NzNjOThiMDA1MGE3NWQzODA4MmRiODFkOTE4ZGUzMTNhM2YwN2MxMjM1MzA2ZDdlYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTM5YTQxYjc2OTUzYzA0MWU1NWY4MTI0ZWI0MjVjZDQ2YjY1MzUxMzhhZjdhNmNmZDg1MWFlYjU3MTlkNDA3YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjllOWY2YTJmNGQyNmYxMzBkOGJlMzY3MDU3MDg1MjEyZGViYzEzNmM1NTMzY2ZhOWU0OTc0MWVjNDYzMmIyYSJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/capabilities.py#L74-L96",
+          "version": "repo-lines-v1:sha256:88c9be107e4756bb07fee7ecea0dc62df3e1982e9967b4a6355bf936abc2c0bd:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdjMjk3NjE4OWRiNWJjNTkyMTIwZWRkNjBmMGZiMGNkMTZlMTgyMzhjMjIxNDYwNTU1ZmZjNGI4MzI2ZGMzYjkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVmZDAwNmQ3ZjZkZWMzZDE3NTMyODViYmYxMDc4MGFjYzVkMmJlMGJmODBhM2E2Y2E4YjVlOGIwZjEwMjUwNjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM2ZjlhN2JhNDc5ZDc0ZDFhN2RjMmQ5Y2IwOTA1MDViZWVkNGQ1MTQzMzNmMWI1ODdmMDJjNmE2ZTMyNTk3YjQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_30490084bd914c799331235be65b9b38",
+      "statement": "HarnessCapabilities 所有布尔能力保守默认 False，第三方只报真实具备的能力，未声明 = 不支持，调用方据此走安全降级路径；event_stream=False 的第三方适配器仍可经 iter_session_events() 从旧 stream() 归一化，不会不可用。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/capabilities.py#L30-L69",
+          "version": "repo-lines-v1:sha256:990772d2948f59b549dbd8dea79b37476093dee426da8a6204f7e4d016b1bbff:eyJzZWxlY3RlZExpbmVDb3VudCI6NDAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQyZGNmMWY2ZjAxMmVlNDExN2E0ODg3MWYxOWZkZDYyYmM4YzNkMjEzMGVjZDJkMmQwMDUxM2Q4ZmJjNTJjM2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVhOGM3NjliZDg3MjYwY2E1YmZiOTRiM2NlODM1NDIxMTZmZDRhN2ViNWE2MDk0NmVjYjdiMTgwZmQ3NjU0ZjgifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/events.py#L677-L695",
+          "version": "repo-lines-v1:sha256:df3b6c6cd768349c916527d63748a114e6c16c4c1e0252cc0b32555802efe7c2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQwYjU0NmQxMTAwYmRiZGQyYjgyZTk4ZTlhZGQ4NjJkMTIzZjMwMDQwYTc0M2U2OGQ3OTRmZjQ5ZTU2NmJhMmEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc5ODMwYTUyZGJjYzY1YzEzZTAxNDc1ZThiYTg3OWQ0ODYwNTdhNWJkOWEyMjQyN2UxMGRjZDc5ODQ2MDRiMmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEyOTBjZTM3NTliMGQ1YjMzODk1NmE3MGUwMWRkZjliMmZkOTc1OTY0YmMwODY3NGNjYmZkOTk5NDYyZjhjODYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMyZDM5NjA2NzhlNDNhOWVhYjg4YzIwOTcxZjY3Yzg1MWZjNjM0YjRhOWJkYjEzZjhkZTE1OWRiNjg3ZDIzMDIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f16b025b2ff445528b25dd5cc966d94c",
+      "statement": "HarnessRegistry.capabilities() 对未声明 capabilities 的第三方返回保守默认值（全 False、无沙盒档位）而非 None，避免调用方 .supports(...) AttributeError；tests/test_registry.py 的 test_undeclared_capabilities_returns_defaults 守卫该行为。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/registry.py#L69-L82",
+          "version": "repo-lines-v1:sha256:d636bd384d2e1cff32b702253ac9636b68f4043a4927b99571717fac6ad202ea:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVkZjZlNGYyMTFlYmM0NjIxYTYxNDMyM2YwNjhiYjkzMDI2YTI5ZWI1ZjY5ZGY5Y2M4MjkzNjEzNjBlYTVhYTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMxMzQzNjllZTNlYzBhMDFjNWNjMTljMTUzMWNiMjJjZTczZWFlY2Y4ZTE0YzcyNGRhMGFjNzZlY2FlNjFlYWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ2NzNiOGU5OTM2MTM3NjMxNzVkMmJjMWI2NTMxYTE1OWQ2Y2EyZGY0MTk4YjE0MjE0MTg0Zjg4NzgwZWFkOTEifQ"
+        },
+        {
+          "resource": "repo://tests/test_registry.py#L95-L102",
+          "version": "repo-lines-v1:sha256:7f60e025b8c481fd278defbbec88c3a587f216f6856c703b952244c7fb277a6d:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmY0YzFlY2NhODFmY2VhNWFlZGNhMGZmZDc2NjUwMTc0OTIyZTEyMGNhOTU2ZTllNDc3YWRjNWI4MjU0OTE5OCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODQ4MDg5MTA4MWU1MWQzMDUzNjI2NGQyOGZlNjdlMjZkMmJmZTllMTQ2OGY3NGUyYWI2ZWFjNzdiZTM0YjU5MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNzM3YmExYzlmM2I5ODA1YmMxMWI0NjRiOGVlZTUyM2E1YmNmYTI2YzcwMWVjNTUxZjRiMzE1M2ZjNmVmMzE1NyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_8d86a35a7938418a9fdb0c5a6d4983a7",
+      "statement": "HarnessRegistry.register() 对名字做 strip().lower() 归一，重复注册同名抛 ValueError 以防第三方包静默覆盖内置基座，显式覆盖需 replace=True；_resolve_target() 对内置 codex/dsh 保留枚举严格校验，其它名字原样交给注册表，因此第三方基座可经 build_agent/scope.get/SessionManager.resume 等标准入口使用。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/registry.py#L53-L67",
+          "version": "repo-lines-v1:sha256:aa6f94ce07f9d870c8d5586c09377d50948c751ce7bc12285b68a646b0b69f6d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiYTM3ZjAwNjA3NmQ0MjI4MGFmYWIwNDUyYzI1YjIzM2I1ZDViNzJjYzE1OTQ2ZDdlM2FhZjZjZWNhZDVjYmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhhZTczM2Q4MjcxMWFlZTdmMjlhMTFmYmZhYTk2OWEwM2Y0ODY5MTkxMjU4NDUwZTEyZjU4NDkzMzAxYmUxMWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ3OTJkMzdkMDNjNDAxOTRjNmI2ODBhNDQ3NWVkYTZjOThkNDY3ODExZWZmYmMyODljNzU1ZjJmODdlZjk1NjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwMmM1NDI1Mjk1ZTNkZmNkMzZhOTVjZjIyMTExNWU2NmMxZjRlZTc5ODUxYTc3NzIzMGM3NmYwNmM4MDQxMDYifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/scope.py#L63-L77",
+          "version": "repo-lines-v1:sha256:fe3c892cd354a203a9646de58dd9266640e2201990c805015ad9cf9b2f4d21d7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNmZjllNTZiODkzYjlhZTQzODI3YzUxYjc0MGNlZWI4MjcwNmRkZmQxMDIyYTY4YzY2ZmUxMjdiMmVjZjYzYWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNiZjI4Yzg5ZmViYzU3Y2NlMzQ1Mjc1MzZhYmNjNTg4NDQyOWFhZDEyMWYyMWM1N2U3MjMzMDA0ODVlNTUxMjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNkODdiODEyNTE0NjY1NzEyMjZhODRlYmJiZmI2YzI4ODVkMjIyYmNhZTBhYzllZGY0ZGEyM2Q4NTYxMjgxYTYifQ"
+        },
+        {
+          "resource": "repo://tests/test_registry.py#L58-L84",
+          "version": "repo-lines-v1:sha256:a4d488860e95d6aec67bf814b7e8bc99d433f7e86bfcb66b3facbfad33634ea8:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ1ZTE0OGI2YzkzYzM3OGJjNmM3ZDgxMDk2Mzg3YmMzOTM2MWFmMmQ1NGJjOTA4NTJhZTc3OTE2YjM0NDQxYmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI0Y2ZlNzdmMmVkNDg5Yjc1NmZmOTE2YTBjZjBmZjhmYTE4Nzg3Y2EwMWM4NTg0MTY4ZmJkNzcwOTQxMzg2ZDUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVjZjZlYWMzMWI5NDYyNGQ1M2FmN2EyM2I4MTVjZjcyZWRmMmMwMjJiN2JjN2M3NjAyNTgzZWZiMWIxZWNmY2MiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQzZjQ2NjE3MTU1NjgwMDZmMzkxNTZiMjkwNDA0MzY4NDI3ZTJjNTMyYWRlOGM4NTEzZmQxZGQ5YmQ2M2EyNDgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ad1e5f8673524e0d9d8b058cb195e2b4",
+      "statement": "TaskAgentScope 管理适配器运行时生命周期：get() 首次 build+start 后命中缓存（config 指纹变化时关闭旧实例重建），每基座一把 asyncio.Lock 保证并发安全，close() 带 CLOSE_TIMEOUT=30s 兜底且失败/超时不向上抛。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/scope.py#L98-L232",
+          "version": "repo-lines-v1:sha256:1c4c42bfcabbe5e5eb4be1aabf70824c3706ce0e4ecbdcb6aec90a9ab0b4b115:eyJzZWxlY3RlZExpbmVDb3VudCI6MTM1LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI2ZmFjOWI2OTFjNWZkZjYyYmQzOTczZTIzYjFhYWViNTIyMzM0OTMzOThiMzk1ZDEyMDRlN2JhN2NlZjYwOWFmIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI4MDU4NWY3YWNlM2RiMmIwMGY1OGVlM2VjZGNjNmIzYWFlZGQ2MGIyZTgwMTIxNzAyMGYwMjdhZDkxM2Q2MjE3IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5ZjYwNDI4MDhjNzhiMmUyOTgxMjZmMzcyZjVlOWJiYmIwZWVlNGEwY2NlMDdiYzY0MmNlNjhiYzNhYTlmYTUzIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_9e3a190aedd84db293248e496a2cafe8",
+      "statement": "SessionManager 对第三方基座零改动消费：所有基座交互都是 duck typing（getattr + 能力声明）；resume=False（默认）时 resume() 直接走新会话路径（reason=resume_unsupported）并发 new 事件。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/session.py#L24-L28",
+          "version": "repo-lines-v1:sha256:e022a6b48bb23df7cf6ab643ad4d6ccb4676f3f80bd4802bc23eb6db87da2812:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2ZiNTUxMGY1NmJmYjU1OTEwODJjYjNmZGEwMmMyZWQ1NTMyMGZlMTk3MTJmZTE4OTFhOTI5N2IyMWE5ZTc3ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZjZiNWY1NWQ0Y2U4ODczNWM0MThhZDg2ZDM1YzFlODNmNzhjNjg3ZTBkNmMyOWUxZWJlNWExNTgxNjRkNjU2ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjMwZGI0NDUwZTI4N2Y5YjgyZmFjNmEyNWM1MzM4YWIwZWQ0YWNmMTEzNTRhYzhmMDExYzBlOGQ4ZDcxMzYzNSJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/session.py#L303-L306",
+          "version": "repo-lines-v1:sha256:41d5414ab2046b01f4f950f4ce5d5103f716c1a33fed039fd36272d5993a0b6a:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjE5NWUwZWFiZWEyMTMxOGU1MjE2MGJhMzI0ZDgxY2QwYzE1YjdkM2NlMWIxNDU1Yzk4NzI5YzVlYzY0ODBhOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTRhOTQ4M2QwZmQ4YzFhNzRiNmE5ODc4ZGQwYWMwMWU3ZWU5M2Y5ZWRmODkwZjM0MDQyYjgxMGIyOWQ0MDI1ZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYmU2ZTY5MWQ0MTY4OGFlNTRhYTk3NmJkNzM3OWVhMjU5MjczMzBjZDA5OTYwODRkOGI2MmE4MjU1MDQyNjc5MyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGViMTY2MTY0ZjEyYWY3YjUwZmRjYzE3NGJhYTg3ZjdhZGI1ODRmYzEwNzM3ZTYyYzM1ZmZiOGZlNjRlNjA3ZSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_006e7cf305ae4d3ba8acf6c2f3e02066",
+      "statement": "会话恢复的三个可选运行时方法是 session_home_exists(session_id)（未实现时 fail-open 按「在」处理，抛异常则按丢失处理）、export_session(session_id, portable=False)（仅 checkpoint(portable=True) 时调用打包 payload）、import_session(state)（仅 home 丢失但 payload 有且 portable_export 时走慢路径调用）。",
+      "evidence": [
+        {
+          "resource": "repo://examples/custom_backend_session.py#L69-L80",
+          "version": "repo-lines-v1:sha256:47e3e035825336b3775cbb6035d9b71c421560fb5f907b92d85a0a8622dd9c7e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2NDY4YjFmMDUyN2I3NzEyNjUwYWIxNjAzNDk3YWIyYTVlYzMwOGQyNmM2NDljMjA0YTRmNDhjNWZkMWNiYmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjczZmFjYzJhZmUwNTc4NGJlNDU3ODgzMTY2MDZmNTQyODMxZGIyMjMxMGVlNzQ2M2ZjNmQ1MjQ0ZGU5ZjQ4NzYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNjYTFmZjcyNWJhNjhkNTA1ZWFhYjJlNjcxZTI0ZGY0ZjdlNTk5NjZlMDFlMmQ2MjE0NDBhY2U0MDhlMGUyYjkifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session.py#L323-L357",
+          "version": "repo-lines-v1:sha256:066983cef8bc61d81d5e0dbc0f62071843cc5244126e142945175a66c5b99de9:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk3ZDc0ZmI4ODcyYjhkZTU0YTkyYmJiYjk5YmIyMDEzYzRmZWIyNTNiYmMzZGNhYzJkYWEzYmY2NjI2ODYwNDkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRjNzQ1YjM1ZGFhMGE2NTgzODM5YmU2OGI2OTllMDUwM2U5ZGU2NDg2ZjY4YTFiODk0NzUwNDA1OWY3NTdlY2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImEyYTg1ZTdhMGRhOGFhNjliNzZjNDU2ZjhjZjllNTk4YzlmMGFiMTU1YTZlOWVhMjcxNzAwNzg4OTRjNTgwMTkifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session.py#L410-L442",
+          "version": "repo-lines-v1:sha256:d5e0812e5a811dd245235fb5dab3d62d3571493d64a968397c236cb160c3e46d:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJmYWEwYTZlZTk2NGFhODg5MjA1OTlhZTJiMzE3YWE5YmIyZTMyZGFjOGZmZjM0OTE5ZTdhZTJhOTczNzRjNjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3N2IzNjdiOTYyMDIwN2ViYzI2Y2I0MmM0NzMwNGRiYzdjOWZjZGE2MDU1N2NlY2UxMTY1ZjBjNGYzYmZkODgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNhYzc5NDBmMzZkNDY0OTA4OWM5ODQ2NDEyMGZhZjgzMTdhZGUyYmQzZDBmMGEyOGM1ZDNlY2Y2NGYxZGRjMmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNkNTQ2YmI1YzM3ZDBlM2NjY2UxZjQ4M2IxZjdjZTRiNTA5NjAzYzg5Yzc0YTIxNTBjNzMzYmNkZWE4Yjc1OGEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_71c5a5d7feeb4692a29c3d2732df913a",
+      "statement": "resume 编排流程：能力声明不支持或无已存 SessionState → 新会话；backend 与 resume_requires 指纹不符 → 新会话（skills 空元组是有意义的值不参与空值跳过）；home 在 → 快路径 session(thread_id=...) 零搬运并发 resumed 事件；home 不在且 payload 有 → import_session 慢路径；home 不在且无 payload → state_missing 事件 + 新会话（不静默降级）。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/session.py#L140-L180",
+          "version": "repo-lines-v1:sha256:5abc5dd69dff44ce0aa5c69f1a66718cbd03f37dc8d6a76b6a44bdb3cf7812a1:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc0NTk2N2JlOGJmMjZiYjhiOTM3YTcyOTk0M2FhMzcyMjZhZTM0M2YxNGQwYzkzYTdlNzA5MGY0Mjc2NmQyNzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA5YjhkNGUwY2RlNjAwODg2MWU4YWY5NjI1NDQzNzdhMTg5NDJiYWIxYmZmODk2MGQ3Y2ZhMDRiM2E2MDJkN2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFhNmM2YzMyYWM0NjI1NjFjM2I3Mjc1NzE0YTA0NjU0YmI1MmQzZDhiMzcxMTJiZGFmNDhkOTU2OGRjYjA3MWMifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session.py#L303-L375",
+          "version": "repo-lines-v1:sha256:0c28b760db4a72fe78fa4a2b0b7b019090c65e996b0ac69040eb87dd3f3c0c40:eyJzZWxlY3RlZExpbmVDb3VudCI6NzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIxOTVlMGVhYmVhMjEzMThlNTIxNjBiYTMyNGQ4MWNkMGMxNWI3ZDNjZTFiMTQ1NWM5ODcyOWM1ZWM2NDgwYTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MDlhNTNhNjE4ZDAyOGUxZDMwMDBjMGE3YWJjZWVjYmU1ZmIzN2Y0ZTUxMWVmZTQ2NjQzZmFkNmU2Njg3MmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJlNmU2OTFkNDE2ODhhZTU0YWE5NzZiZDczNzllYTI1OTI3MzMwY2QwOTk2MDg0ZDhiNjJhODI1NTA0MjY3OTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjczMGNiOTJmYjEzZTg0MmM0NGJhMzRhOTk3NTkwZjczNmVlYTczYTBjZDVhYTIwOWMxYjE0MWVlYjQxYmFlNTMifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session.py#L6-L17",
+          "version": "repo-lines-v1:sha256:cea5d6078dd6fe8df7bc5c62796b8ca8f06df24afdf6f8024925100cfac9b95f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY1MWZlM2E0NDc2NzhlOTg0MWI2NzAxOWU0YzgwMzVjMTg0ZTUxNjk4ZmYwZmYwNDZkYzE1OWE4NTAwZTdjNzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFlZjRjYjYzMThlNmI1Y2E3MmQwOGM1ZGU4YTAxN2U2NWQxMWU1MjUyMzUxYzdkMWExYTRkNDNjMTYxNzJhZGYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNmNmM5ZGIzNDQ3YjIwYjIwMmNiYmQyZjdjYTM5YzU5ZWE0MzQ2ZjdjZmQ0ZTliMmI1NTc5MzNmMGRkN2Y2NjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjYWZjZDExNzBmMGNmM2FiM2I5OTlmMjQxOWJhNTA4Y2FjZDE5ZDk0NWViNjA3MWY5MjFkYjNjOGMxMWFjNDEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_298ba9a41bf34f4a98f40c661b20dd5a",
+      "statement": "examples/custom_backend.py 与 examples/custom_backend_session.py 不需要任何 SDK 即可直接运行，是验证核心层零依赖与惰性约束的最短路径；前者演示成员清单/保守声明/注册一行/业务代码用法，后者端到端验证会话恢复对第三方零改动（注册 my-agent 声明 resume=True、resume_requires=(\"session_id\",)、portable_export=True，resume 命中快路径并发 resumed 事件，系统/前端代码零改动）。",
+      "evidence": [
+        {
+          "resource": "repo://examples/custom_backend.py#L1-L10",
+          "version": "repo-lines-v1:sha256:3f88cf7be9346cbd88b82334043bb4a115356c6201c661d63fa16344270db67d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg5OGZmOTczOWU2YTI0ZTIxZTkzYWE1MDIzYTc1OTJhZThlZjcxMGEyYWU5ODg3OTgwY2Q0YjZhYWU2MjY1YjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMDNlY2RkNGE0ZDEwZjE5YzczZmQ0MmZkMTI0MzdmZDMzNTRhODI2ODE2MDVkYTUyNTVhOTdhMzkwNjhkYmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1YjZlODcwNmI0MzA0N2YyYTZkYjY3ZjEzMjYzODU5NTYwNGU2N2YzNjk2Njg3NmNlMDE1OGYwMDUzZTZiZDEifQ"
+        },
+        {
+          "resource": "repo://examples/custom_backend_session.py#L1-L10",
+          "version": "repo-lines-v1:sha256:ab0d03d4c32cf34227668ad16f8715246decf2b88c628f22a10ed6c49d10bce5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0MDM0NDFjN2FkNzgyMWU0ODU2MTM1ZWJhZTZjMjFlYTJmM2FiOTIzZmM1OGFhMjYzMjQzZWI4MTUyMGYxMTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRkZjg1ODdkZGFiYzRkZjgzOTc4M2FjNGIxODJiMjJmNDMxMjE4Njg5MzRjMjM0ZWU2OTU5OWEwMjgwODVmYzcifQ"
+        },
+        {
+          "resource": "repo://examples/custom_backend_session.py#L83-L124",
+          "version": "repo-lines-v1:sha256:980f471f7e41a9e07545bb3a734c6a1759954a1d6f7939e9dc68ae733c33988c:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg1MGI5NzlhNWRlMzgwMTMyMGI3NzkxMDM2NjE4Y2FhY2FmYzUwM2ZiNzM5ZTlhYjI4YTNhMjk5NWE2YmNiNWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2YTI0YThmMTQ4ODQ1OTNjYmEyYThkZjBjNTVmMzdkZWRmMmUwYTAzNzNkZjViMmEyN2I2OTIxYmFjYWMwZTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEyNmViZTM0NTNkN2U3NTAyZTA3M2FkYzVmZDNlNTM3ZTE4ZDk5NjBhNDZiYjRhZWY4YjE5YjkxNzUxNjlhZTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c9686357a18b463b8a3f1463bfab3dbe",
+      "statement": "agent_harness.testing.BackendContract 是第三方后端契约测试基类：子类实现 create_backend() 返回满足 AgentRuntime 协议的实例即可跑 unittest 自验；_raw_stream 优先取 stream_events()，没有时自动用 iter_session_events() 从旧 stream() 归一化，因此只实现最小 StreamChunkSpec 口径的适配器也能跑契约测试。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/testing.py#L1-L36",
+          "version": "repo-lines-v1:sha256:34fd60039b833997fea60e7287bbd8e6765c33e058432bd538102b39dfa726b1:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRjNWJhNDcwYjdlMDYxYjJkZWNkN2JhZTljMTQyZjc1NDViZTg5MGNmMDFhZTc0OWZkOGM5MzFjYjIwNTU2ZmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMDNlY2RkNGE0ZDEwZjE5YzczZmQ0MmZkMTI0MzdmZDMzNTRhODI2ODE2MDVkYTUyNTVhOTdhMzkwNjhkYmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1YjZlODcwNmI0MzA0N2YyYTZkYjY3ZjEzMjYzODU5NTYwNGU2N2YzNjk2Njg3NmNlMDE1OGYwMDUzZTZiZDEifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/testing.py#L120-L127",
+          "version": "repo-lines-v1:sha256:9c5989decfec1f83e7780eac49c1523ce105e553c6eb28a821e6bc264058a98a:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNDdhZDIxNGJjMzA0MDA4ZTNhMGIwZWVmOGQ2MWE5ZDMzOWQ5MWY2ODllODUxMDZjYmUxODNhODE2OWM0MmZiZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOTc2MWFlZDA2MzVmNzRlYmUzYWI0YWY1ZGNhMjU4N2E0MmJlNzZiOGM1OTdiNWFjNGNmYmYwY2I2ZjE2MmZlNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWMwZTNmYmQ1NDA5N2U0ODU2ZTIzNWM0ZGExZDllODg3YmJmMTNlNTY1MjliYzc0NTFiYjVmMGM3NmFlNDY1MyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDgxOTcxMTY5YWEyZDg3YTJkOTdhYTY3NjllOTQ1MzRiODYxNmY4MDYxNzZmY2UwNDYwZmJjOGZmM2YyN2E3MSJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/testing.py#L62-L96",
+          "version": "repo-lines-v1:sha256:6ada0416a4a2ea11bcc39bae3afce35356d9cf521957cada073cece1ded295ff:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNTVkZTM1NDYzZDBiODAzZTA5MzE3NjhlYTQ4Zjk0MDdhMjg2NTMyYWQ2ZmExZjE4ZTJiZWIwNjJkN2EwODYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM1MDMyMjk4NDMwZTI2YmUyOWQ2NTk5OWQyNDUzZGRiOGM5OWI4ZmVkOTM5Zjk1MDRiMGZlODhkMDhjYTJmZDgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE5OGIwNjNkOWI0N2U2NTM3OTYyNTU3MmNjZTE5NzY2OWQ1NzY3ZTEyYzE4YmUwNzU2NTJiOGNkOTgxY2U4ZDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMwY2FmNTY4Njg1NGI2NzlkZjA1N2IyYzE0YWI4MjcxYjRhOWYxOTc1YzBhNzQ1YjQwYTZlYzI4YmZlZmNkZGQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6dc5f960ef3a4b35ae7240d0c5352057",
+      "statement": "SessionManager.checkpoint 不传 context 时保留上次已保存的业务上下文摘要（不被清空），该摘要随 resume_detailed().context 返回，可在跨基座/上下文丢失后注入首轮提示词。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/session.py#L395-L410",
+          "version": "repo-lines-v1:sha256:0295c52ae49b5fcd9a4c11c9f502351941320e057f4d105ce7d76e89ce5dfc79:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEyYjVhNjk1Yzk0ZmQ1NTQ4N2UzN2E0ZDk0MGFjOWU1ZGEzY2ZiNmIzYzhjM2RhMTk0NzE4MjEzNDQ2YWJkNzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJmYWEwYTZlZTk2NGFhODg5MjA1OTlhZTJiMzE3YWE5YmIyZTMyZGFjOGZmZjM0OTE5ZTdhZTJhOTczNzRjNjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJhMGQ0ZDg0NjY3Mzk5NGI4MmZmODdlOWJkNTAwYWRjNzA5OTM1MzY1ZGMxZDhiODE4NTkxZmY1NGY5YTEwMjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdjNzU0NjhlNmE4YzM5OGIwNzA2YjI3NDZjZGFiN2VkZGYwNTQyMjg3MmU2NmZjYzE3OWYwOWYxMjM1Njc4ZjAifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/session_state.py#L42-L50",
+          "version": "repo-lines-v1:sha256:101950807319b7ac103650a6e4d084d36f5ec59ec6113d469a6515c82ae347fc:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzhjZWU3ODk1MWZmY2U0OTlkNTFhMDMxOTc0MGUzYjQ1NTUxNjJmNjA3MmQzMzQ2YjRkYmE0MzMxZmM5ZjViNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjhhZTMyZDkwYjQyOTE4ZjhlZWY0OTkyZjY2MTE0NTM2ZGVhN2NjODFiM2ZlMDFhY2RjOTU5OWFiNWM1NGZiNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNzY1NDNiOWIwYTcxMGExZGJkNzY3MjJiNDc1Mjk0MzI0NWNlYjc2OTYwMjg2MjZjNjAzYmU5ZmI0YWI2ODUzNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjJkNGQ4NTM3NmMzNzhjNzczN2ZlZjc5NTRkMjJmNGZlNTlhM2U3Y2M5MGZiNDY5NzFjYTEzMDcwZjAxMTc4NSJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-16T16:17:32.625Z"
+  }
+}

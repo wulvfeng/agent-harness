@@ -1,24 +1,14 @@
 ---
 type: integration
-title: 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
-description: dsh 基座适配层（src/agent_harness/backends/dsh.py）的五个实测坑与对策：(cwd, model, 技能根, 权限档) 运行时池、asyncio.wait_for 接管整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、启动期技能根，以及共享 DSH_HOME 的启动串行化与 1.1.6/1.1.7 并发竞态修复、session home 的 export/import 迁移、on_user_question 问答注入与流式桥接安装入口（钉版 0.3.0rc2）。
-tags: [dsh, integration, backend-adapter, runtime-pool, timeout, skills, provider-routing, sdk, session-home, user-input]
-sources:
-  - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
-    resource: repo://CHANGELOG.md
-  - id: openwiki-source-05ccef8d4cf1698187f20464
-    resource: repo://pyproject.toml
-  - id: openwiki-source-c0fd7a7089969408a2aaedfd
-    resource: repo://src/agent_harness/backends/dsh.py
-  - id: openwiki-source-e9dd9dbbfe900147a9176dea
-    resource: repo://src/agent_harness/registry.py
-generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
+title: 集成：dsh 基座（同步 SDK 异步桥接与运行时池）
+description: backends/dsh.py 适配层：(cwd, model, 技能根, 权限档) 运行时池、asyncio.wait_for 整轮超时、to_thread 不可取消时的关进程回收、provider 路由 --patch 声明、共享 DSH_HOME 启动串行化、session home export/import、on_user_question 问答与审批泵、流式桥接安装入口，以及 0.2.2rc2→0.3.0rc2 SDK 升级口径。
+tags: [dsh, integration, backend-adapter, runtime-pool, timeout, skills, provider-routing, sdk, session-home, user-input, stream-bridge]
 verified:
   - by: openwiki/0.10.0
     at: 2026-12-16T16:17:32.625Z
 ---
 
-# 集成：dsh 基座（backends/dsh 同步 SDK 异步桥接）
+# 集成：dsh 基座（同步 SDK 异步桥接与运行时池）
 
 `src/agent_harness/backends/dsh.py`（约 2500 行）把**同步阻塞**的 deepseek-harness SDK
 桥接到平台的 async 基座契约上。与 codex 基座「一个进程级实例 + 多个会话」不同，
@@ -45,7 +35,7 @@ SDK 会自行钉住，显式列出是为了排查装错版本）。**版本漂�
 
 ```text
 未安装 DeepSeek Harness 官方 SDK。请执行 `uv sync` 或
-`pip install deepseek-harness-sdk`（注意：不是 PyPI 上的 deepseek-harness，那是第三方同名包）
+pip install deepseek-harness-sdk（注意：不是 PyPI 上的 deepseek-harness，那是第三方同名包）
 ```
 
 另外本模块**不 import** 仓库根目录的 `dsh_sdk_runner.py`——那份脚本属于另一个项目，
@@ -221,7 +211,7 @@ home 锁只解决串行化，不解决「启动进行中生命周期事件插进
 
 ## 0.3.x 依赖升级的复查点
 
-1.1.8 把 dsh 依赖从 0.2.2rc2 升到 **0.3.0rc2**（CHANGELOG 记录了独立环境验证：
+1.1.8 把 dsh 依赖从 **0.2.2rc2（历史口径）升到 0.3.0rc2**（CHANGELOG 记录了独立环境验证：
 启动、流式回复、用量事件、重启续聊、旧版会话恢复与自定义 OpenAI 兼容路由均实测）。
 适配原则是**保留现有调用方式**——上游新增可选字段本身不触发适配；当前代码未依赖
 新增的 `time_zone` 与 `ResumeSessionOptions(permission_mode)`（全仓库无引用）。
@@ -327,61 +317,43 @@ dsh 从环境变量 `DSH_PERMISSION_MODE` 读沙盒档位，平台默认
 是**进程级**参数 → 权限档进槽位 key，换档必须换子进程。注意 `DSH_PERMISSION_MODE`
 是 dsh 官方定义的配置名必须原样使用，与「自定义环境变量避开 DSH_ 前缀」（坑 4）不冲突。
 
-## 流式输出与统一事件协议
+## 流式输出与统一事件协议（概述）
 
 `stream()` 的数据源是 `Session.run(on_notification=...)`——运行时每产生一条会话事件
-同步回调一次，这是 dsh 实时输出的**唯一**通道（`RunResult.events` 要等整轮跑完才有）。
-关键约束：
+同步回调一次（`RunResult.events` 要等整轮跑完才有，不能用作实时输出）。本页只记
+桥接入口与两条硬约束；事件对账、重试修正、分段/合并语义等内部细节全部拆在
+[dsh 流式桥接](../workflows/dsh-stream-bridging.md) 页（对应模块
+`dsh_stream_bridge.py` / `dsh_stream_state.py` / `resources/dsh_stream_bridge.js`）：
 
-- 回调在 **worker 线程**里触发，必须经 `loop.call_soon_threadsafe` 把事件送回事件循环
-  再 yield，**不能在回调里直接 yield**。
-- 事件循环侧用 50ms 间隔轮询队列（`_EVENT_POLL_INTERVAL`）而不是 `asyncio.wait`：
-  后者要反复建/取消取件协程且容易漏事件；轮询被超时取消的 `Queue.get` 元素仍在队列里，
-  不丢事件。
-- `_session_event_forwarder` 只放行 `method == "session.event"` 且 sessionId 匹配本会话
-  的通知（inbox 回执、`session.status` 等一律过滤）；启动期桥接插件转出的
-  `codeforge/assistant-chunk` 通知（method 同为 `session.event`）也走这条通道。
-- 事件到 delta/tool 块的对账由 `DshStreamReconciler`（`dsh_stream_state.py`）完成：
-  按 `(turn, step, attemptId, index)` 去重、重试先发 `text_replace` 清空旧尝试、
-  step 结束的 `assistant/message` 作为该 step 正文的最终真相做对账修正。
-  `_map_events` 保留为**向后兼容的单事件映射入口**（主仓库 smoke_stream_events
-  仍引用）：传 `state` 时把 reconciler 挂在 `state["_reconciler"]` 上保持跨事件
-  状态，不传则按无状态单事件映射；新代码应直接使用 `DshStreamReconciler`。
-  工具摘要仍走 `_tool_summary`——压成一行「工具名 · 要点」（目标对象路径/动作文本/
-  技能名按优先级取一个，兜底只列参数键名，**绝不把整坨 JSON 倒给界面**）；
-  `reasoning` 刻意不透传（量大噪音多）。
-- 高频增量另有可选合并窗口 `stream_coalesce_ms`（默认 30ms）：首片立即发送，
-  工具 / `text_replace` / done 前强制刷新，保证事件时序不乱。
-- 超时、取消、降级、落账全部复用 `ask()`，语义逐字一致。
-- `stream_events()` 把 delta/tool/done 归一成统一 `AgentEvent` 协议（v1）；轮次 id
-  形如 `<session_id>:turn-<n>`（同会话逐轮递增）；done 块不带 usage，经
-  `usage_provider` 从 `last_record` 补成 `usage.updated`（`tests/test_events.py` 的
-  `TestDshSessionWiring` 验证了事件序列与 usage 补齐时机）。
-
-### 流式桥接的安装入口
-
-正文的**真 token 级增量**来自 1.1.8 引入的启动期桥接插件（1.2.0 起拆分到
-`dsh_stream_bridge.py`）：dsh 运行时内部有瞬态帧 `agent/assistant-stream`
-（`text-delta` 等），官方 SDK 的 `sdk` profile 只转发持久 `session.event`、不转发
-该帧；桥接插件（`resources/dsh_stream_bridge.js`，纯 ESM）监听它并把增量包装成
-`session.event` 形态的 JSON-RPC 通知写到 stdout。本页只记安装入口与降级语义：
-
-- `DshRuntime._stream_bridge_patch_path()` 按 `stream_mode` 决定：`off` 不注入
-  （保持旧行为：step 结束整段输出）；`auto` / `bridge` 调
+- **跨线程约束**：`on_notification` 回调在 **worker 线程**里触发，必须经
+  `loop.call_soon_threadsafe` 把事件送回事件循环再 yield，**不能在回调里直接
+  yield**。事件循环侧用固定间隔轮询队列（`_EVENT_POLL_INTERVAL`）取件：轮询被
+  超时取消的 `Queue.get` 元素仍留在队列里，不丢事件。
+- **真 token 级增量来自启动期桥接插件**：dsh 运行时内部有瞬态帧
+  `agent/assistant-stream`，官方 SDK 的 `sdk` profile 只转发持久 `session.event`、
+  不转发该帧。`DshRuntime._stream_bridge_patch_path()` 按 `stream_mode` 决定：
+  `off` 不注入（保持旧行为：step 结束整段输出）；`auto` / `bridge` 调
   `install_stream_bridge(dsh_home, log=...)` 安装内容寻址的插件与 patch
   （`codeforge-stream-bridge-<sha1[:12]>.mjs` + `stream-bridge-<sha1[:12]>.yml`），
-  当前 `auto` 因 SDK 尚无原生增量通道而等价于 `bridge`。
-- 并发安全（Windows 尤其重要，1.2.0 P1）：**内容寻址不可变文件**（内容一致永不
-  重写）、进程内按 `dsh_home` 加 `threading.RLock`、唯一临时文件名 + `os.replace`
-  有限次重试（6 次），竞争方写好同内容时直接复用（`tests/test_dsh_stream_bridge.py`
-  的 `test_install_*` 实证）。
-- 生成的 patch 与路由/技能/MCP 一起进 `DeepSeekHarnessConfig.patches`（四层
-  id 互不相同，顺序不影响结果）；写盘/加载失败一律降级为非流式整段输出，
-  **不阻断对话**。`stream()` 侧还记 `_stream_bridge_installed` /
-  `_stream_bridge_observed` 两个观测标志：本轮装了桥却没收到任何增量时记一条
-  debug，提示「可能无文本步骤或插件未生效，已按完整消息输出」。
-- 事件对账、重试修正、最终对账等流式内部细节见
-  [流式桥接工作流](../workflows/dsh-stream-bridge.md)。
+  当前 `auto` 因 SDK 尚无原生增量通道而等价于 `bridge`。写盘/加载失败一律降级为
+  非流式整段输出，**不阻断对话**。并发安全（Windows 尤其重要，1.2.0 P1）：
+  内容寻址不可变文件 + 进程内按 `dsh_home` 加 `threading.RLock` + 唯一临时文件名 +
+  `os.replace` 有限次重试（6 次），竞争方写好同内容时直接复用
+  （`tests/test_dsh_stream_bridge.py` 实证）——修复 Windows 并发初始化时流式
+  静默降级。`stream()` 侧记 `_stream_bridge_installed` / `_stream_bridge_observed`
+  两个观测标志：本轮装了桥却没收到任何增量时记一条 debug，提示「可能无文本步骤
+  或插件未生效，已按完整消息输出」。
+- **正文真相与工具事件**：桥接插件把增量包装成 `codeforge/assistant-chunk` 通知
+  （走同一条 session.event 通道）；step 结束的 `assistant/message` 作为该 step
+  正文的最终真相做对账修正。工具摘要走 `_tool_summary` 压成一行「工具名 · 要点」
+  （兜底只列参数键名，绝不把整坨 JSON 倒给界面）；`reasoning` 刻意不透传
+  （量大噪音多）。高频增量另有可选合并窗口 `stream_coalesce_ms`（默认 30ms，
+  首片立即发送，工具 / `text_replace` / done 前强制刷新）。
+- 超时、取消、降级、落账全部复用 `ask()`，语义逐字一致；`stream_events()` 把
+  delta/tool/done 归一成统一 `AgentEvent` 协议（v1，轮次 id 形如
+  `<session_id>:turn-<n>`，done 不带 usage、经 `usage_provider` 补成
+  `usage.updated`；`tests/test_events.py` 的 `TestDshSessionWiring` 验证事件序列
+  与 usage 补齐时机）。
 
 ## 能力声明与中断降级（声明而非 bug）
 
@@ -471,8 +443,7 @@ dsh 支持运行时向用户提问：`DeepSeekHarnessConfig` 提供 `on_user_que
 ## 相关页面
 
 - [架构总览](../architecture/overview.md)：分层结构、惰性 SDK 加载规则与 `HarnessCapabilities` 能力模型地图。
-<!-- openwiki: broken internal link [../concepts/configuration.md] file "../concepts/configuration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
-- [配置](../concepts/configuration.md)：`GEN_DSH_*` 系统默认（含 `GEN_DSH_STREAM_MODE` / `GEN_DSH_STREAM_COALESCE_MS`）与接入点叠加的完整配置口径。
 - [上下文交接](../concepts/context-handoff.md)：SessionManager 的 resume 判定链与 home 丢失后的交接材料。
 - [统一事件协议](../concepts/event-protocol.md)：`stream_events()` 归一到的 AgentEvent v1 协议。
+- [dsh 流式桥接](../workflows/dsh-stream-bridging.md)：启动期桥接插件、事件对账/重试修正与合并窗口的完整实现细节。
 - [集成：codex 基座](codex-backend.md)：会话期技能热改、逐轮技能收敛、结构化输出等 dsh 缺失能力的对照面。
