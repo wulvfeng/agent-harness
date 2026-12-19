@@ -14,7 +14,9 @@
 事件口径（v1）
 -------------------------------------------------------------------
     turn.started      每轮流开始（先于任何块发出；data 恒为空 dict）
-    text.delta        文本增量            data={"text": str}
+    text.delta        文本增量            data={"text": str, "turn": int?, "step": int?}
+    text.replace      替换某 step 正文    data={"text": str, "reason": str, "turn": int?, "step": int?}
+                      （重试清空 / 与完整消息对账修正；text 可为空串）
     reasoning.delta   思考增量（预留）    data={"text": str}
     tool.started      工具开始（预留）    —— legacy 流只在完成时给块，归一化层
                       不伪造 started；未来由基座源头直接发
@@ -71,6 +73,7 @@ class EventType(str, Enum):
 
     TURN_STARTED = "turn.started"
     TEXT_DELTA = "text.delta"
+    TEXT_REPLACE = "text.replace"
     REASONING_DELTA = "reasoning.delta"
     TOOL_STARTED = "tool.started"
     TOOL_COMPLETED = "tool.completed"
@@ -450,7 +453,24 @@ def _events_for_chunk(
         text = str(_get(chunk, "text") or "")
         if not text:
             return []
-        return [(EventType.TEXT_DELTA, {"text": text}, None)]
+        data: dict[str, Any] = {"text": text}
+        for key in ("turn", "step"):
+            value = _get(chunk, key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                data[key] = value
+        return [(EventType.TEXT_DELTA, data, None)]
+
+    if ctype == "text_replace":
+        # 替换某 step 的正文（重试清空 / 与完整消息对账修正）；text 可为空串
+        data = {"text": str(_get(chunk, "text") or "")}
+        for key in ("turn", "step"):
+            value = _get(chunk, key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                data[key] = value
+        reason = _get(chunk, "reason")
+        if reason:
+            data["reason"] = str(reason)
+        return [(EventType.TEXT_REPLACE, data, None)]
 
     if ctype == "item":
         item = _get(chunk, "item")

@@ -132,7 +132,20 @@ class StepRunner:
         outcome = StepOutcome(
             thread_id=str(getattr(chat, "thread_id", "") or request.thread_id or ""),
         )
-        deltas: list[str] = []
+        # 按 (turn, step) 分段累计正文：text.delta 追加、text.replace 整段替换，
+        # 保证重试/丢片/重复事件后 outcome.content 与模型最终文本一致。
+        text_segments: dict[Any, str] = {}
+        text_order: list[Any] = []
+
+        def _text_key(data: dict[str, Any]) -> Any:
+            turn, step = data.get("turn"), data.get("step")
+            if (
+                isinstance(turn, int) and not isinstance(turn, bool)
+                and isinstance(step, int) and not isinstance(step, bool)
+            ):
+                return (turn, step)
+            return None
+
         # 终态策略统一交给 TerminalStream：首个终态生效 + 一致异常 + 显式关闭。
         async with TerminalStream(
             iter_session_events(chat, prompt, backend=request.backend, **kwargs),
@@ -143,8 +156,17 @@ class StepRunner:
                 if ev.type is EventType.TEXT_DELTA:
                     text = str(ev.data.get("text") or "")
                     if text:
-                        deltas.append(text)
+                        key = _text_key(ev.data)
+                        if key not in text_segments:
+                            text_order.append(key)
+                            text_segments[key] = ""
+                        text_segments[key] += text
                         outcome.text_chars += len(text)
+                elif ev.type is EventType.TEXT_REPLACE:
+                    key = _text_key(ev.data)
+                    if key not in text_segments:
+                        text_order.append(key)
+                    text_segments[key] = str(ev.data.get("text") or "")
                 elif ev.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED):
                     item = {"type": ev.type.value}
                     item.update(dict(ev.data))
@@ -155,7 +177,8 @@ class StepRunner:
                     outcome.usage = dict(usage) if isinstance(usage, dict) else {}
                     outcome.reply = str(ev.data.get("text") or "")
 
-        outcome.content = "".join(deltas)
+        outcome.content = "".join(text_segments[k] for k in text_order)
+        outcome.text_chars = len(outcome.content)
         if not outcome.reply and outcome.content:
             outcome.reply = outcome.content
         outcome.thread_id = str(

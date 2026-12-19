@@ -612,6 +612,31 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stats["journal"]["by_status"].get("cancelled"), 1)
         await pool.close_all()
 
+    async def test_text_replace_recorded_and_used_for_fallback_reply(self) -> None:
+        script = {
+            "resumed": True,
+            "events": [
+                _ev(EventType.TEXT_DELTA, sequence=1, text="Hel", turn=1, step=1),
+                _ev(EventType.TEXT_REPLACE, sequence=2, text="", turn=1, step=1,
+                    reason="retry"),
+                _ev(EventType.TEXT_DELTA, sequence=3, text="Hello", turn=1, step=1),
+                _ev(EventType.TEXT_REPLACE, sequence=4, text="Hello!", turn=1, step=1,
+                    reason="reconcile"),
+                _ev(EventType.TURN_COMPLETED, sequence=5, text=""),
+            ],
+        }
+        runner, _manager, pool = self.make_runner(script)
+        await self.collect(
+            runner, request=TurnRequest(prompt="hi", turn_id="turn-replace-1"),
+        )
+        info = runner.turn_events("turn-replace-1")
+        assert info is not None
+        types = [e["type"] for e in info["events"]]
+        self.assertIn("text.replace", types)
+        # done 不带正文时按分段累计兜底：只用最终修正后的 Hello!
+        self.assertEqual(info["result"].get("reply"), "Hello!")
+        await pool.close_all()
+
     async def test_success_journal_replays_full_terminal(self) -> None:
         script = {
             "resumed": True,

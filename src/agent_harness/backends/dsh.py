@@ -110,6 +110,15 @@ from ..text import (
     short_path as _short_path,
     truncate_line as _truncate_line,
 )
+from .dsh_stream_bridge import (
+    DEFAULT_STREAM_COALESCE_MS,
+    STREAM_BRIDGE_EVENT_TYPE,
+    STREAM_BRIDGE_PLUGIN_NAME,
+    install_stream_bridge,
+    normalize_stream_mode,
+    render_stream_bridge_plugin,
+)
+from .dsh_stream_state import DshStreamReconciler, merge_delta_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -166,15 +175,12 @@ DEFAULT_PROVIDER = BUILTIN_PROVIDER
 # （发现型 .env 一律不得设置），换掉可避免与运行时的启动环境快照互相干扰。
 ENDPOINT_API_KEY_ENV = "GEN_ENDPOINT_API_KEY"
 
-# ---- 实时文本增量桥接（见 DshRuntime._stream_bridge_patch_path）----
+# ---- 实时文本增量桥接（实现见 dsh_stream_bridge / dsh_stream_state）----
 # dsh 运行时内部有瞬态帧 `agent/assistant-stream`（text-delta 等），但官方
-# Python SDK 的 sdk profile 只转发持久 session.event，不转发该帧。启动期注入
-# 一个纯 JS 插件，把 text-delta 帧包装成 `session.event` 形状的 JSON-RPC 通知
-# 写到 stdout：方法名/字段与真实通知一致，Python SDK 会按普通通知收下并交给
-# `_session_event_forwarder`；事件类型用平台私有名，避免与 dsh 持久事件混淆。
-STREAM_BRIDGE_PLUGIN_NAME = "codeforge-assistant-stream-bridge"
-STREAM_BRIDGE_PLUGIN_FILE = "codeforge-stream-bridge.mjs"
-STREAM_BRIDGE_EVENT_TYPE = "codeforge/assistant-chunk"
+# Python SDK 的 sdk profile 只转发持久 session.event，不转发该帧。启动期通过
+# `--patch` 注入纯 JS 插件把 text-delta 帧包装成 `session.event` 通知写到
+# stdout；事件类型用平台私有名。常量在此 re-export 以兼容既有引用。
+# （STREAM_BRIDGE_PLUGIN_NAME / STREAM_BRIDGE_EVENT_TYPE 来自 dsh_stream_bridge）
 
 # 协议 → pi-ai 路由的 wire api（协议取值的事实源在 apps.biz.genprojects.constants 的
 # PROTOCOL_* 常量与 PROTOCOL_ALLOWED_BACKENDS 矩阵；本模块零耦合不能 import apps，
@@ -383,6 +389,9 @@ class DshRuntime:
         # 进行中的启动任务（1.1.6）：统一追踪，close() 时会等待/回收其迟到结果，
         # 避免启动与关闭并发时子进程脱离池后仍存活。
         self._spawn_tasks: set[asyncio.Task[Any]] = set()
+        # 流式桥接运行状态（1.2.0）：已安装（spawn 时） / 实际收到过增量（日志去重）
+        self._stream_bridge_installed = False
+        self._stream_bridge_observed = False
 
     # ---- 契约：start / close -------------------------------------------
 
@@ -936,56 +945,35 @@ class DshRuntime:
         return str(path)
 
     def _stream_bridge_patch_path(self) -> str | None:
-        """生成/复用「实时文本增量桥接」启动期 patch，返回其路径（None = 写盘失败）。
+        """按流式模式生成/复用「实时文本增量桥接」启动期 patch（None = 不用/失败）。
 
-        为什么需要它：dsh 运行时内部有 `agent/assistant-stream` 瞬态帧
-        （text-delta 等，Web/Desktop 客户端据此逐 token 显示），但官方 Python
-        SDK 的 `sdk` profile（sdk-jsonrpc-server）只把持久 `session/event`
-        转成 JSON-RPC 通知，不转发该瞬态帧 → 适配层只能等 step 结束后的完整
-        `assistant/message`，前端表现为「整段一次性输出」。本层通过 `--patch`
-        注入一个纯 JS 小插件（`codeforge-stream-bridge.mjs`）监听该事件，把
-        text-delta 帧包装成 `session.event` 通知写到 stdout；Python 侧
-        `_session_event_forwarder` 收到后再由 `_map_events` 映射成 `delta`。
+        - ``off``：不注入插件，保持旧行为（step 结束整段输出）；
+        - ``auto`` / ``bridge``：安装内容寻址的桥接插件并返回 patch 路径。
+          ``auto`` 语义上应优先原生增量通道，但当前 dsh SDK 尚无该能力，故等价
+          于 ``bridge``；安装失败自动降级为非流式，不阻断对话。
 
-        ⚠️ 启动期参数：`patches` 只在 `DeepSeekHarness` 进程启动时生效，运行时
-        起来后改插件文件不会再被加载。写盘不成功时返回 None —— 降级回旧行为
-        （step 结束整段输出），不影响对话成功。
+        文件安装（锁/重试/内容寻址）见 :mod:`agent_harness.backends.dsh_stream_bridge`。
         """
         cfg = self._config
-        try:
-            patch_dir = Path(cfg["dsh_home"]) / "patches"
-            patch_dir.mkdir(parents=True, exist_ok=True)
-            plugin_path = patch_dir / STREAM_BRIDGE_PLUGIN_FILE
-            patch_path = patch_dir / "stream-bridge.yml"
-            for path, text in (
-                (plugin_path, _render_stream_bridge_plugin()),
-                (patch_path, _render_stream_bridge_patch()),
-            ):
-                try:
-                    if path.exists() and path.read_text("utf-8") == text:
-                        continue
-                except UnicodeError:
-                    # 旧文件损坏（非 UTF-8）不是 OSError：按内容不一致处理并重写，
-                    # 不能让它打断启动流程。
-                    pass
-                # 临时文件名必须唯一：同进程多线程并发启动时只用 pid 会共用同一
-                # 临时文件，先完成者的 os.replace 会让后者失败并静默降级非流式。
-                tmp = path.with_name(
-                    f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
-                )
-                try:
-                    tmp.write_text(text, "utf-8")
-                    os.replace(tmp, path)
-                finally:
-                    if tmp.exists():
-                        try:
-                            tmp.unlink()
-                        except OSError:
-                            pass
-        except (OSError, UnicodeError) as exc:
-            self.log.error("写入 dsh 流式桥接插件失败（%s/patches）：%s", cfg["dsh_home"], exc)
+        mode = normalize_stream_mode(cfg.get("stream_mode"))
+        if mode == "off":
+            self._stream_bridge_installed = False
+            self.log.info("dsh 流式桥接已禁用（stream_mode=off），按完整消息整段输出")
             return None
-        return str(patch_path)
+        patch_path = install_stream_bridge(
+            str(cfg.get("dsh_home") or ""), log=self.log
+        )
+        if patch_path:
+            self._stream_bridge_installed = True
+            self.log.info(
+                "dsh 流式桥接插件已就绪: mode=%s patch=%s", mode, patch_path
+            )
+            return patch_path
+        self._stream_bridge_installed = False
+        self.log.warning(
+            "dsh 流式桥接不可用（mode=%s）：降级为按完整消息整段输出", mode
+        )
+        return None
 
     def _spawn_blocking(self, slot: _Slot) -> Any:
         """同步构造并启动一个 DeepSeekHarness（在 worker 线程里执行）。
@@ -1188,6 +1176,20 @@ class DshRuntime:
 # ---------------------------------------------------------------------------
 # 会话
 # ---------------------------------------------------------------------------
+
+
+def _stream_coalesce_ms(cfg: Any) -> int:
+    """高频增量合并窗口（毫秒）：0=关闭；默认 30ms，上限 1000ms。"""
+    raw = cfg.get("stream_coalesce_ms") if isinstance(cfg, dict) else None
+    if raw in (None, ""):
+        return DEFAULT_STREAM_COALESCE_MS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_STREAM_COALESCE_MS
+    if value <= 0:
+        return 0
+    return min(value, 1000)
 
 
 class DshSession:
@@ -1561,9 +1563,12 @@ class DshSession:
         - 启动期注入的桥接插件（`_stream_bridge_patch_path`）把运行时内部的
           `agent/assistant-stream` 文本增量转成 `codeforge/assistant-chunk`
           通知 → 逐片 `{"type": "delta", "text": ...}`（真 token 级流式）；
-        - step 结束时落库的 `assistant/message`：若该 step 已流过增量则只取
-          `tool-call` 块生成 `{"type": "tool", "text": 摘要}`；没有桥接插件时
-          整段 `text` 块仍回退成一次 `delta`（兼容旧行为）。
+        - step 结束时落库的 `assistant/message` 作为该 step 正文的最终真相：
+          与已流式文本一致则只取 `tool-call` 块生成工具事件；不一致/无增量时
+          按对账结果发 `text_replace` 或整段 `delta`（桥接缺失时兼容旧行为）。
+
+        P3：可选合并窗口（`stream_coalesce_ms`，默认 30ms）会合并后续高频小
+        delta（首片立即发送；工具 / text_replace / done 前强制刷新）。
 
         `reasoning`（思考）刻意不透传（量大、噪音多）。
 
@@ -1582,13 +1587,52 @@ class DshSession:
         # skills 的「不支持」提示由 ask 内部统一处理，这里不再重复调用
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         loop = asyncio.get_running_loop()
-        # 跨事件共用：按 (turn, step) + attemptId 累计已流式文本，供 _map_events
-        # 在完整 assistant/message 到达时只补缺失尾巴（每次 stream 独立一份）
-        map_state: dict[str, Any] = {"streamed_text": False}
+        reconciler = DshStreamReconciler(tool_summary=_tool_summary)
+        cfg = getattr(self._runtime, "_config", None)
+        window = _stream_coalesce_ms(cfg) / 1000.0
+        saw_bridge = False
 
         def _forward(event: dict[str, Any]) -> None:
             # worker 线程 → 事件循环的唯一安全入口
             loop.call_soon_threadsafe(queue.put_nowait, event)
+
+        # 高频增量合并：首个片段立即发送，后续小片段在时间窗口内合并成一个 delta；
+        # 工具 / text_replace / done 等非增量块前强制刷新，保证事件时序不乱。
+        pending: list[dict[str, Any]] = []
+        first_sent = False
+        deadline: float | None = None
+
+        def _flush_pending() -> list[dict[str, Any]]:
+            nonlocal deadline
+            out: list[dict[str, Any]] = []
+            if pending:
+                out = merge_delta_chunks(pending)
+                pending.clear()
+            deadline = None
+            return out
+
+        async def _emit_event_chunks(event: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+            nonlocal first_sent, deadline
+            chunks = reconciler.feed(event)
+            for chunk in chunks:
+                if window <= 0:
+                    yield chunk
+                    continue
+                if chunk.get("type") == "delta":
+                    if not first_sent and not pending:
+                        first_sent = True
+                        yield chunk
+                        deadline = time.monotonic() + window
+                    else:
+                        pending.append(chunk)
+                        if deadline is None:
+                            deadline = time.monotonic() + window
+                else:
+                    for merged in _flush_pending():
+                        yield merged
+                    first_sent = False
+                    deadline = None
+                    yield chunk
 
         run_task = asyncio.ensure_future(
             self.ask(prompt, timeout=timeout, skills=skills, _on_event=_forward)
@@ -1597,18 +1641,55 @@ class DshSession:
             # 边等边把事件送出去（轮询队列；`Queue.get` 被超时取消时元素会留在
             # 队列里，不会丢事件 —— 见 _EVENT_POLL_INTERVAL 的说明）
             while not run_task.done():
-                try:
-                    event = await asyncio.wait_for(
-                        queue.get(), timeout=_EVENT_POLL_INTERVAL
+                wait_timeout = _EVENT_POLL_INTERVAL
+                if window > 0 and deadline is not None:
+                    wait_timeout = min(
+                        wait_timeout, max(0.0, deadline - time.monotonic())
                     )
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=wait_timeout)
                 except asyncio.TimeoutError:
+                    if (
+                        window > 0
+                        and deadline is not None
+                        and time.monotonic() >= deadline
+                    ):
+                        for merged in _flush_pending():
+                            yield merged
                     continue
-                for chunk in _map_events(event, map_state):
+                if (
+                    isinstance(event, dict)
+                    and event.get("type") == STREAM_BRIDGE_EVENT_TYPE
+                ):
+                    saw_bridge = True
+                    runtime = self._runtime
+                    if runtime is not None and not getattr(
+                        runtime, "_stream_bridge_observed", False
+                    ):
+                        try:
+                            runtime._stream_bridge_observed = True
+                        except Exception:  # noqa: BLE001
+                            pass
+                        logger.info(
+                            "dsh 流式桥接已生效：收到首个增量事件（session=%s）",
+                            self.thread_id,
+                        )
+                async for chunk in _emit_event_chunks(event):
                     yield chunk
+                if (
+                    window > 0
+                    and deadline is not None
+                    and time.monotonic() >= deadline
+                ):
+                    for merged in _flush_pending():
+                        yield merged
             # 收尾：把 done 之前仍排队的事件吐完，保证「说话 → 工具 → 说话」时序完整
             while not queue.empty():
-                for chunk in _map_events(queue.get_nowait(), map_state):
+                event = queue.get_nowait()
+                async for chunk in _emit_event_chunks(event):
                     yield chunk
+            for merged in _flush_pending():
+                yield merged
             result = await run_task
         except BaseException:
             # 取消 / 超时 / 任何异常：ask 内部已做过 force_reset 与落账，
@@ -1617,6 +1698,14 @@ class DshSession:
                 run_task.cancel()
                 _swallow_orphan(run_task)
             raise
+        if (
+            not saw_bridge
+            and getattr(self._runtime, "_stream_bridge_installed", False)
+        ):
+            logger.debug(
+                "dsh 流式桥接本轮未收到增量（session=%s）：可能无文本步骤或插件未生效，已按完整消息输出",
+                self.thread_id,
+            )
         yield {"type": "done", "text": str(result or "")}
 
     def stream_events(
@@ -1786,94 +1875,6 @@ def _resolve_context_window(cfg: dict[str, Any], model: str) -> int | None:
     if window is None:
         window = _positive_int(cfg.get("model_context_window"))
     return window
-
-
-def _render_stream_bridge_plugin() -> str:
-    """渲染实时文本增量桥接插件（纯 ESM，不 import 任何包，打包版 dsh 可直接加载）。
-
-    事件格式：只转发 `agent/assistant-stream` 的 `text-delta` 帧（reasoning 按
-    既有策略跳过）；chunk 帧自身不带 turn/step，用 start 帧记到 attempts 映射里。
-    输出为一行完整 JSON-RPC 通知（method=session.event），与 SDK server 共用
-    同一个 process.stdout 流 —— Node 单线程写入有序，不会与协议帧交错。
-    """
-    return r"""// 由 codegen:dsh_backend 自动生成，请勿手工编辑（内容变化会重写）。
-// 作用：把 dsh 运行时的实时文本增量（agent/assistant-stream）桥接成 SDK JSON-RPC
-// 通知。dsh 官方 Python SDK 的 sdk profile 不转发该瞬态帧，故在启动期通过
-// --patch 注入本插件；事件类型为平台私有名，Python 侧映射为流式 delta。
-export const name = 'codeforge-assistant-stream-bridge'
-
-export function apply(ctx) {
-  // attemptId -> {turn, step}：chunk 帧本身不带 turn/step，由 start 帧补记
-  const attempts = new Map()
-  const send = (sessionId, text, meta) => {
-    try {
-      const line = JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'session.event',
-        params: {
-          sessionId,
-          event: {
-            type: 'codeforge/assistant-chunk',
-            data: {
-              text,
-              turn: meta.turn,
-              step: meta.step,
-              attemptId: meta.attemptId,
-              index: meta.index,
-            },
-          },
-        },
-      })
-      process.stdout.write(line + '\n')
-    } catch {
-      // 桥接失败不影响本轮：step 结束时 SDK 仍会下发完整 assistant/message
-    }
-  }
-  ctx.on('agent/assistant-stream', (payload) => {
-    try {
-      const agent = payload && payload.agent
-      const frame = payload && payload.frame
-      const session = agent && agent.session
-      if (!frame || !session || session.id === undefined || session.id === null) return
-      const attemptId = String(frame.attemptId || '')
-      if (frame.type === 'start') {
-        attempts.set(attemptId, { turn: frame.turn, step: frame.step })
-        return
-      }
-      if (frame.type === 'end') {
-        attempts.delete(attemptId)
-        return
-      }
-      if (frame.type !== 'chunk') return
-      const chunk = frame.chunk
-      if (!chunk || chunk.type !== 'text-delta') return
-      const text = typeof chunk.text === 'string' ? chunk.text : ''
-      if (!text) return
-      const meta = attempts.get(attemptId) || {}
-      send(String(session.id), text, {
-        turn: meta.turn,
-        step: meta.step,
-        attemptId,
-        index: frame.index,
-      })
-    } catch {
-      // 单帧异常不影响对话
-    }
-  })
-}
-"""
-
-
-def _render_stream_bridge_patch() -> str:
-    """渲染加载桥接插件的 --patch 覆盖文件（相对路径锚定到同目录的 .mjs）。"""
-    return "\n".join([
-        "# 由 codegen:dsh_backend 自动生成，请勿手工编辑。",
-        "# 作用：通过 --patch 插入流式文本增量桥接插件（见 codeforge-stream-bridge.mjs）。",
-        "- insert:",
-        f"    - id: {STREAM_BRIDGE_PLUGIN_NAME}",
-        f"      name: ./{STREAM_BRIDGE_PLUGIN_FILE}",
-        "",
-    ])
 
 
 def _render_route_patch(
@@ -2141,137 +2142,20 @@ def _session_event_forwarder(
     return _handle
 
 
-def _step_key_of(data: Any) -> tuple[int, int] | None:
-    """从事件 data 取 (turn, step)；缺失或类型不对返回 None（无标识的旧事件流）。"""
-    if not isinstance(data, dict):
-        return None
-    turn = data.get("turn")
-    step = data.get("step")
-    if (
-        isinstance(turn, int)
-        and not isinstance(turn, bool)
-        and isinstance(step, int)
-        and not isinstance(step, bool)
-    ):
-        return (turn, step)
-    return None
-
-
-def _reset_stream_step(state: dict[str, Any], *, done: bool = False) -> None:
-    """清掉当前 step 的流式累计（只影响后续去重，已 yield 的增量不会回收）。"""
-    state["streamed_text"] = False
-    state["_text"] = ""
-    state["_attempt"] = ""
-    state["_done"] = done
-
-
 def _map_events(event: Any, state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """dsh 会话事件 → 工作台事件（`delta` / `tool`）；不展示的内容返回空列表。
+    """向后兼容的单事件映射入口（主仓库 smoke_stream_events 仍引用）。
 
-    两类正文来源：
-    - `codeforge/assistant-chunk`：启动期注入的流式桥接插件把运行时的
-      `agent/assistant-stream` 文本增量转成的通知，逐片映射为 `delta`
-      （真正的 token 级流式）；
-    - `assistant/message`：step 结束时落库的完整消息，`content` 按原顺序展开
-      （保证「先说一句 → 再调工具」前后不错乱）。桥接插件缺失时保持旧行为
-      （整段文本一次性 `delta`）。
-
-    去重按 (turn, step) + attemptId 维护累计文本（`state`），不用单个布尔：
-    - 同一 step 收到过多片增量：完整消息与已流式文本做**前缀核对**，只补发
-      缺失的尾巴（某片丢失也不缺字）；文本一致则整段跳过；
-    - 该 step 已按完整消息结算后迟到的增量直接丢弃，避免重复；
-    - 进入新 step 或同 step 换 attempt（上游重试）时清空累计，避免旧 step 的
-      残留抑制新 step 的正文，或把两次尝试的文本拼在一起；
-    - `state=None` 时为无状态旧行为（只映射、不去重）。
-
-    `reasoning`（思考）刻意跳过：量大、对使用者价值低，铺出来会把真正的进展
-    淹没（真要看，会话事件流里查得到）。
+    新代码请直接使用 :class:`DshStreamReconciler`（按 (turn, step, attemptId,
+    index) 去重、重试修正与最终对账）。传 ``state`` 时把 reconciler 挂在
+    ``state["_reconciler"]`` 上保持跨事件状态；不传时按无状态单事件映射。
     """
-    if not isinstance(event, dict):
-        return []
-    event_type = event.get("type")
-    if event_type == STREAM_BRIDGE_EVENT_TYPE:
-        data = event.get("data")
-        text = str(data.get("text") or "") if isinstance(data, dict) else ""
-        if not text:
-            return []
-        if state is not None:
-            key = _step_key_of(data)
-            cur_key = state.get("_step_key")
-            if key is not None and key != cur_key:
-                # 新 step：无论上一步有没有结算，累计都不能带过来
-                _reset_stream_step(state)
-                state["_step_key"] = key
-            elif key is None and state.get("_done"):
-                # 无 turn/step 标识的旧流：assistant/message 之后视为新的一段
-                _reset_stream_step(state)
-                state["_step_key"] = None
-            if key is not None and state.get("_done"):
-                # 该 step 已按完整消息结算后迟到/乱序的增量：丢弃，避免正文重复
-                return []
-            attempt = str(data.get("attemptId") or "")
-            if attempt:
-                prev_attempt = str(state.get("_attempt") or "")
-                if prev_attempt and prev_attempt != attempt:
-                    # 同一 step 内上游重试（新 attempt）：累计从头开始
-                    state["_text"] = ""
-                    state["streamed_text"] = False
-                state["_attempt"] = attempt
-            state["_text"] = str(state.get("_text") or "") + text
-            state["streamed_text"] = True
-        return [{"type": "delta", "text": text}]
-    if event_type != "assistant/message":
-        return []
-    data = event.get("data")
-    message = data.get("message") if isinstance(data, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    streamed = ""
-    if state is not None:
-        key = _step_key_of(data)
-        if key is not None:
-            cur_key = state.get("_step_key")
-            if cur_key is not None and cur_key != key:
-                # 这个 step 没有收到过增量：清掉上一步残留，避免误抑制正文
-                _reset_stream_step(state)
-            state["_step_key"] = key
-        streamed = str(state.get("_text") or "")
-        state["_text"] = ""
-        state["streamed_text"] = False
-        state["_done"] = True
-    if not isinstance(content, list):
-        return []
-
-    # 完整消息里所有 text 块拼起来与已流式文本核对：只补未流出的尾巴
-    full_text = "".join(
-        str(block.get("text") or "")
-        for block in content
-        if isinstance(block, dict) and block.get("type") == "text"
-    )
-    pending_text = ""
-    if full_text and full_text != streamed:
-        if not streamed:
-            pending_text = full_text
-        elif full_text.startswith(streamed):
-            pending_text = full_text[len(streamed):]
-        # 其他不一致（例如上游重试导致流式文本里混了两次尝试）：已展示过正文就
-        # 不再重发整段，宁缺不重。
-    chunks: list[dict[str, Any]] = []
-    for block in content:
-        if not isinstance(block, dict):
-            continue
-        block_type = block.get("type")
-        if block_type == "text":
-            # 在首个非空 text 块的位置输出补齐文本，保持与工具事件的原有先后顺序
-            if pending_text and str(block.get("text") or ""):
-                chunks.append({"type": "delta", "text": pending_text})
-                pending_text = ""
-        elif block_type == "tool-call":
-            summary = _tool_summary(block)
-            if summary:
-                chunks.append({"type": "tool", "text": summary})
-    if pending_text:
-        chunks.append({"type": "delta", "text": pending_text})
-    return chunks
+    if state is None:
+        return DshStreamReconciler(tool_summary=_tool_summary).feed(event)
+    reconciler = state.get("_reconciler")
+    if not isinstance(reconciler, DshStreamReconciler):
+        reconciler = DshStreamReconciler(tool_summary=_tool_summary)
+        state["_reconciler"] = reconciler
+    return reconciler.feed(event)
 
 
 def _parse_tool_arguments(raw: Any) -> dict[str, Any] | None:
@@ -2442,6 +2326,17 @@ def _read_settings(settings_obj: Any = None) -> dict[str, Any]:
         # 不该由单个用户的供应商配置决定。
         "permission_mode": _blank_to_none(_get("GEN_DSH_PERMISSION_MODE", None))
         or DEFAULT_PERMISSION_MODE,
+        # 流式桥接模式：auto（优先原生→插件→降级整段）/ bridge / off。
+        # 平台级取舍，不经接入点 extra 透传。
+        "stream_mode": normalize_stream_mode(
+            _blank_to_none(_get("GEN_DSH_STREAM_MODE", None))
+        ),
+        # 高频增量合并窗口（毫秒）：0=关闭；默认 30ms。
+        "stream_coalesce_ms": _stream_coalesce_ms({
+            "stream_coalesce_ms": _blank_to_none(
+                _get("GEN_DSH_STREAM_COALESCE_MS", None)
+            )
+        }),
     }
 
 

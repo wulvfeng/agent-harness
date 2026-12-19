@@ -410,6 +410,7 @@ class TestProtocolExtras(unittest.IsolatedAsyncioTestCase):
             {
                 "turn.started",
                 "text.delta",
+                "text.replace",
                 "reasoning.delta",
                 "tool.started",
                 "tool.completed",

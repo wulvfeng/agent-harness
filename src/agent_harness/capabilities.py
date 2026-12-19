@@ -82,7 +82,7 @@ class StreamChunkSpec:
     ⚠️ 基座不产出 status —— 那是编排层消息，由平台发布。
     """
 
-    type: Literal["delta", "tool", "item", "done"]
+    type: Literal["delta", "tool", "item", "done", "text_replace"]
     text: str = ""
     item: Any = None
 

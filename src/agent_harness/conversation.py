@@ -753,7 +753,19 @@ class ConversationRunner:
 
                     terminal_event: AgentEvent | None = None
                     delta_chars = 0
-                    delta_parts: list[str] = []
+                    # 按 (turn, step) 分段记录正文：text.delta 追加、text.replace 替换
+                    delta_segments: dict[Any, str] = {}
+                    delta_order: list[Any] = []
+
+                    def _text_key(data: dict[str, Any]) -> Any:
+                        turn, step = data.get("turn"), data.get("step")
+                        if (
+                            isinstance(turn, int) and not isinstance(turn, bool)
+                            and isinstance(step, int) and not isinstance(step, bool)
+                        ):
+                            return (turn, step)
+                        return None
+
                     first_token_ms: float | None = None
                     stream_kwargs: dict[str, Any] = {}
                     if request.timeout is not None:
@@ -819,9 +831,18 @@ class ConversationRunner:
                             text = str(raw_ev.data.get("text") or "")
                             delta_chars += len(text)
                             if text:
-                                delta_parts.append(text)
+                                key = _text_key(raw_ev.data)
+                                if key not in delta_segments:
+                                    delta_order.append(key)
+                                    delta_segments[key] = ""
+                                delta_segments[key] += text
                             if first_token_ms is None:
                                 first_token_ms = (time.monotonic() - started) * 1000.0
+                        elif raw_ev.type is EventType.TEXT_REPLACE:
+                            key = _text_key(raw_ev.data)
+                            if key not in delta_segments:
+                                delta_order.append(key)
+                            delta_segments[key] = str(raw_ev.data.get("text") or "")
                         # 对外事件统一使用请求 turn_id 与连续序号（忽略底层 SDK
                         # 自带的 turn_id / 不连续 sequence，保证 Journal 可回放）。
                         ev = replace(
@@ -862,10 +883,13 @@ class ConversationRunner:
                     # 已收到成功终态：后续只做落盘，期间不再接受取消
                     detach_active()
                     reply_text = str(terminal_event.data.get("text") or "")
-                    if not reply_text and delta_parts:
-                        # 部分基座 done 不带正文：用已收到的增量兜底，避免
-                        # checkpoint / 上下文摘要 / Journal 写入空回复。
-                        reply_text = "".join(delta_parts)
+                    fallback_text = "".join(
+                        delta_segments[k] for k in delta_order
+                    )
+                    if not reply_text and fallback_text:
+                        # 部分基座 done 不带正文：用已收到的增量（含 text.replace
+                        # 修正后的分段文本）兜底，避免写入空回复或重复内容。
+                        reply_text = fallback_text
                     if reply_text and reply_text != str(
                         terminal_event.data.get("text") or ""
                     ):

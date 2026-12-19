@@ -104,6 +104,21 @@ class StepRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome.reply, "只有增量")
         self.assertEqual(outcome.content, "只有增量")
 
+    async def test_run_chat_applies_text_replace_per_step(self) -> None:
+        chat = FakeChat([
+            _ev(EventType.TURN_STARTED),
+            _ev(EventType.TEXT_DELTA, text="第一段", turn=1, step=1),
+            _ev(EventType.TEXT_DELTA, text="Hel", turn=1, step=2),
+            _ev(EventType.TEXT_REPLACE, text="", turn=1, step=2, reason="retry"),
+            _ev(EventType.TEXT_DELTA, text="Hello", turn=1, step=2),
+            _ev(EventType.TEXT_REPLACE, text="Hello!", turn=1, step=2, reason="reconcile"),
+            _ev(EventType.TURN_COMPLETED, text="", status="completed"),
+        ])
+        outcome = await StepRunner.run_chat(chat, StepRequest(prompt="hi"))
+        # 第一步不受影响；第二步最终以 text.replace 的 Hello! 为准（无 HelHello 重复）
+        self.assertEqual(outcome.content, "第一段Hello!")
+        self.assertEqual(outcome.reply, "第一段Hello!")
+
     async def test_run_chat_propagates_terminal_errors(self) -> None:
         chat = FakeChat([
             _ev(EventType.TEXT_DELTA, text="半截"),

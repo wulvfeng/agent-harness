@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 (2026-12-19)
+
+### DSH 流式桥接加固（审查 P1–P3）
+
+- **P1 并发安装**：插件/patch 改为内容寻址不可变文件（文件名带内容哈希），新增进程内按 `dsh_home` 加锁、唯一临时文件名、`os.replace` 有限次重试与同内容复用；修复 Windows 并发初始化时流式静默降级。
+- **P1 重试文本一致**：统一事件协议新增 `text.replace`（legacy 块 `text_replace`）。同一 step 内 `attemptId` 变化时先发 `text_replace(text="")` 清掉旧尝试已展示文本再流新尝试，不再出现 `HelHello` 重复；执行器 SSE、Django 本地/远程透传与落库、历史回放及前后台聊天页均按 `(turn, step)` 分段替换，不覆盖其它 step。
+- **P2 最终对账**：`assistant/message` 作为该 step 最终真相；与已流式文本不一致时发 `text_replace` 整段修正（丢中间片/乱序/改写均可修复）；按 `(turn, step, attemptId, index)` 去重增量，丢弃迟到增量与重复完整消息；step 隔离避免旧 step 残留抑制新 step 正文。
+- **P3 结构/配置/性能**：拆分为 `dsh_stream_bridge.py`、`dsh_stream_state.py`、`resources/dsh_stream_bridge.js`；新增 `GEN_DSH_STREAM_MODE`（`auto`/`bridge`/`off`）与 `GEN_DSH_STREAM_COALESCE_MS`（默认 30ms，首片立即发送，工具/修正/done 前强制刷新）；增加插件安装、首个增量生效、降级非流式日志；保留 `_map_events` 等兼容入口。
+
 ## 1.1.8 (2026-12-19)
 
 ### 新增：DSH 真流式输出（实时文本增量桥接）

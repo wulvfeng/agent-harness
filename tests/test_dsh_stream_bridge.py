@@ -1,305 +1,446 @@
-"""dsh 实时文本增量桥接测试（流式 delta / 去重 / 启动期插件注入）。"""
+"""dsh 实时文本增量桥接测试（P1/P2/P3 回归）。
+
+覆盖：增量/工具映射、重试清空与最终对账、中间片缺失修复、重复 index/message、
+迟到事件丢弃、step 隔离、插件并发安全安装、流式模式、合并窗口与旧接口兼容。
+"""
 
 from __future__ import annotations
 
+import asyncio
+import re
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from agent_harness.backends import dsh as dsh_mod
+from agent_harness.backends import dsh_stream_bridge as bridge_mod
 from agent_harness.backends.dsh import (
-    STREAM_BRIDGE_EVENT_TYPE,
-    STREAM_BRIDGE_PLUGIN_FILE,
-    STREAM_BRIDGE_PLUGIN_NAME,
     DshRuntime,
     DshSession,
     _map_events,
-    _render_stream_bridge_patch,
-    _render_stream_bridge_plugin,
     _Slot,
+    _stream_coalesce_ms,
+    _tool_summary,
 )
+from agent_harness.backends.dsh_stream_bridge import (
+    STREAM_BRIDGE_EVENT_TYPE,
+    install_stream_bridge,
+    normalize_stream_mode,
+    render_stream_bridge_patch,
+    render_stream_bridge_plugin,
+)
+from agent_harness.backends.dsh_stream_state import (
+    DshStreamReconciler,
+    merge_delta_chunks,
+)
+from agent_harness.events import EventType, _events_for_chunk
 
 
-class MapEventsBridgeTests(unittest.TestCase):
-    def test_stream_chunk_maps_to_delta(self):
-        state = {"streamed_text": False}
-        chunks = _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "你"}}, state
-        )
-        self.assertEqual(chunks, [{"type": "delta", "text": "你"}])
-        self.assertTrue(state["streamed_text"])
+def _reconciler() -> DshStreamReconciler:
+    return DshStreamReconciler(tool_summary=_tool_summary)
 
-    def test_message_text_skipped_after_stream_but_tools_kept(self):
-        state = {"streamed_text": False}
-        step1 = {"turn": 1, "step": 1, "attemptId": "s:1"}
+
+def _chunk(text: str, *, turn=1, step=1, attempt="s:1", index=0) -> dict:
+    data: dict = {"text": text}
+    if turn is not None:
+        data["turn"] = turn
+    if step is not None:
+        data["step"] = step
+    if attempt is not None:
+        data["attemptId"] = attempt
+    if index is not None:
+        data["index"] = index
+    return {"type": STREAM_BRIDGE_EVENT_TYPE, "data": data}
+
+
+def _message(blocks: list[dict], *, turn=1, step=1, with_meta=True) -> dict:
+    data: dict = {"message": {"role": "assistant", "content": list(blocks)}}
+    if with_meta and turn is not None:
+        data["turn"] = turn
+    if with_meta and step is not None:
+        data["step"] = step
+    return {"type": "assistant/message", "data": data}
+
+
+class ReconcilerTests(unittest.TestCase):
+    def test_stream_chunk_maps_to_delta_with_step_meta(self):
+        r = _reconciler()
+        chunks = r.feed(_chunk("你", turn=2, step=3, index=0))
         self.assertEqual(
-            _map_events(
-                {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "你", **step1}}, state
-            ),
-            [{"type": "delta", "text": "你"}],
+            chunks, [{"type": "delta", "text": "你", "turn": 2, "step": 3}]
         )
-        self.assertEqual(
-            _map_events(
-                {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "好", **step1}}, state
-            ),
-            [{"type": "delta", "text": "好"}],
-        )
-        message = {
-            "type": "assistant/message",
-            "data": {
-                "turn": 1,
-                "step": 1,
-                "message": {
-                    "content": [
-                        {"type": "text", "text": "你好"},
-                        {
-                            "type": "tool-call",
-                            "name": "read",
-                            "arguments": {"path": "a.txt"},
-                        },
-                    ]
-                },
-            },
-        }
-        chunks = _map_events(message, state)
-        self.assertEqual(chunks, [{"type": "tool", "text": "read · a.txt"}])
-        # 标志按 step 重置：下一条 step 若没有流式帧，完整消息仍应回退输出文本
-        self.assertFalse(state["streamed_text"])
-        fallback = _map_events(
-            {
-                "type": "assistant/message",
-                "data": {
-                    "turn": 1,
-                    "step": 2,
-                    "message": {"content": [{"type": "text", "text": "下一段"}]},
-                },
-            },
-            state,
-        )
-        self.assertEqual(fallback, [{"type": "delta", "text": "下一段"}])
 
-    def test_missing_tail_chunk_is_reconciled_from_message(self):
-        # 某个增量片丢失（只流出「你」）：完整消息到达时只补缺失的尾巴，正文不缺字
-        state = {"streamed_text": False}
-        meta = {"turn": 1, "step": 1, "attemptId": "s:1"}
-        _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "你", **meta}}, state
+    def test_keyless_chunks_then_keyed_message_does_not_duplicate(self):
+        r = _reconciler()
+        self.assertEqual(
+            r.feed(_chunk("你好", turn=None, step=None, attempt="s:1", index=0))[0]["text"],
+            "你好",
         )
-        chunks = _map_events(
-            {
-                "type": "assistant/message",
-                "data": {
-                    "turn": 1,
-                    "step": 1,
-                    "message": {"content": [{"type": "text", "text": "你好"}]},
-                },
-            },
-            state,
+        # 完整消息带 turn/step：沿用已流式的可见文本，不重复发 delta
+        self.assertEqual(
+            r.feed(_message([{"type": "text", "text": "你好"}], turn=1, step=1)), []
         )
-        self.assertEqual(chunks, [{"type": "delta", "text": "好"}])
-        self.assertFalse(state["streamed_text"])
+
+    def test_retry_clears_old_attempt_text(self):
+        r = _reconciler()
+        self.assertEqual(r.feed(_chunk("Hel", attempt="s:1", index=0))[0]["text"], "Hel")
+        chunks = r.feed(_chunk("Hello", attempt="s:2", index=0))
+        self.assertEqual(chunks[0]["type"], "text_replace")
+        self.assertEqual(chunks[0]["text"], "")
+        self.assertEqual(chunks[0].get("reason"), "retry")
+        self.assertEqual((chunks[0]["turn"], chunks[0]["step"]), (1, 1))
+        self.assertEqual(chunks[1], {"type": "delta", "text": "Hello", "turn": 1, "step": 1})
+        # 最终完整消息与当前 attempt 文本一致：不再补发任何文本
+        self.assertEqual(
+            r.feed(_message([{"type": "text", "text": "Hello"}])), []
+        )
+        self.assertEqual(r.retries, 1)
+
+    def test_retry_with_missing_chunks_final_message_replaces(self):
+        r = _reconciler()
+        r.feed(_chunk("Hel", attempt="s:1", index=0))
+        out = r.feed(_chunk("H", attempt="s:2", index=0))
+        self.assertEqual(out[0]["type"], "text_replace")
+        self.assertEqual(out[0]["text"], "")
+        chunks = r.feed(_message([{"type": "text", "text": "Hello"}]))
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0]["type"], "text_replace")
+        self.assertEqual(chunks[0]["text"], "Hello")
+        self.assertEqual(chunks[0].get("reason"), "reconcile")
+
+    def test_duplicate_chunk_index_is_dropped(self):
+        r = _reconciler()
+        self.assertEqual(len(r.feed(_chunk("A", index=0))), 1)
+        self.assertEqual(r.feed(_chunk("A", index=0)), [])
+        # 缺了 index=1 的 B、又收到 index=2 的 C：最终消息把整段纠正成 ABC
+        self.assertEqual(r.feed(_chunk("C", index=2))[0]["text"], "C")
+        chunks = r.feed(_message([{"type": "text", "text": "ABC"}]))
+        self.assertEqual(chunks, [{
+            "type": "text_replace", "text": "ABC", "turn": 1, "step": 1, "reason": "reconcile",
+        }])
+        self.assertEqual(r.duplicate_chunks, 1)
+
+    def test_missing_middle_chunk_reconciled(self):
+        r = _reconciler()
+        r.feed(_chunk("A", index=0))
+        r.feed(_chunk("C", index=2))
+        chunks = r.feed(_message([{"type": "text", "text": "ABC"}]))
+        self.assertEqual(chunks[0]["type"], "text_replace")
+        self.assertEqual(chunks[0]["text"], "ABC")
+
+    def test_streamed_text_mismatch_replaced_with_final_message(self):
+        r = _reconciler()
+        r.feed(_chunk("ABX", index=0))
+        chunks = r.feed(_message([{"type": "text", "text": "ABC"}]))
+        self.assertEqual(chunks, [{
+            "type": "text_replace", "text": "ABC", "turn": 1, "step": 1, "reason": "reconcile",
+        }])
+
+    def test_duplicate_message_is_ignored(self):
+        r = _reconciler()
+        r.feed(_chunk("A", index=0))
+        msg = _message([
+            {"type": "text", "text": "A"},
+            {"type": "tool-call", "name": "read", "arguments": {"path": "a.txt"}},
+        ])
+        first = r.feed(msg)
+        self.assertEqual([c["type"] for c in first], ["tool"])
+        self.assertEqual(first[0]["text"], "read · a.txt")
+        # 重复完整消息（同 step 同内容）：正文与工具都不重复
+        self.assertEqual(r.feed(msg), [])
+        self.assertEqual(r.duplicate_messages, 1)
 
     def test_late_chunk_after_message_is_dropped(self):
-        state = {"streamed_text": False}
-        meta = {"turn": 1, "step": 1, "attemptId": "s:1"}
-        _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "你好", **meta}}, state
+        r = _reconciler()
+        r.feed(_chunk("A", index=0))
+        r.feed(_message([{"type": "text", "text": "A"}]))
+        self.assertEqual(r.feed(_chunk("B", step=1, index=1)), [])
+        # 下一步的增量正常
+        out = r.feed(_chunk("C", step=2, attempt="s:2", index=0))
+        self.assertEqual(out, [{"type": "delta", "text": "C", "turn": 1, "step": 2}])
+        self.assertEqual(r.duplicate_chunks, 1)
+
+    def test_message_tools_kept_and_text_skipped(self):
+        r = _reconciler()
+        r.feed(_chunk("你", index=0))
+        r.feed(_chunk("好", index=1))
+        chunks = r.feed(_message([
+            {"type": "text", "text": "你好"},
+            {"type": "tool-call", "name": "read", "arguments": {"path": "a.txt"}},
+        ]))
+        self.assertEqual(chunks, [{"type": "tool", "text": "read · a.txt"}])
+        # 下一步没有流式增量：完整消息按旧行为回退输出
+        fallback = r.feed(
+            _message([{"type": "text", "text": "下一段"}], turn=1, step=2)
         )
-        _map_events(
-            {
-                "type": "assistant/message",
-                "data": {
-                    "turn": 1,
-                    "step": 1,
-                    "message": {"content": [{"type": "text", "text": "你好"}]},
-                },
-            },
-            state,
-        )
-        # 同一 step 已结算：迟到增量丢弃，避免正文重复
-        late = _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "你好", **meta}},
-            state,
-        )
-        self.assertEqual(late, [])
-        # 下一个 step 的增量不受影响
-        next_step = {"turn": 1, "step": 2, "attemptId": "s:2"}
-        chunks = _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "再见", **next_step}},
-            state,
-        )
-        self.assertEqual(chunks, [{"type": "delta", "text": "再见"}])
+        self.assertEqual(fallback, [{"type": "delta", "text": "下一段", "turn": 1, "step": 2}])
 
     def test_unfinished_step_does_not_suppress_next_step_message(self):
-        # 上一步只流式输出、最终没产生 assistant/message（如失败/取消）：
-        # 残留的累计不能把下一步非流式的完整消息正文误吞掉
-        state = {"streamed_text": False}
-        meta = {"turn": 1, "step": 1, "attemptId": "s:1"}
-        _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "半截", **meta}}, state
-        )
+        r = _reconciler()
+        r.feed(_chunk("半截", step=1, index=0))
         self.assertEqual(
-            _map_events({"type": "assistant/attempt", "data": {"turn": 1, "step": 1}}, state),
-            [],
+            r.feed({"type": "assistant/attempt", "data": {"turn": 1, "step": 1}}), []
         )
-        chunks = _map_events(
-            {
-                "type": "assistant/message",
-                "data": {
-                    "turn": 1,
-                    "step": 2,
-                    "message": {"content": [{"type": "text", "text": "完整回复"}]},
-                },
-            },
-            state,
-        )
-        self.assertEqual(chunks, [{"type": "delta", "text": "完整回复"}])
+        chunks = r.feed(_message([{"type": "text", "text": "完整回复"}], turn=1, step=2))
+        self.assertEqual(chunks, [{"type": "delta", "text": "完整回复", "turn": 1, "step": 2}])
 
-    def test_retry_attempt_resets_accumulated_text(self):
-        # 同一 step 内上游重试（attemptId 变化）：累计从头开始，最终消息不再补错尾巴
-        state = {"streamed_text": False}
-        first = {"turn": 1, "step": 1, "attemptId": "s:1"}
-        second = {"turn": 1, "step": 1, "attemptId": "s:2"}
-        _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "Hel", **first}}, state
-        )
-        _map_events(
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "Hello", **second}}, state
-        )
-        chunks = _map_events(
-            {
-                "type": "assistant/message",
-                "data": {
-                    "turn": 1,
-                    "step": 1,
-                    "message": {"content": [{"type": "text", "text": "Hello"}]},
-                },
-            },
-            state,
-        )
-        self.assertEqual(chunks, [])
+    def test_retry_replacement_is_scoped_to_that_step(self):
+        r = _reconciler()
+        r.feed(_chunk("第一段", step=1, index=0))
+        r.feed(_message([{"type": "text", "text": "第一段"}], step=1))
+        r.feed(_chunk("旧", step=2, attempt="s:2", index=0))
+        out = r.feed(_chunk("新", step=2, attempt="s:3", index=0))
+        self.assertEqual(out[0]["type"], "text_replace")
+        self.assertEqual((out[0]["turn"], out[0]["step"]), (1, 2))
+        self.assertEqual(out[0]["text"], "")
+        self.assertEqual(out[1], {"type": "delta", "text": "新", "turn": 1, "step": 2})
 
-    def test_stateless_mapping_keeps_old_text_behavior(self):
-        chunks = _map_events(
-            {
-                "type": "assistant/message",
-                "data": {"message": {"content": [{"type": "text", "text": "整段"}]}},
-            }
-        )
-        self.assertEqual(chunks, [{"type": "delta", "text": "整段"}])
-
-    def test_message_without_bridge_falls_back_to_text_delta(self):
-        state = {"streamed_text": False}
-        chunks = _map_events(
-            {
-                "type": "assistant/message",
-                "data": {"message": {"content": [{"type": "text", "text": "整段"}]}},
-            },
-            state,
-        )
-        self.assertEqual(chunks, [{"type": "delta", "text": "整段"}])
+    def test_message_without_bridge_falls_back_to_text_delta_in_block_order(self):
+        r = _reconciler()
+        chunks = r.feed(_message([
+            {"type": "text", "text": "A"},
+            {"type": "tool-call", "name": "pwsh", "arguments": "{}"},
+            {"type": "text", "text": "B"},
+        ]))
+        self.assertEqual([c["type"] for c in chunks], ["delta", "tool", "delta"])
+        self.assertEqual(chunks[0]["text"], "A")
+        self.assertEqual(chunks[2]["text"], "B")
 
     def test_empty_stream_text_is_ignored(self):
-        state = {"streamed_text": False}
-        self.assertEqual(
-            _map_events({"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": ""}}, state),
-            [],
-        )
-        self.assertFalse(state["streamed_text"])
+        r = _reconciler()
+        self.assertEqual(r.feed(_chunk("")), [])
+
+    def test_stateless_compat_map_events(self):
+        chunks = _map_events(_message([{"type": "text", "text": "整段"}]))
+        self.assertEqual(chunks[0]["text"], "整段")
+        self.assertEqual(_map_events(None), [])
+        self.assertEqual(_map_events({"type": "assistant/message"}), [])
+        ordered = _map_events(_message([
+            {"type": "text", "text": "A"},
+            {"type": "tool-call", "name": "pwsh", "arguments": "{}"},
+            {"type": "text", "text": "B"},
+        ]))
+        self.assertEqual([c["type"] for c in ordered], ["delta", "tool", "delta"])
 
 
-class DshStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_stream_yields_incremental_deltas_once(self):
-        session = DshSession(runtime=None, thread_id="dsh-1", cwd="/tmp")  # type: ignore[arg-type]
+class StreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def _session(self, coalesce_ms: int = 0) -> DshSession:
+        runtime = SimpleNamespace(_config={"stream_coalesce_ms": coalesce_ms})
+        return DshSession(runtime=runtime, thread_id="dsh-1", cwd="/tmp")  # type: ignore[arg-type]
+
+    async def test_stream_retry_emits_replacement_then_final(self):
+        session = self._session()
         events = [
-            {"type": "agent/inbox/spliced", "data": {}},
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "你"}},
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "好"}},
-            {
-                "type": "assistant/message",
-                "data": {
-                    "message": {
-                        "content": [
-                            {"type": "text", "text": "你好"},
-                            {
-                                "type": "tool-call",
-                                "name": "read",
-                                "arguments": {"path": "a.txt"},
-                            },
-                        ]
-                    }
-                },
-            },
-            {"type": STREAM_BRIDGE_EVENT_TYPE, "data": {"text": "世界"}},
-            {
-                "type": "assistant/message",
-                "data": {"message": {"content": [{"type": "text", "text": "世界"}]}},
-            },
+            _chunk("Hel", attempt="s:1", index=0),
+            _chunk("Hello", attempt="s:2", index=0),
+            _message([{"type": "text", "text": "Hello"}]),
         ]
 
         async def fake_ask(prompt, *, timeout=None, skills=None, _on_event=None):
-            for event in events:
+            for ev in events:
                 if _on_event is not None:
-                    _on_event(event)
+                    _on_event(ev)
+            return "Hello"
+
+        session.ask = fake_ask  # type: ignore[method-assign]
+        chunks = [c async for c in session.stream("hi")]
+        self.assertEqual(chunks[-1], {"type": "done", "text": "Hello"})
+        deltas = [c for c in chunks if c.get("type") == "delta"]
+        replaces = [c for c in chunks if c.get("type") == "text_replace"]
+        self.assertEqual([c["text"] for c in deltas], ["Hel", "Hello"])
+        self.assertEqual(replaces[0]["text"], "")
+        # 模拟消费端：delta 追加、text_replace 整段替换 → 最终显示 Hello（非 HelHello）
+        visible = ""
+        for chunk in chunks:
+            if chunk.get("type") == "delta":
+                visible += chunk["text"]
+            elif chunk.get("type") == "text_replace":
+                visible = chunk["text"]
+        self.assertEqual(visible, "Hello")
+
+    async def test_stream_normal_dedup_and_tool_keep(self):
+        session = self._session()
+        events = [
+            _chunk("你", index=0),
+            _chunk("你", index=0),  # 重复 index
+            _chunk("好", index=1),
+            _message([
+                {"type": "text", "text": "你好"},
+                {"type": "tool-call", "name": "read", "arguments": {"path": "a.txt"}},
+            ]),
+            _chunk("世界", step=2, attempt="s:2", index=0),
+            _message([{"type": "text", "text": "世界"}], step=2),
+        ]
+
+        async def fake_ask(prompt, *, timeout=None, skills=None, _on_event=None):
+            for ev in events:
+                if _on_event is not None:
+                    _on_event(ev)
             return "你好世界"
 
         session.ask = fake_ask  # type: ignore[method-assign]
         chunks = [c async for c in session.stream("hi")]
         deltas = [c["text"] for c in chunks if c.get("type") == "delta"]
-        self.assertEqual(deltas, ["你", "好", "世界"])
+        self.assertEqual("".join(deltas), "你好世界")
+        self.assertNotIn("text_replace", [c["type"] for c in chunks])
         tools = [c for c in chunks if c.get("type") == "tool"]
         self.assertEqual(tools, [{"type": "tool", "text": "read · a.txt"}])
-        self.assertEqual(chunks[-1], {"type": "done", "text": "你好世界"})
+
+    async def test_coalesce_window_merges_followup_deltas(self):
+        # 窗口取大一些（500ms）避免慢机抖动导致断言不稳定；实际在 run_task
+        # 结束时 drain 会立即 flush，测试不等待整个窗口。
+        session = self._session(coalesce_ms=500)
+
+        async def fake_ask(prompt, *, timeout=None, skills=None, _on_event=None):
+            for idx, part in enumerate(["A", "B", "C"]):
+                if _on_event is not None:
+                    _on_event(_chunk(part, index=idx))
+                await asyncio.sleep(0.008)
+            return "ABC"
+
+        session.ask = fake_ask  # type: ignore[method-assign]
+        chunks = [c async for c in session.stream("hi")]
+        deltas = [c["text"] for c in chunks if c.get("type") == "delta"]
+        self.assertEqual("".join(deltas), "ABC")
+        self.assertLess(len(deltas), 3)  # 首个立即发送，后续窗口内合并
+        self.assertEqual(chunks[-1], {"type": "done", "text": "ABC"})
+
+    async def test_coalesce_disabled_keeps_every_chunk(self):
+        session = self._session(coalesce_ms=0)
+
+        async def fake_ask(prompt, *, timeout=None, skills=None, _on_event=None):
+            for idx, part in enumerate(["A", "B", "C"]):
+                if _on_event is not None:
+                    _on_event(_chunk(part, index=idx))
+                await asyncio.sleep(0.008)
+            return "ABC"
+
+        session.ask = fake_ask  # type: ignore[method-assign]
+        chunks = [c async for c in session.stream("hi")]
+        deltas = [c["text"] for c in chunks if c.get("type") == "delta"]
+        self.assertEqual(deltas, ["A", "B", "C"])
 
 
-class StreamBridgePatchTests(unittest.TestCase):
-    def test_patch_and_plugin_written_to_home(self):
+class BridgeInstallTests(unittest.TestCase):
+    def test_coalesce_ms_parsing(self):
+        self.assertEqual(_stream_coalesce_ms({"stream_coalesce_ms": 0}), 0)
+        self.assertEqual(_stream_coalesce_ms({"stream_coalesce_ms": 25}), 25)
+        self.assertEqual(_stream_coalesce_ms({"stream_coalesce_ms": 9999}), 1000)
+        self.assertEqual(_stream_coalesce_ms({}), 30)
+        self.assertEqual(_stream_coalesce_ms(None), 30)
+        self.assertEqual(_stream_coalesce_ms({"stream_coalesce_ms": "bad"}), 30)
+
+    def test_stream_mode_normalization(self):
+        self.assertEqual(normalize_stream_mode("auto"), "auto")
+        self.assertEqual(normalize_stream_mode("BRIDGE"), "bridge")
+        self.assertEqual(normalize_stream_mode("off"), "off")
+        self.assertEqual(normalize_stream_mode("wat"), "auto")
+        self.assertEqual(normalize_stream_mode(None), "auto")
+
+    def test_install_writes_content_addressed_files(self):
         with tempfile.TemporaryDirectory() as tmp:
-            runtime = DshRuntime({"dsh_home": tmp}, logger_=mock.MagicMock())
-            patch_path = runtime._stream_bridge_patch_path()
+            patch_path = install_stream_bridge(tmp, log=mock.MagicMock())
             self.assertIsNotNone(patch_path)
             patch_file = Path(patch_path)
             self.assertTrue(patch_file.exists())
-            plugin_file = patch_file.parent / STREAM_BRIDGE_PLUGIN_FILE
+            patch_text = patch_file.read_text("utf-8")
+            match = re.search(r"name: \./(\S+\.mjs)", patch_text)
+            self.assertIsNotNone(match)
+            plugin_file = patch_file.parent / match.group(1)
             self.assertTrue(plugin_file.exists())
-            self.assertIn(f"id: {STREAM_BRIDGE_PLUGIN_NAME}", patch_file.read_text("utf-8"))
-            self.assertIn(f"./{STREAM_BRIDGE_PLUGIN_FILE}", patch_file.read_text("utf-8"))
+            self.assertRegex(plugin_file.name, r"-[0-9a-f]{12}\.mjs$")
+            self.assertRegex(patch_file.name, r"-[0-9a-f]{12}\.yml$")
+            self.assertIn(f"id: {bridge_mod.STREAM_BRIDGE_PLUGIN_NAME}", patch_text)
             plugin_text = plugin_file.read_text("utf-8")
             self.assertIn("agent/assistant-stream", plugin_text)
             self.assertIn("text-delta", plugin_text)
             self.assertIn(STREAM_BRIDGE_EVENT_TYPE, plugin_text)
             self.assertIn("process.stdout.write", plugin_text)
             self.assertNotIn("import ", plugin_text)
+            self.assertEqual(list(patch_file.parent.glob("*.tmp")), [])
 
-    def test_corrupt_plugin_file_is_rewritten(self):
-        # 旧插件文件损坏（非 UTF-8）不应抛出 UnicodeDecodeError 打断启动，必须重写
+    def test_same_content_is_reused_without_rewrite(self):
         with tempfile.TemporaryDirectory() as tmp:
-            runtime = DshRuntime({"dsh_home": tmp}, logger_=mock.MagicMock())
+            first = install_stream_bridge(tmp, log=mock.MagicMock())
+            with mock.patch.object(bridge_mod.os, "replace", side_effect=AssertionError("no rewrite")):
+                second = install_stream_bridge(tmp, log=mock.MagicMock())
+            self.assertEqual(first, second)
+
+    def test_install_retries_transient_replace_error(self):
+        real_replace = bridge_mod.os.replace
+        calls = {"n": 0}
+
+        def flaky(src, dst):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise PermissionError("file busy")
+            return real_replace(src, dst)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(bridge_mod.os, "replace", side_effect=flaky):
+                patch_path = install_stream_bridge(tmp, log=mock.MagicMock())
+            self.assertIsNotNone(patch_path)
+            self.assertTrue(Path(patch_path).exists())
+            self.assertGreaterEqual(calls["n"], 3)
+            self.assertEqual(list(Path(patch_path).parent.glob("*.tmp")), [])
+
+    def test_install_accepts_same_content_when_replace_busy(self):
+        # 模拟 Windows 占用：目标文件已被竞争方写好同内容，os.replace 仍抛错 → 复用成功
+        with tempfile.TemporaryDirectory() as tmp:
+            def busy(src, dst):
+                Path(dst).write_bytes(Path(src).read_bytes())
+                raise PermissionError("file busy")
+
+            with mock.patch.object(bridge_mod.os, "replace", side_effect=busy):
+                patch_path = install_stream_bridge(tmp, log=mock.MagicMock())
+            self.assertIsNotNone(patch_path)
+            self.assertTrue(Path(patch_path).exists())
+            self.assertEqual(list(Path(tmp).joinpath("patches").glob("*.tmp")), [])
+
+    def test_corrupt_legacy_fixed_name_does_not_break_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
             patch_dir = Path(tmp) / "patches"
             patch_dir.mkdir(parents=True)
-            (patch_dir / STREAM_BRIDGE_PLUGIN_FILE).write_bytes(b"\xff\xfe\x00bad")
-            patch_path = runtime._stream_bridge_patch_path()
+            (patch_dir / "codeforge-stream-bridge.mjs").write_bytes(b"\xff\xfe\x00bad")
+            patch_path = install_stream_bridge(tmp, log=mock.MagicMock())
             self.assertIsNotNone(patch_path)
-            plugin_text = (patch_dir / STREAM_BRIDGE_PLUGIN_FILE).read_text("utf-8")
-            self.assertIn("agent/assistant-stream", plugin_text)
-            self.assertEqual(list(patch_dir.glob("*.tmp")), [])
+            self.assertTrue(Path(patch_path).exists())
 
-    def test_concurrent_writes_do_not_leave_temp_files(self):
+    def test_concurrent_installs_never_fail_or_leak_tmp(self):
         from concurrent.futures import ThreadPoolExecutor
 
         with tempfile.TemporaryDirectory() as tmp:
-            runtime = DshRuntime({"dsh_home": tmp}, logger_=mock.MagicMock())
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                results = list(pool.map(lambda _: runtime._stream_bridge_patch_path(), range(16)))
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                futures = [
+                    pool.submit(install_stream_bridge, tmp, log=mock.MagicMock())
+                    for _ in range(12 * 24)
+                ]
+                results = [f.result() for f in futures]
             self.assertTrue(all(r is not None for r in results))
+            self.assertEqual(len(set(results)), 1)
             self.assertEqual(list((Path(tmp) / "patches").glob("*.tmp")), [])
 
     def test_render_helpers_are_stable(self):
-        self.assertIn("codeforge/assistant-chunk", _render_stream_bridge_plugin())
-        self.assertIn("./" + STREAM_BRIDGE_PLUGIN_FILE, _render_stream_bridge_patch())
+        plugin = render_stream_bridge_plugin()
+        self.assertIn(STREAM_BRIDGE_EVENT_TYPE, plugin)
+        patch = render_stream_bridge_patch("x-abc.mjs")
+        self.assertIn("./x-abc.mjs", patch)
+        self.assertIn(bridge_mod.STREAM_BRIDGE_PLUGIN_NAME, patch)
+
+
+class RuntimeBridgeModeTests(unittest.TestCase):
+    def test_stream_mode_off_skips_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = DshRuntime(
+                {"dsh_home": tmp, "stream_mode": "off"}, logger_=mock.MagicMock()
+            )
+            self.assertIsNone(runtime._stream_bridge_patch_path())
+            self.assertFalse(runtime._stream_bridge_installed)
+            self.assertFalse((Path(tmp) / "patches").exists())
 
     def test_spawn_blocking_includes_stream_patch(self):
         captured: dict = {}
@@ -326,6 +467,7 @@ class StreamBridgePatchTests(unittest.TestCase):
                     "model": "deepseek-v4-flash",
                     "dsh_home": tmp,
                     "profile": "sdk",
+                    "stream_mode": "auto",
                     "initialize_timeout": 5,
                     "shutdown_timeout": 1,
                 },
@@ -336,9 +478,80 @@ class StreamBridgePatchTests(unittest.TestCase):
                 runtime._spawn_blocking(slot)
             self.assertTrue(captured.get("started"))
             patches = captured["config"]["patches"]
-            stream_patch = str(Path(tmp) / "patches" / "stream-bridge.yml")
-            self.assertIn(stream_patch, patches)
-            self.assertTrue(Path(stream_patch).exists())
+            stream_patches = [p for p in patches if Path(p).name.startswith("stream-bridge-")]
+            self.assertEqual(len(stream_patches), 1)
+            self.assertTrue(Path(stream_patches[0]).exists())
+
+    def test_spawn_blocking_off_omits_stream_patch(self):
+        captured: dict = {}
+
+        class FakeConfig:
+            def __init__(self, **kwargs):
+                captured["config"] = kwargs
+
+        class FakeHarness:
+            def __init__(self, config):
+                captured["harness_config"] = config
+
+            def start(self):
+                captured["started"] = True
+
+        fake_module = types.SimpleNamespace(
+            DeepSeekHarness=FakeHarness,
+            DeepSeekHarnessConfig=FakeConfig,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = DshRuntime(
+                {
+                    "provider": dsh_mod.BUILTIN_PROVIDER,
+                    "model": "deepseek-v4-flash",
+                    "dsh_home": tmp,
+                    "profile": "sdk",
+                    "stream_mode": "off",
+                    "initialize_timeout": 5,
+                    "shutdown_timeout": 1,
+                },
+                logger_=mock.MagicMock(),
+            )
+            slot = _Slot(cwd=tmp)
+            with mock.patch.dict(sys.modules, {"deepseek_harness": fake_module}):
+                runtime._spawn_blocking(slot)
+            self.assertTrue(captured.get("started"))
+            self.assertEqual(
+                [p for p in captured["config"]["patches"] if "stream-bridge" in Path(p).name],
+                [],
+            )
+
+
+class EventProtocolTests(unittest.TestCase):
+    def test_chunk_mapping_delta_meta_and_text_replace(self):
+        events = _events_for_chunk(
+            {"type": "delta", "text": "hi", "turn": 2, "step": 3}, None
+        )
+        self.assertEqual(events[0][0], EventType.TEXT_DELTA)
+        self.assertEqual(events[0][1], {"text": "hi", "turn": 2, "step": 3})
+
+        rep = _events_for_chunk(
+            {"type": "text_replace", "text": "", "turn": 2, "step": 3, "reason": "retry"},
+            None,
+        )
+        self.assertEqual(rep[0][0], EventType.TEXT_REPLACE)
+        self.assertEqual(rep[0][1]["text"], "")
+        self.assertEqual(rep[0][1]["reason"], "retry")
+        self.assertEqual((rep[0][1]["turn"], rep[0][1]["step"]), (2, 3))
+
+    def test_merge_delta_chunks_respects_step_boundaries(self):
+        merged = merge_delta_chunks([
+            {"type": "delta", "text": "A", "turn": 1, "step": 1},
+            {"type": "delta", "text": "B", "turn": 1, "step": 1},
+            {"type": "text_replace", "text": "", "turn": 1, "step": 1},
+            {"type": "delta", "text": "C", "turn": 1, "step": 2},
+            {"type": "delta", "text": "D", "turn": 1, "step": 2},
+        ])
+        self.assertEqual(
+            [(c["type"], c.get("text")) for c in merged],
+            [("delta", "AB"), ("text_replace", ""), ("delta", "CD")],
+        )
 
 
 if __name__ == "__main__":
