@@ -118,6 +118,10 @@ class StepRunnerTests(unittest.IsolatedAsyncioTestCase):
         # 第一步不受影响；第二步最终以 text.replace 的 Hello! 为准（无 HelHello 重复）
         self.assertEqual(outcome.content, "第一段Hello!")
         self.assertEqual(outcome.reply, "第一段Hello!")
+        # 流量口径（收到 3+3+5=11 字）与有效正文口径（最终 第一段Hello! 9 字）分离
+        self.assertEqual(outcome.received_chars, 11)
+        self.assertEqual(outcome.text_chars, 9)
+        self.assertEqual(outcome.content_chars, 9)
 
     async def test_run_chat_propagates_terminal_errors(self) -> None:
         chat = FakeChat([

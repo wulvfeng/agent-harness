@@ -58,6 +58,7 @@ from .handoff import TaskContext, append_turn
 from .journal import TurnJournal
 from .pool import RuntimePool
 from .terminal import DEFAULT_CLOSE_TIMEOUT, DEFAULT_DRAIN_TIMEOUT, TerminalPolicy
+from .text_accumulator import TextAccumulator
 from .user_input import (
     UserInputBridge,
     UserInputRouter,
@@ -752,19 +753,9 @@ class ConversationRunner:
                         self.metrics.task_context_injected += 1
 
                     terminal_event: AgentEvent | None = None
-                    delta_chars = 0
-                    # 按 (turn, step) 分段记录正文：text.delta 追加、text.replace 替换
-                    delta_segments: dict[Any, str] = {}
-                    delta_order: list[Any] = []
-
-                    def _text_key(data: dict[str, Any]) -> Any:
-                        turn, step = data.get("turn"), data.get("step")
-                        if (
-                            isinstance(turn, int) and not isinstance(turn, bool)
-                            and isinstance(step, int) and not isinstance(step, bool)
-                        ):
-                            return (turn, step)
-                        return None
+                    # 按 (turn, step) 分段记录正文：text.delta 追加、text.replace 替换；
+                    # received_chars=实际收到的增量（含重试撤回），content_chars=最终有效正文
+                    text_state = TextAccumulator()
 
                     first_token_ms: float | None = None
                     stream_kwargs: dict[str, Any] = {}
@@ -829,20 +820,14 @@ class ConversationRunner:
                             break
                         if raw_ev.type is EventType.TEXT_DELTA:
                             text = str(raw_ev.data.get("text") or "")
-                            delta_chars += len(text)
                             if text:
-                                key = _text_key(raw_ev.data)
-                                if key not in delta_segments:
-                                    delta_order.append(key)
-                                    delta_segments[key] = ""
-                                delta_segments[key] += text
+                                text_state.append(text, raw_ev.data)
                             if first_token_ms is None:
                                 first_token_ms = (time.monotonic() - started) * 1000.0
                         elif raw_ev.type is EventType.TEXT_REPLACE:
-                            key = _text_key(raw_ev.data)
-                            if key not in delta_segments:
-                                delta_order.append(key)
-                            delta_segments[key] = str(raw_ev.data.get("text") or "")
+                            text_state.replace(
+                                str(raw_ev.data.get("text") or ""), raw_ev.data,
+                            )
                         # 对外事件统一使用请求 turn_id 与连续序号（忽略底层 SDK
                         # 自带的 turn_id / 不连续 sequence，保证 Journal 可回放）。
                         ev = replace(
@@ -883,13 +868,13 @@ class ConversationRunner:
                     # 已收到成功终态：后续只做落盘，期间不再接受取消
                     detach_active()
                     reply_text = str(terminal_event.data.get("text") or "")
-                    fallback_text = "".join(
-                        delta_segments[k] for k in delta_order
-                    )
+                    fallback_text = text_state.text()
+                    received_chars = text_state.received_chars
                     if not reply_text and fallback_text:
                         # 部分基座 done 不带正文：用已收到的增量（含 text.replace
                         # 修正后的分段文本）兜底，避免写入空回复或重复内容。
                         reply_text = fallback_text
+                    content_chars = len(reply_text)
                     if reply_text and reply_text != str(
                         terminal_event.data.get("text") or ""
                     ):
@@ -953,7 +938,9 @@ class ConversationRunner:
                             "summary_injected": bool(prompt_meta["summary_injected"]),
                             "task_context_injected": bool(prompt_meta["task_injected"]),
                             "usage": usage_dict,
-                            "chars": delta_chars,
+                            "chars": received_chars,
+                            "received_chars": received_chars,
+                            "content_chars": content_chars,
                             "reply": reply_text,
                             "skills": skills_report,
                             "duration_ms": round(elapsed_ms, 2),
@@ -989,7 +976,10 @@ class ConversationRunner:
                         result={
                             "reply": reply_text,
                             "usage": usage_dict,
-                            "chars": delta_chars,
+                            # chars 保持旧口径（= 实际收到增量）；有效正文另给 content_chars
+                            "chars": received_chars,
+                            "received_chars": received_chars,
+                            "content_chars": content_chars,
                             "session_id": session_id,
                         },
                     )

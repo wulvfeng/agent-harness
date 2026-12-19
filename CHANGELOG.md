@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1 (2026-12-19)
+
+### DSH 流式审查剩余项修复（P1–P3）
+
+- **P1 工作流全链路 `text_replace`**：本地工作流（Django `services.py`）、容器事件转发（`dispatcher.py`）、事件能力声明（`job_package.py`）、管理端工作台与门户工作流过程展示统一消费 `text_replace`，保留 `turn`/`step`/`reason` 并按 `(turn, step)` 分段替换（重试清空 / 最终对账修正不覆盖其它 step）。
+- **P2 多 step 独立状态**：`DshStreamReconciler` 改为 `_active` 按 `(turn, step)` 维护独立状态（attempt / 正文 / index / 已流式），不同 step 事件交错到达不再互踩；新增 `stale_chunks` 统计。
+- **P2 失效 attempt 过滤**：`_StepState.retired_attempts` 记录被重试取代的旧 attempt，其迟到事件直接忽略，不会再次清空/覆盖新尝试正文。
+- **P2 边界修复**：无 step 增量后接带 step 完整消息时，修正发到同一（无标识）分段，不再拼成 `AAB`；同 step 第二条不同内容完整消息改为 `text_replace` 覆盖，不再追加成 `AAB`；工具摘要按新增去重。
+- **P3 配置修复**：`GEN_DSH_STREAM_COALESCE_MS` 不再经过 `_blank_to_none`，数字 `0` 正确关闭合并窗口（此前静默回落 30ms）。
+- **P3 公共组件**：新增 `TextAccumulator`（按 `(turn, step)` 分段累计正文，统一 `ConversationRunner` / `StepRunner` / Django 聊天视图）；明确字数口径：`received_chars`（实际接收增量，含重试撤回）与 `content_chars`（最终有效正文，`StepOutcome.text_chars` 保持有效正文口径）。
+
 ## 1.2.0 (2026-12-19)
 
 ### DSH 流式桥接加固（审查 P1–P3）

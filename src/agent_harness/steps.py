@@ -23,6 +23,7 @@ from typing import Any, Awaitable, Callable
 from .events import AgentEvent, EventType, iter_session_events
 from .handoff import TaskContext
 from .terminal import DEFAULT_CLOSE_TIMEOUT, DEFAULT_DRAIN_TIMEOUT, TerminalStream
+from .text_accumulator import TextAccumulator
 
 logger = logging.getLogger(__name__)
 
@@ -51,15 +52,28 @@ class StepRequest:
 
 @dataclass
 class StepOutcome:
-    """单步执行结果（统一口径）。"""
+    """单步执行结果（统一口径）。
+
+    字数指标（明确区分，见 ``TextAccumulator``）：
+    - ``received_chars``：实际接收的增量字符数（含重试后被撤回的旧尝试）
+    - ``text_chars`` / ``content_chars``：最终有效正文字符数
+    """
 
     reply: str = ""
     status: str = ""
+    # 兼容既有字段名：最终有效正文字符数（等价于 content_chars）
     text_chars: int = 0
     usage: dict[str, Any] = field(default_factory=dict)
     thread_id: str = ""
     tool_events: list[dict[str, Any]] = field(default_factory=list)
     content: str = ""
+    # 实际接收的增量字符数（含重试撤回的文本，流量口径）
+    received_chars: int = 0
+
+    @property
+    def content_chars(self) -> int:
+        """最终有效正文字符数（与旧 ``text_chars`` 同一口径）。"""
+        return self.text_chars
 
 
 class StepRunner:
@@ -134,17 +148,7 @@ class StepRunner:
         )
         # 按 (turn, step) 分段累计正文：text.delta 追加、text.replace 整段替换，
         # 保证重试/丢片/重复事件后 outcome.content 与模型最终文本一致。
-        text_segments: dict[Any, str] = {}
-        text_order: list[Any] = []
-
-        def _text_key(data: dict[str, Any]) -> Any:
-            turn, step = data.get("turn"), data.get("step")
-            if (
-                isinstance(turn, int) and not isinstance(turn, bool)
-                and isinstance(step, int) and not isinstance(step, bool)
-            ):
-                return (turn, step)
-            return None
+        text_state = TextAccumulator()
 
         # 终态策略统一交给 TerminalStream：首个终态生效 + 一致异常 + 显式关闭。
         async with TerminalStream(
@@ -153,20 +157,8 @@ class StepRunner:
         ) as events:
             async for ev in events:
                 await cls._emit(on_event, ev)
-                if ev.type is EventType.TEXT_DELTA:
-                    text = str(ev.data.get("text") or "")
-                    if text:
-                        key = _text_key(ev.data)
-                        if key not in text_segments:
-                            text_order.append(key)
-                            text_segments[key] = ""
-                        text_segments[key] += text
-                        outcome.text_chars += len(text)
-                elif ev.type is EventType.TEXT_REPLACE:
-                    key = _text_key(ev.data)
-                    if key not in text_segments:
-                        text_order.append(key)
-                    text_segments[key] = str(ev.data.get("text") or "")
+                if ev.type in (EventType.TEXT_DELTA, EventType.TEXT_REPLACE):
+                    text_state.apply(ev)
                 elif ev.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED):
                     item = {"type": ev.type.value}
                     item.update(dict(ev.data))
@@ -177,7 +169,8 @@ class StepRunner:
                     outcome.usage = dict(usage) if isinstance(usage, dict) else {}
                     outcome.reply = str(ev.data.get("text") or "")
 
-        outcome.content = "".join(text_segments[k] for k in text_order)
+        outcome.content = text_state.text()
+        outcome.received_chars = text_state.received_chars
         outcome.text_chars = len(outcome.content)
         if not outcome.reply and outcome.content:
             outcome.reply = outcome.content

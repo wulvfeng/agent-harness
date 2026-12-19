@@ -73,6 +73,7 @@ from .terminal import (
     TerminalStream,
 )
 from .steps import StepOutcome, StepRequest, StepRunner
+from .text_accumulator import TextAccumulator
 from .handoff import (
     CONTEXT_DEFAULT_MAX_CHARS,
     TASK_CONTEXT_VERSION,
@@ -173,5 +174,6 @@ __all__ = [
     "StepRunner",
     "StepRequest",
     "StepOutcome",
+    "TextAccumulator",
     "TURN_SUCCESS_STATUSES",
 ]

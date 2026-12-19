@@ -626,7 +626,7 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
         runner, _manager, pool = self.make_runner(script)
-        await self.collect(
+        events = await self.collect(
             runner, request=TurnRequest(prompt="hi", turn_id="turn-replace-1"),
         )
         info = runner.turn_events("turn-replace-1")
@@ -635,6 +635,13 @@ class ConversationRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("text.replace", types)
         # done 不带正文时按分段累计兜底：只用最终修正后的 Hello!
         self.assertEqual(info["result"].get("reply"), "Hello!")
+        # 流量口径 vs 有效正文口径：收到 3+5=8 字，最终有效正文 Hello! 为 6 字
+        self.assertEqual(info["result"].get("chars"), 8)
+        self.assertEqual(info["result"].get("received_chars"), 8)
+        self.assertEqual(info["result"].get("content_chars"), 6)
+        checkpointed = next(e for e in events if e.type is EventType.SESSION_CHECKPOINTED)
+        self.assertEqual(checkpointed.data.get("received_chars"), 8)
+        self.assertEqual(checkpointed.data.get("content_chars"), 6)
         await pool.close_all()
 
     async def test_success_journal_replays_full_terminal(self) -> None:

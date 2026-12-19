@@ -22,6 +22,7 @@ from agent_harness.backends.dsh import (
     DshRuntime,
     DshSession,
     _map_events,
+    _read_settings,
     _Slot,
     _stream_coalesce_ms,
     _tool_summary,
@@ -199,6 +200,117 @@ class ReconcilerTests(unittest.TestCase):
         self.assertEqual(out[0]["text"], "")
         self.assertEqual(out[1], {"type": "delta", "text": "新", "turn": 1, "step": 2})
 
+    def test_interleaved_steps_keep_independent_state(self):
+        """不同 step 事件交错：各自维护 attempt/正文/index，不能串成 AA/BB。"""
+        r = _reconciler()
+        chunks = []
+        chunks += r.feed(_chunk("A", step=1, attempt="s:1", index=0))
+        chunks += r.feed(_chunk("B", step=2, attempt="s:2", index=0))
+        chunks += r.feed(_message([{"type": "text", "text": "A"}], step=1))
+        chunks += r.feed(_message([{"type": "text", "text": "B"}], step=2))
+        visible = {}
+        for chunk in chunks:
+            key = chunk.get("step")
+            if chunk["type"] == "delta":
+                visible[key] = visible.get(key, "") + chunk["text"]
+            elif chunk["type"] == "text_replace":
+                visible[key] = chunk["text"]
+        self.assertEqual(visible, {1: "A", 2: "B"})
+        # 两个 step 均已结算：迟到的后续增量都丢弃
+        self.assertEqual(r.feed(_chunk("A", step=1, attempt="s:1", index=1)), [])
+        self.assertEqual(r.feed(_chunk("B", step=2, attempt="s:2", index=1)), [])
+        self.assertEqual(r.duplicate_chunks, 2)
+
+    def test_retired_attempt_late_chunk_is_ignored(self):
+        """旧 attempt 迟到事件不能再次清空/覆盖新 attempt 的正文。"""
+        r = _reconciler()
+        chunks = []
+        chunks += r.feed(_chunk("旧回答", attempt="A", index=0))
+        chunks += r.feed(_chunk("新回答", attempt="B", index=0))
+        late = r.feed(_chunk("旧回答", attempt="A", index=1))
+        self.assertEqual(late, [])
+        self.assertEqual(r.stale_chunks, 1)
+        self.assertEqual(r.retries, 1)
+        # 当前 attempt 继续正常追加
+        chunks += r.feed(_chunk("！", attempt="B", index=1))
+        visible = ""
+        for chunk in chunks:
+            if chunk["type"] == "delta":
+                visible += chunk["text"]
+            elif chunk["type"] == "text_replace":
+                visible = chunk["text"]
+        self.assertEqual(visible, "新回答！")
+
+    def test_keyless_delta_then_keyed_message_replaces_same_plain_segment(self):
+        """无 step 增量 A 后带 step 完整消息 AB：替换发到同一（无标识）分段。"""
+        r = _reconciler()
+        first = r.feed(_chunk("A", turn=None, step=None, attempt="s:1", index=0))
+        second = r.feed(_message([{"type": "text", "text": "AB"}], turn=1, step=1))
+        self.assertEqual(first, [{"type": "delta", "text": "A"}])
+        self.assertEqual(second, [
+            {"type": "text_replace", "text": "AB", "reason": "reconcile"},
+        ])
+        # 模拟按键分段的消费端：两段都落在 __plain__ → AB（不是 A + AB）
+        segments = {}
+        for chunk in first + second:
+            key = (
+                f"{chunk['turn']}:{chunk['step']}"
+                if isinstance(chunk.get("turn"), int) and isinstance(chunk.get("step"), int)
+                else "__plain__"
+            )
+            if chunk["type"] == "delta":
+                segments[key] = segments.get(key, "") + chunk["text"]
+            elif chunk["type"] == "text_replace":
+                segments[key] = chunk["text"]
+        self.assertEqual("".join(segments.values()), "AB")
+
+    def test_keyless_second_message_replaces_plain_segment(self):
+        """无标识旧流先 A 后 AB：第二次用无标识 text_replace 覆盖，不拼成 AAB。"""
+        r = _reconciler()
+        first = r.feed(_message([{"type": "text", "text": "A"}], with_meta=False))
+        second = r.feed(_message([{"type": "text", "text": "AB"}], with_meta=False))
+        self.assertEqual(first, [{"type": "delta", "text": "A"}])
+        self.assertEqual(second, [
+            {"type": "text_replace", "text": "AB", "reason": "reconcile"},
+        ])
+        self.assertEqual(
+            r.feed(_message([{"type": "text", "text": "AB"}], with_meta=False)), []
+        )
+
+    def test_adopted_plain_step_keeps_replacing_plain_segment(self):
+        """认领无标识增量后，同一 step 的后续修正仍发到无标识分段。"""
+        r = _reconciler()
+        chunks = []
+        chunks += r.feed(_chunk("A", turn=None, step=None, index=0))
+        chunks += r.feed(_message([{"type": "text", "text": "AB"}], turn=1, step=1))
+        chunks += r.feed(_message([{"type": "text", "text": "ABC"}], turn=1, step=1))
+        replaces = [c for c in chunks if c["type"] == "text_replace"]
+        self.assertEqual(len(replaces), 2)
+        for chunk in replaces:
+            self.assertNotIn("turn", chunk)
+            self.assertNotIn("step", chunk)
+        self.assertEqual([c["text"] for c in replaces], ["AB", "ABC"])
+        segments = {"__plain__": ""}
+        for chunk in chunks:
+            if chunk["type"] == "delta":
+                segments["__plain__"] += chunk["text"]
+            elif chunk["type"] == "text_replace":
+                segments["__plain__"] = chunk["text"]
+        self.assertEqual(segments["__plain__"], "ABC")
+
+    def test_second_message_same_step_replaces_instead_of_appending(self):
+        """同 step 完整消息先 A 后 AB：第二次用 text_replace 覆盖，不拼成 AAB。"""
+        r = _reconciler()
+        first = r.feed(_message([{"type": "text", "text": "A"}]))
+        second = r.feed(_message([{"type": "text", "text": "AB"}]))
+        self.assertEqual(first, [{"type": "delta", "text": "A", "turn": 1, "step": 1}])
+        self.assertEqual(second, [{
+            "type": "text_replace", "text": "AB", "turn": 1, "step": 1,
+            "reason": "reconcile",
+        }])
+        self.assertEqual(r.feed(_message([{"type": "text", "text": "AB"}])), [])
+        self.assertEqual(r.duplicate_messages, 1)
+
     def test_message_without_bridge_falls_back_to_text_delta_in_block_order(self):
         r = _reconciler()
         chunks = r.feed(_message([
@@ -333,6 +445,25 @@ class BridgeInstallTests(unittest.TestCase):
         self.assertEqual(_stream_coalesce_ms({}), 30)
         self.assertEqual(_stream_coalesce_ms(None), 30)
         self.assertEqual(_stream_coalesce_ms({"stream_coalesce_ms": "bad"}), 30)
+
+    def test_read_settings_numeric_zero_disables_coalesce(self):
+        """数字 0（不是字符串 "0"）也必须被识别为「关闭合并窗口」。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = [
+                (0, 0),
+                ("0", 0),
+                (30, 30),
+                (None, 30),
+                ("" , 30),
+                ("bad", 30),
+                (2000, 1000),
+            ]
+            for raw, expected in cases:
+                settings = SimpleNamespace(BASE_DIR=tmp, GEN_DSH_STREAM_COALESCE_MS=raw)
+                cfg = _read_settings(settings)
+                self.assertEqual(cfg["stream_coalesce_ms"], expected, f"raw={raw!r}")
+            omitted = SimpleNamespace(BASE_DIR=tmp)
+            self.assertEqual(_read_settings(omitted)["stream_coalesce_ms"], 30)
 
     def test_stream_mode_normalization(self):
         self.assertEqual(normalize_stream_mode("auto"), "auto")

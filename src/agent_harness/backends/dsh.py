@@ -2332,10 +2332,11 @@ def _read_settings(settings_obj: Any = None) -> dict[str, Any]:
             _blank_to_none(_get("GEN_DSH_STREAM_MODE", None))
         ),
         # 高频增量合并窗口（毫秒）：0=关闭；默认 30ms。
+        # ⚠️ 不能经过 _blank_to_none：数字 0 是合法取值（关闭合并窗口），
+        #    被归一成 None 会静默回落到默认 30ms。空值/非法值由
+        #    _stream_coalesce_ms 自行处理。
         "stream_coalesce_ms": _stream_coalesce_ms({
-            "stream_coalesce_ms": _blank_to_none(
-                _get("GEN_DSH_STREAM_COALESCE_MS", None)
-            )
+            "stream_coalesce_ms": _get("GEN_DSH_STREAM_COALESCE_MS", None)
         }),
     }
 
