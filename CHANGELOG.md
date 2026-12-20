@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 (2026-12-20)
+
+### MCP 凭据承载扩展（header / query / env）
+
+- `mcp_overrides` / `render_dsh_mcp_patch` 支持服务项可选 `auth={location,name,prefix,env_var,value_env}`：
+  - `header`：codex 默认 `Authorization + Bearer ` 仍走 `bearer_token_env_var`，其他头名/前缀走 `env_http_headers`；DSH 写 `headers.<name>: !!js process.env.<value_env>`；不传 `auth` 时与旧版逐字一致；
+  - `query`：DSH 用 `!!js` 表达式在运行时拼 `?<name>=<encodeURIComponent(token)>`（token 不进 patch 文件）；codex 无此机制，跳过并告警；
+  - `env`（stdio）：codex `env_vars` / DSH `env` 按配置的变量名引用。
+  - 显式 `auth` 不合法、或承载位置与端点类型不匹配（远端配 env、stdio 配 header/query）时跳过该服务并告警，绝不静默降级成无鉴权挂载。
+- 新增 `placement_supported(backend, location)`：codex 支持 header/env、不支持 query；DSH 三者皆支持。
+- 新增 `tests/test_mcp_carrier.py` 11 条单测；M0 实测：codex 0.172 接受 `env_http_headers`，DSH `--dump-config` 接受 `!!js` URL 表达式（含 `encodeURIComponent`）。
+
 ## 1.2.3 (2026-12-19)
 
 ### DSH 流式末轮审查收尾（消息身份优先级 + 反向认领幂等）

@@ -93,6 +93,85 @@ def _as_str_list(value: Any) -> list[str]:
     return [str(item) for item in value if isinstance(item, (str, int, float))]
 
 
+# ---- 凭据承载（2026-12-20，v1.3.0）----
+# mcp_config 会把每个服务的凭据承载方式整理成可选 ``auth`` 字典：
+#   {"location": "header"|"query"|"env",
+#    "name": "Authorization" / "X-API-Key" / "access_token" / "ENV_VAR",
+#    "prefix": "Bearer ",
+#    "env_var": "MCP_USER_AUTH_<NAME>",   # 裸 token 环境变量名
+#    "value_env": "DSH_MCP_AUTH_<NAME>"}  # 带前缀的完整值（header）/ token（query/env）
+# 不传 auth 时保持旧行为（只认 env_ref → Authorization: Bearer），零回归。
+_HEADER_NAME_RE = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
+_QUERY_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+_ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{1,63}\Z")
+
+
+def placement_supported(backend: str, location: str) -> bool:
+    """该基座是否支持指定的凭据承载位置。
+
+    codex：header（原生 env_http_headers / bearer_token_env_var）与 stdio env；
+           不支持 URL query。
+    DSH：header / query / env 全支持。
+    """
+    loc = str(location or "header").strip().lower()
+    if loc not in ("header", "query", "env"):
+        return False
+    is_codex = str(backend or "").strip().lower() == "codex"
+    if loc == "query":
+        return not is_codex
+    return True
+
+
+def _normalize_auth(raw: Any) -> dict[str, str] | None:
+    """校验并规范化可选的 auth 字典；非法/缺失返回 None。"""
+    if not isinstance(raw, dict):
+        return None
+    location = str(raw.get("location") or "").strip().lower()
+    if location not in ("header", "query", "env"):
+        return None
+    name = str(raw.get("name") or "").strip()
+    prefix = raw.get("prefix")
+    prefix = "" if prefix is None else str(prefix)
+    env_var = str(raw.get("env_var") or "").strip()
+    value_env = str(raw.get("value_env") or "").strip()
+
+    if location == "header":
+        if not _HEADER_NAME_RE.fullmatch(name):
+            return None
+        if len(prefix) > 16 or "\n" in prefix or "\r" in prefix:
+            return None
+        # header 承载：codex 自定义头与 DSH 都读 value_env；缺它就拼不出合法配置
+        if not _ENV_NAME_RE.fullmatch(value_env):
+            return None
+        if env_var and not _ENV_NAME_RE.fullmatch(env_var):
+            return None
+    elif location == "query":
+        if not _QUERY_NAME_RE.fullmatch(name):
+            return None
+        if not _ENV_NAME_RE.fullmatch(value_env):
+            return None
+    else:
+        if not _ENV_NAME_RE.fullmatch(name):
+            return None
+        if not value_env:
+            value_env = name
+        if not _ENV_NAME_RE.fullmatch(value_env):
+            return None
+        env_var = value_env
+    return {
+        "location": location,
+        "name": name,
+        "prefix": prefix,
+        "env_var": env_var,
+        "value_env": value_env,
+    }
+
+
+def _js_scalar(expr: str) -> str:
+    """把 JS 表达式写成 DSH patch 的 ``!!js '...'`` 标量（单引号转义）。"""
+    return "!!js '" + expr.replace("'", "''") + "'"
+
+
 def mcp_overrides(
     servers: Iterable[dict[str, Any]],
     disabled: Iterable[str] = (),
@@ -122,6 +201,12 @@ def mcp_overrides(
 
         transport = str(raw.get("transport") or "stdio").strip().lower()
         env_ref = _as_str_list(raw.get("env_ref"))
+        raw_auth = raw.get("auth")
+        auth = _normalize_auth(raw_auth)
+        if raw_auth is not None and auth is None:
+            # 显式带了 auth 但不合法：宁可跳过并告警，也不能静默按无鉴权挂载
+            logger.warning("内置 MCP %s 凭据配置不合法，已跳过", name)
+            continue
         entry: list[str] = []
 
         if transport == "sse":
@@ -140,8 +225,41 @@ def mcp_overrides(
                 logger.warning("内置 MCP %s 缺服务地址，已跳过", name)
                 continue
             entry.append(f"mcp_servers.{name}.url={toml_value(url)}")
-            if env_ref:
-                # codex 的 http server 只支持一个 bearer token 环境变量名
+            if auth and auth["location"] == "header":
+                header_name = auth["name"]
+                if (
+                    header_name.lower() == "authorization"
+                    and auth["prefix"] == "Bearer "
+                    and auth["env_var"]
+                ):
+                    # codex 的 bearer_token_env_var 会自己补 "Bearer "
+                    entry.append(
+                        f"mcp_servers.{name}.bearer_token_env_var="
+                        f"{toml_value(auth['env_var'])}"
+                    )
+                elif auth["value_env"]:
+                    # 自定义头名/前缀：env_http_headers 指向存完整头值的环境变量
+                    entry.append(
+                        f"mcp_servers.{name}.env_http_headers="
+                        f"{{{json.dumps(header_name)} = {json.dumps(auth['value_env'])}}}"
+                    )
+                else:
+                    logger.warning(
+                        "内置 MCP %s 凭据配置不完整（缺环境变量名），已跳过鉴权头", name
+                    )
+            elif auth and auth["location"] == "query":
+                # codex 配置没有 URL query 凭据机制：跳过并告警，由调用方给用户提示
+                logger.warning(
+                    "内置 MCP %s 使用 URL query 承载凭据，codex 基座不支持，已跳过", name
+                )
+                continue
+            elif auth and auth["location"] == "env":
+                logger.warning(
+                    "内置 MCP %s 是 HTTP 端点却配置了 env 承载，已跳过", name
+                )
+                continue
+            elif env_ref:
+                # 存量通道：旧版全局/用户凭据只走 Authorization: Bearer
                 entry.append(
                     f"mcp_servers.{name}.bearer_token_env_var={toml_value(env_ref[0])}"
                 )
@@ -151,6 +269,12 @@ def mcp_overrides(
                         name, env_ref[0],
                     )
         else:
+            if auth and auth["location"] != "env":
+                logger.warning(
+                    "内置 MCP %s 是 stdio 端点却配置了 %s 承载，已跳过",
+                    name, auth["location"],
+                )
+                continue
             command = str(raw.get("command") or "").strip()
             if not command:
                 logger.warning("内置 MCP %s 缺启动命令，已跳过", name)
@@ -159,8 +283,13 @@ def mcp_overrides(
             entry.append(
                 f"mcp_servers.{name}.args={toml_value(_as_str_list(raw.get('args')))}"
             )
-            if env_ref:
-                entry.append(f"mcp_servers.{name}.env_vars={toml_value(env_ref)}")
+            env_names: list[str] = []
+            if auth and auth["location"] == "env":
+                env_names = [auth["value_env"]]
+            elif env_ref:
+                env_names = env_ref
+            if env_names:
+                entry.append(f"mcp_servers.{name}.env_vars={toml_value(env_names)}")
 
         declared.add(name)
         out.append(f"mcp_servers.{name}.enabled=true")
@@ -233,6 +362,11 @@ def render_dsh_mcp_patch(servers: Iterable[dict[str, Any]]) -> str:
             logger.warning("DSH 内置 MCP 标识非法，已跳过: %r", name)
             continue
         transport = str(raw.get("transport") or "stdio").strip().lower()
+        raw_auth = raw.get("auth")
+        auth = _normalize_auth(raw_auth)
+        if raw_auth is not None and auth is None:
+            logger.warning("DSH 内置 MCP %s 凭据配置不合法，已跳过", name)
+            continue
         env_ref = [
             str(v).strip() for v in _as_str_list(raw.get("env_ref"))
             if _DSH_ENV_NAME_RE.fullmatch(str(v).strip())
@@ -253,22 +387,53 @@ def render_dsh_mcp_patch(servers: Iterable[dict[str, Any]]) -> str:
             # 实测 sse / http / streamable-http / stdio 四种都被接受）；
             # 旧版把 sse 也写成 streamable-http，等于浪费了原生能力。
             dsh_transport = "streamable-http" if transport == "http" else "sse"
-            block += [
-                f"        transport: {dsh_transport}",
-                f"        url: {toml_value(url)}",
-            ]
-            if env_ref:
+            if auth and auth["location"] == "query":
+                # 实测 dsh patch 支持 !!js 表达式标量：运行时拼 URL（token 不进 patch 文件）
+                sep = "&" if "?" in url else "?"
+                expr = (
+                    json.dumps(url + sep + auth["name"] + "=")
+                    + f" + encodeURIComponent(process.env.{auth['value_env']})"
+                )
                 block += [
-                    "        headers:",
-                    "          Authorization: !!js process.env."
-                    + dsh_auth_env_name(name),
+                    f"        transport: {dsh_transport}",
+                    f"        url: {_js_scalar(expr)}",
                 ]
-                if len(env_ref) > 1:
+            elif auth and auth["location"] == "header":
+                block += [
+                    f"        transport: {dsh_transport}",
+                    f"        url: {toml_value(url)}",
+                    "        headers:",
+                    f"          {auth['name']}: !!js process.env.{auth['value_env']}",
+                ]
+            else:
+                if auth and auth["location"] == "env":
                     logger.warning(
-                        "DSH 内置 MCP %s 声明了多个凭据变量，只取第一个 %s",
-                        name, env_ref[0],
+                        "DSH 内置 MCP %s 是远端端点却配置了 env 承载，已跳过",
+                        name,
                     )
+                    continue
+                block += [
+                    f"        transport: {dsh_transport}",
+                    f"        url: {toml_value(url)}",
+                ]
+                if env_ref:
+                    block += [
+                        "        headers:",
+                        "          Authorization: !!js process.env."
+                        + dsh_auth_env_name(name),
+                    ]
+                    if len(env_ref) > 1:
+                        logger.warning(
+                            "DSH 内置 MCP %s 声明了多个凭据变量，只取第一个 %s",
+                            name, env_ref[0],
+                        )
         else:
+            if auth and auth["location"] != "env":
+                logger.warning(
+                    "DSH 内置 MCP %s 是 stdio 端点却配置了 %s 承载，已跳过",
+                    name, auth["location"],
+                )
+                continue
             command = str(raw.get("command") or "").strip()
             if not command:
                 logger.warning("DSH 内置 MCP %s 缺启动命令，已跳过", name)
@@ -278,10 +443,13 @@ def render_dsh_mcp_patch(servers: Iterable[dict[str, Any]]) -> str:
                 f"        command: {toml_value(command)}",
                 f"        args: {toml_value(_as_str_list(raw.get('args')))}",
             ]
-            if env_ref:
+            env_names = env_ref
+            if auth and auth["location"] == "env" and auth["value_env"] not in env_names:
+                env_names = [auth["value_env"], *env_names]
+            if env_names:
                 block.append("        env:")
                 block += [
-                    f"          {var}: !!js process.env.{var}" for var in env_ref
+                    f"          {var}: !!js process.env.{var}" for var in env_names
                 ]
         entries.extend(block)
 
