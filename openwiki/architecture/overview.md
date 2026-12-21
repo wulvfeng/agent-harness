@@ -1,7 +1,7 @@
 ---
 type: architecture-overview
 title: 架构总览：分层 Harness 抽象与模块地图
-description: agent-harness 包的分层结构（调用方 → 契约/注册表/能力模型核心层 → 编排层 → 基座适配层 → SDK 子进程）、零核心依赖与惰性 SDK 加载规则、stream()/stream_events() 双轨设计、版本线（1.2.3 口径）与源模块到职责的地图；契约、注册表、TaskAgentScope 生命周期与公共 API 兼容承诺由本页承接。
+description: agent-harness 包的分层结构（调用方 → 契约/注册表/能力模型核心层 → 编排层 → 基座适配层 → SDK 子进程）、零核心依赖与惰性 SDK 加载规则、stream()/stream_events() 双轨设计、版本线（1.3.0 口径）与源模块到职责的地图；契约、注册表、TaskAgentScope 生命周期与公共 API 兼容承诺由本页承接。
 tags: [architecture, layering, lazy-import, dependencies, module-map]
 sources:
   - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
@@ -34,6 +34,8 @@ sources:
     resource: repo://src/agent_harness/errors.py
   - id: openwiki-source-771bca798630166790e4078d
     resource: repo://src/agent_harness/events.py
+  - id: openwiki-source-d79fb00a32f972119eb9814f
+    resource: repo://src/agent_harness/mcp.py
   - id: openwiki-source-43c961228ae312ef1ef715de
     resource: repo://src/agent_harness/pool.py
   - id: openwiki-source-e9dd9dbbfe900147a9176dea
@@ -52,6 +54,8 @@ sources:
     resource: repo://src/agent_harness/text_accumulator.py
   - id: openwiki-source-f65ca95c20c9a2ee4b472617
     resource: repo://tests/test_lazy_import.py
+  - id: openwiki-source-277d08e594ed162fa4069881
+    resource: repo://tests/test_mcp_carrier.py
   - id: openwiki-source-e57c0cc30106f6c130e549d1
     resource: repo://tests/test_public_api.py
 generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
@@ -87,7 +91,7 @@ re-export 后业务代码零改动。默认值同样逐字保留（最大兼容�
 
 ## 版本史即模块地图
 
-当前包版本为 **1.2.3**（`pyproject.toml` 的 `version`）。`CHANGELOG.md` 的版本线
+当前包版本为 **1.3.0**（`pyproject.toml` 的 `version`）。`CHANGELOG.md` 的版本线
 解释了各子系统为什么存在，读源码前先看这条线：
 
 | 版本 | 引入的子系统 | 动机（README/CHANGELOG 口径） |
@@ -109,6 +113,7 @@ re-export 后业务代码零改动。默认值同样逐字保留（最大兼容�
 | 1.2.1 | 流式审查剩余项修复（P1–P3）+ `text_accumulator.TextAccumulator` | `DshStreamReconciler` 按 `(turn, step)` 维护独立状态（多 step 交错不互踩）、失效 attempt 迟到事件直接忽略；`GEN_DSH_STREAM_COALESCE_MS` 数字 0 正确关闭合并窗口（不再经 `_blank_to_none` 回落 30ms）；新增共享组件 `TextAccumulator`（按 `(turn, step)` 分段累计正文，`ConversationRunner` / `StepRunner` / Django 聊天视图三处共用），明确 `received_chars`（含重试撤回）与 `content_chars`（最终有效正文）字数口径 |
 | 1.2.2 | DSH 流式收尾项（无标识流兼容策略 + 分段顺序） | 无 `turn/step` 的旧事件只作单段旧流兜底，兼容边界写清；无标识分段内部维护有序影子分段（已认领 step / 无标识完整消息），任一影子分段变化时向外发合并后的完整正文 `text_replace`，多个无标识 step 不再互相覆盖（`无标识 A/step1、无标识 B/step2(BC)` 得到 `ABC` 而非 `BC`）；反向孤立收尾——无标识完整消息到达时若恰好只有一个在流 step，视为该 step 收尾、不再多出无标识副本（防 `AA`）；连续无标识完整消息按消息身份判定：身份不同视为独立回复追加、身份相同视为同段修正、缺身份时按内容兼容判断；`TextAccumulator.replace("")` 与前后台聊天气泡同步改为移除空分段（后续同 key 增量重新起段）。新增 7 项回归用例，全量 406 tests OK |
 | 1.2.3 | DSH 流式末轮审查收尾（消息身份优先级 + 反向认领幂等） | 无标识完整消息的判断改为**身份优先于内容**：双方都有身份且不同 → 独立回复追加（`msg-1 A` + `msg-2 A` 得到 `AA`），身份相同且内容相同 → 重复丢弃，身份相同内容不同 → 同段修正，缺少身份时才按内容做兼容判断；反向认领后重复完整消息不再重复正文——无标识完整消息被唯一在流 step 反向认领时同步记录消息身份与签名，迟到/重复的同一条消息按去重丢弃（不再出现 `AA`），同身份内容变化按原 `(turn, step)` 发 `text_replace` 修正、不同身份则作为独立回复追加；另记录一项 P3 已知兼容性限制（带标识与无标识分段交替时消费端可能得到 `ACB`，属旧流单键语义固有边界，正常 DSH 事件都带 `turn/step` 不受影响）。新增 4 项回归用例，全量 410 tests OK |
+| 1.3.0 | MCP 凭据承载扩展（header / query / env） | `mcp_overrides` / `render_dsh_mcp_patch` 支持服务项可选 `auth={location,name,prefix,env_var,value_env}` 字典：`header` 承载下 codex 默认 `Authorization + Bearer ` 仍走 `bearer_token_env_var`、其他头名/前缀走 `env_http_headers`，DSH 写 `headers.<name>: !!js process.env.<value_env>`（不传 `auth` 时与旧版逐字一致）；`query` 承载下 DSH 用 `!!js` 表达式在运行时拼 `?<name>=<encodeURIComponent(token)>`（token 不进 patch 文件），codex 无此机制、跳过并告警；`env`（stdio）承载下 codex `env_vars` / DSH `env` 按配置的变量名引用。显式 `auth` 不合法、或承载位置与端点类型不匹配（远端配 env、stdio 配 header/query）时跳过该服务并告警，**绝不静默降级成无鉴权挂载**；新增 `placement_supported(backend, location)`（codex 支持 header/env、不支持 query；DSH 三者皆支持）与 `tests/test_mcp_carrier.py` 11 条单测 |
 
 **已知限制（1.0 范围外，改动/发布前须知）**：真实 Codex / DSH 双基座的长时间运行
 与并发压测**尚未执行**，当前正确性建立在单测 / 故障矩阵 / 契约自测之上
@@ -226,6 +231,7 @@ flowchart TD
   `HarnessSession`），名字与语义和平台既有 `core.agent` 逐字一致，保证切换 re-export 时
   业务零改动；`AgentBackend` 枚举解析基座名，空值回落默认 codex。契约与注册表
   是本页承接的入口级内容，没有独立页面，机制细节在本页与
+<!-- openwiki: broken internal link [conversation-orchestration.md] file "conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   [会话编排层](conversation-orchestration.md)、[快速上手](../quickstart.md) 中展开。
 - [registry.py](../../src/agent_harness/registry.py)：基座注册表，替代硬编码 if/else。
   默认注册 codex / dsh 两家并附带能力声明；重复注册同名报错（防第三方包覆盖内置基座）；
@@ -244,6 +250,7 @@ flowchart TD
 - [events.py](../../src/agent_harness/events.py) / [errors.py](../../src/agent_harness/errors.py)：
   统一事件协议 v1（`iter_agent_events` / `iter_session_events`，严格终态契约）与
   `HarnessError` 异常族 + `classify_error`。事件协议与轮次编排的机制详见
+<!-- openwiki: broken internal link [conversation-orchestration.md] file "conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   [轮次编排](conversation-orchestration.md)。
 
 ### 编排层（仍仅 stdlib，负责组合核心层能力）
@@ -266,7 +273,9 @@ flowchart TD
   `apply_skills` + 逐轮 `enforce_skill_selection`，失败只告警）、**上下文交接**
   （新建会话按「结构化任务上下文 → 历史回放/滚动摘要」顺序注入）、**可观测性**
   （`stats()` 汇总池与对话指标）。本地 Django 与容器执行器共用一份实现。
+<!-- openwiki: broken internal link [conversation-orchestration.md] file "conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   详见[轮次编排](conversation-orchestration.md)与
+<!-- openwiki: broken internal link [../workflows/conversation-turn.md] file "../workflows/conversation-turn.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   [ConversationRunner 轮次工作流](../workflows/conversation-turn.md)。
 - [terminal.py](../../src/agent_harness/terminal.py)：终态策略**唯一真相源**
   （0.9.0）——`TerminalPolicy`（首个终态生效、异常与终态一致、缺失终态、限时
@@ -285,7 +294,18 @@ flowchart TD
 
 - [backends/codex.py](../../src/agent_harness/backends/codex.py)：把 `codex/` 执行引擎接到
   核心契约上，负责接入点配置注入（`config_overrides` / `env`）、协议 → `wire_api` 映射
-  （0.147 起只有 `"responses"` 合法）、沙盒/技能/MCP overrides。
+  （0.147 起只有 `"responses"` 合法）、沙盒/技能/MCP overrides（MCP 部分经
+  `mcp.py` 的 `mcp_overrides()` 翻译成 `-c` 覆盖项，1.3.0 起支持可选 `auth` 凭据承载）。
+- [mcp.py](../../src/agent_harness/mcp.py)：内置 MCP 清单 → 基座配置的纯翻译层
+  （零 Django 依赖，主机与容器执行器共用）。codex 侧 `mcp_overrides()` 生成
+  `-c` 覆盖项，DSH 侧 `render_dsh_mcp_patch()` 渲染 `--patch` 的 `- insert:` YAML。
+  1.3.0 起服务项支持可选 `auth` 字典（header / query / env 三种承载）：`_normalize_auth`
+  校验并规范化（非法即返回 None，调用方跳过该服务并告警、绝不静默按无鉴权挂载），
+  `_js_scalar` 把 JS 表达式写成 DSH patch 的 `!!js` 标量（单引号转义），
+  `placement_supported(backend, location)` 声明各基座支持的承载位置
+  （codex 支持 header/env、不支持 query；DSH 三者皆支持）。凭据边界不变：
+  配置里只出现环境变量**名**，真实值由调用方经 `CodexConfig(env=...)` /
+  `DeepSeekHarnessConfig(env=...)` 注入子进程，不落配置文件、不进 job 包、不进日志。
 - [backends/dsh.py](../../src/agent_harness/backends/dsh.py)：把同步阻塞的
   deepseek-harness SDK 桥接到 async 契约，按 `(cwd, model, 技能根, 权限档)` 维护
   运行时池，自行接管超时与线程回收（SDK 的等待循环无超时、`to_thread` 阻塞调用
@@ -336,6 +356,7 @@ flowchart TD
   增量重新起段），保证无标识分段被迁移/清空后拼接顺序仍正确；无标识旧流的兼容
   策略（影子分段合并、反向孤立收尾、消息身份优先判定）由
   `backends/dsh_stream_state.py` 的模块文档明确边界，详见
+<!-- openwiki: broken internal link [../concepts/event-protocol.md] file "../concepts/event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   [事件协议](../concepts/event-protocol.md)。
 - 基座经 `HarnessCapabilities.event_stream` 声明是否原生支持事件通道，能力协商替代
   按厂商 if。
@@ -343,6 +364,7 @@ flowchart TD
   `turn.failed` / `turn.cancelled` / 缺失终态都会补发事件并抛 `HarnessError` 子类。
 - 0.9.0 起，终态之上的规则（首个终态生效、异常与终态一致、缺失终态、显式关闭
   上游）收进 `terminal.py`，由 `ConversationRunner` / `StepRunner` 共用，避免
+<!-- openwiki: broken internal link [conversation-orchestration.md] file "conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   events / conversation / steps 三处各维护一部分。详见[轮次编排](conversation-orchestration.md)。
 
 ## 惰性加载机制
@@ -393,7 +415,7 @@ flowchart TD
 | `steps.py` | 编排 | 单步执行内核：`StepRunner` / `StepRequest` / `StepOutcome` |
 | `skills.py` | 适配辅助 | 技能选择收敛 `enforce_skill_selection`（跨基座公共逻辑） |
 | `testing.py` | 测试工具 | `BackendContract`：第三方后端契约测试基类（0.9.1），实现 `create_backend()` 即可自验事件协议与终态行为 |
-| `mcp.py` | 适配辅助 | 内置 MCP 清单 → codex `config_overrides` 的纯翻译层 |
+| `mcp.py` | 适配辅助 | 内置 MCP 清单 → codex `config_overrides` / dsh `--patch` 的纯翻译层；1.3.0 起支持可选 `auth` 凭据承载（`_normalize_auth` 归一校验、`placement_supported` 承载位置矩阵、`_js_scalar` 生成 DSH `!!js` 标量），不合法即跳过并告警、绝不静默无鉴权挂载 |
 | `backends/codex.py` | 适配层 | codex 基座适配：配置注入、协议映射、沙盒/技能/MCP 传递 |
 | `backends/dsh.py` | 适配层 | dsh 基座适配：同步 SDK 异步桥接、按 `(cwd, model, 技能根, 权限档)` 池化运行时、超时接管、启动竞态处理 |
 | `backends/dsh_stream_bridge.py` | 适配层 | DSH 流式桥接插件的安装与降级（1.2.0 拆分）：内容寻址不可变文件 + `--patch` 注入 + 失败降级非流式 |

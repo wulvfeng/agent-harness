@@ -1,7 +1,7 @@
 ---
 type: integration
 title: 集成：codex 基座（backends/codex 与 codex/ 引擎包）
-description: codex 适配链路全解：backends/codex.py 的接入点配置注入（config_overrides/env、协议→wire_api 映射、沙盒/web_search 覆盖、MCP overrides、effort 归一、惰性 SDK import），codex/ 执行引擎包的 RPC 会话管理、事件流消费归一化与归档-恢复语义，SDK 硬钉 0.179.0 的升级适配原则与复查点，以及 skills.py 逐轮技能收敛与 mcp.py 凭据边界。
+description: codex 适配链路全解：backends/codex.py 的接入点配置注入（config_overrides/env、协议→wire_api 映射、沙盒/web_search 覆盖、MCP overrides 与 v1.3.0 auth 凭据承载三分支、effort 归一、惰性 SDK import），codex/ 执行引擎包的 RPC 会话管理、事件流消费归一化与归档-恢复语义，SDK 硬钉 0.179.0 的升级适配原则与复查点，以及 skills.py 逐轮技能收敛与 mcp.py 凭据边界。
 tags: [codex, integration, backend-adapter, mcp, session, sandbox, effort, skills, sdk-pinning]
 verified:
   - by: openwiki/0.10.0
@@ -29,9 +29,13 @@ sources:
     resource: repo://src/agent_harness/session.py
   - id: openwiki-source-f65ca95c20c9a2ee4b472617
     resource: repo://tests/test_lazy_import.py
+  - id: openwiki-source-277d08e594ed162fa4069881
+    resource: repo://tests/test_mcp_carrier.py
+  - id: openwiki-source-e57c0cc30106f6c130e549d1
+    resource: repo://tests/test_public_api.py
   - id: openwiki-source-a4705dd60ff1ea0de46fa087
     resource: repo://tests/test_v040.py
-generated: { by: "openwiki/0.9.0", at: "2026-12-16T16:17:32.625Z" }
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 集成：codex 基座（backends/codex 与 codex/ 引擎包）
@@ -41,7 +45,7 @@ codex 基座由两层组成，职责单向依赖：
 - **`src/agent_harness/backends/codex.py`（适配层）**：把业务的接入点配置（纯 dict）翻译成 `openai_codex.CodexConfig` 的 `config_overrides` / `env`，并构造一个**未启动**的 `CodexAgent`。不做形状转换——`CodexAgent`/`CodexSession` 的接口本来就和平台契约一致。**对 `openai_codex` 的所有 import 都只出现在本适配层内部且全部是函数内惰性 import**（`Sandbox`/`CodexConfig`/`ReasoningEffort` 三处，`tests/test_lazy_import.py` 守护）：`import agent_harness` 不得拉进任何 SDK，也不得要求 Django 存在——注册表、能力查询、`resolve_backend` 在无 SDK 环境下必须可用。
 - **`src/agent_harness/codex/`（执行引擎包）**：平台调用 openai-codex SDK 的**唯一出口**。`service.py` 提供 `CodexAgent`/`CodexSession`（RPC 会话管理：单次调用与多轮会话的异步封装），`consumer.py` 提供 `CodexConversationHub`（事件流消费归一化：并发对话会话中心）。本包零 Django 依赖、零业务耦合，只依赖 stdlib + `openai_codex`（+ 可选 pydantic）；依赖方向单向 `apps.* → codex/ → openai_codex`，永不反向 import 业务层（见 `codex/__init__.py` 的分层约定）。
 
-注册表路径：`registry.py` 的 `create_default_registry()` 注册 `"codex"` 规格，`build()` 时惰性 import `backends.codex.build_codex_agent(config=..., logger=...)`，避免装 codex 时被 dsh 依赖拖累（无 SDK 环境下注册表 / 能力查询 / `resolve_backend` 均可用，见 [test_lazy_import.py](../../tests/test_lazy_import.py)）。能力声明（`HarnessCapabilities`）同时声明 `resume=True, resume_scope="thread", resume_requires=("session_id", "model")`——model 必须进恢复指纹，因为 resume 不透传 model（沿用旧线程设置），不比对会让「换模型」静默沿用旧模型。
+注册表路径：`registry.py` 的 `create_default_registry()` 注册 `"codex"` 规格，`build()` 时惰性 import `backends.codex.build_codex_agent(config=..., logger=...)`，避免装 codex 时被 dsh 依赖拖累（无 SDK 环境下注册表 / 能力查询 / `resolve_backend` 均可用，见 `tests/test_lazy_import.py`）。能力声明（`HarnessCapabilities`）同时声明 `resume=True, resume_scope="thread", resume_requires=("session_id", "model")`——model 必须进恢复指纹，因为 resume 不透传 model（沿用旧线程设置），不比对会让「换模型」静默沿用旧模型。
 
 ## 默认值与 SDK 版本硬钉
 
@@ -103,17 +107,30 @@ config 顶层键：`provider_id` / `protocol` / `base_url` / `api_key` / `model`
 
 ### API key 与 MCP 凭据（`_env`）
 
-`api_key` 注入子进程环境变量 `CODEX_USER_API_KEY`（固定名，避免撞车），配合 `model_providers.<id>.env_key` 指向它——codex 官方「自定义 provider 用环境变量存 key」的标准做法。该赋值放最后，不允许 MCP 同名变量覆盖模型 key。内置 MCP 的 `env_vars`/`bearer_token_env_var` 只声明**变量名**，真实值经 `config["mcp_env"]` 在启动那一刻注入，不落盘、不进 job 包、不进日志。没有任何值时 `env` 返回 `None`，走系统默认。
+`api_key` 注入子进程环境变量 `CODEX_USER_API_KEY`（固定名，避免撞车），配合 `model_providers.<id>.env_key` 指向它——codex 官方「自定义 provider 用环境变量存 key」的标准做法。该赋值放最后，不允许 MCP 同名变量覆盖模型 key。内置 MCP 的 `env_vars`/`bearer_token_env_var`/`env_http_headers` 只声明**变量名**，真实值经 `config["mcp_env"]` 在启动那一刻注入，不落盘、不进 job 包、不进日志。没有任何值时 `env` 返回 `None`，走系统默认。
 
 ### MCP overrides（`mcp.py`）
 
 `mcp.py` 是纯翻译层（主机 worker 与容器 executor_server 共用同一份实现，避免键名漂移）。管控**只在调用方显式带上 `mcp_servers` 键时启用**——不传时行为逐字不变（零回归）。关键实测约束（openai-codex 0.147 + `mcp get --json` 验证）：
 
-- **凭据边界**：内置 MCP 的 `env_vars`（stdio）/ `bearer_token_env_var`（http，只取第一个变量名并告警）都只声明**环境变量名**，绝不接收值本身；真实值经 `config["mcp_env"]` 由 `_env()` 在启动 agent 那一刻注入子进程环境变量——不落配置文件、不进 job 包、不进日志。`mcp_audit()` 同样只含标识与传输方式，绝不带 command / url / env_ref。
+- **凭据边界**：内置 MCP 的 `env_vars`（stdio）/ `bearer_token_env_var` / `env_http_headers`（http，旧式 `env_ref` 只取第一个变量名并告警）都只声明**环境变量名**，绝不接收值本身；真实值经 `config["mcp_env"]` 由 `_env()` 在启动 agent 那一刻注入子进程环境变量——不落配置文件、不进 job 包、不进日志。`mcp_audit()` 同样只含标识与传输方式，绝不带 command / url / env_ref。
 - `-c mcp_servers.<id>.command/args/env_vars` → stdio transport；`.url` → `streamable_http`（`transport="http"` 且缺 url 的条目跳过并告警）；`enabled=false` 正常生效。值用 `json.dumps`（`toml_value`）生成 TOML 字面量。清单里完整性不足的条目（标识非法/重复、缺启动命令）一律跳过并告警——宁可少挂一个，也不要让 codex 因「只有 enabled=true、没有 transport」的配置直接起不来。
 - ⚠️ `-c mcp_servers={}` **不能清空宿主继承表**（配置是 merge 语义）。而 codex 会隐式继承 `~/.codex/config.toml` 里的 MCP，所以「只让内置清单生效」只能靠 `inherited_mcp_names()` 枚举宿主项、逐个 `enabled=false`（`mcp_disable_inherited` 键控制），同名项以内置配置为准不禁用。宿主配置读不到/解析失败一律返回空集合——容器镜像里没有这份文件，不该因可选文件让任务失败。
 - 旧式 SSE 端点（transport=`"sse"`）在 codex 基座**不可用**，翻译时跳过并告警——静默把 `/sse` 当 `/mcp` 连会 405 且极难排查；这类端点由 dsh 基座承接。
 - 注入层的标识校验只要求点路径安全（ASCII 字母数字 `-_`，长度 1~64），刻意不套业务表单的严格正则——宿主继承来的 MCP 可能是单字符或含大写，套表单正则会让它们漏掉 `enabled=false`，隔离出现缺口。
+
+#### 凭据承载 auth 字典（v1.3.0）
+
+每个服务项可携带可选的 `auth` 字典（`{"location", "name", "prefix", "env_var", "value_env"}`，经 `_normalize_auth` 校验规范化；location 只认 `header` / `query` / `env`）。**不传 `auth` 时保持旧行为**（http 只认 `env_ref` → `Authorization: Bearer`），零回归。codex 方向的翻译规则：
+
+- **header 承载的默认分支**：`Authorization` + 前缀 `"Bearer "` 且带 `env_var` 时，输出 `bearer_token_env_var=<env_var>`（裸 token 变量名，codex 会自己补 `"Bearer "` 前缀）——与旧版 `env_ref` 通道逐字一致。
+- **header 承载的自定义分支**：其它头名（如 `X-Api-Key`）或非默认前缀时，输出 `env_http_headers={"<头名>" = "<value_env>"}`——环境变量指向**完整头值**（含前缀），不是裸 token。
+- **query 承载**：codex 配置没有 URL query 凭据机制，整个服务**跳过并告警**（`placement_supported("codex", "query")` 为 False）；这类端点由 dsh 基座承接。
+- **承载与端点类型不匹配一律跳过并告警**：HTTP 端点配 `env` 承载、stdio 端点配 header/query 承载都不翻译。
+- **stdio 的 env 承载**：输出 `env_vars` 引用 auth 的 `value_env`（`location=env` 时 `_normalize_auth` 在 `value_env` 缺省后回填为 `name`，所以裸变量名直接进 `env_vars`），真实值同样只经 `mcp_env` 启动期注入。
+- **显式 `auth` 不合法**（`_normalize_auth` 返回 None，如头名/变量名不合正则、prefix 超 16 字符或含换行、header 缺 `value_env`）→ 整个服务跳过并告警，**绝不静默降级成无鉴权挂载**。header 承载缺 `value_env` 时同样拼不出合法配置（`_normalize_auth` 直接判非法）。
+
+凭据承载分支的实测口径见 `CHANGELOG` 1.3.0（codex 0.172 接受 `env_http_headers`），回归守护在 `tests/test_mcp_carrier.py`。
 
 ### 沙盒与 effort
 
@@ -206,6 +223,8 @@ sequenceDiagram
 ## 关联页面
 
 - [架构总览](../architecture/overview.md)：分层结构与惰性 SDK 加载规则（codex 适配层与引擎包在其中的位置）
+<!-- openwiki: broken internal link [../concepts/configuration.md] file "../concepts/configuration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [Configuration](../concepts/configuration.md)：接入点配置 dict 的字段来源与约定键（MCP 三键、extra、user_input_handler）
+<!-- openwiki: broken internal link [../concepts/event-protocol.md] file "../concepts/event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [统一事件协议 v1](../concepts/event-protocol.md)：`stream_events()` 归一目标 `AgentEvent` 的协议口径
 - [dsh 基座](dsh-backend.md)：另一基座的对照实现（MCP 的 sse 端点由 dsh 承接）

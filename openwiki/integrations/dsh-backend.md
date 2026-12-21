@@ -6,6 +6,20 @@ tags: [dsh, integration, backend-adapter, runtime-pool, timeout, skills, provide
 verified:
   - by: openwiki/0.10.0
     at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
+    resource: repo://CHANGELOG.md
+  - id: openwiki-source-05ccef8d4cf1698187f20464
+    resource: repo://pyproject.toml
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-d79fb00a32f972119eb9814f
+    resource: repo://src/agent_harness/mcp.py
+  - id: openwiki-source-e9dd9dbbfe900147a9176dea
+    resource: repo://src/agent_harness/registry.py
+  - id: openwiki-source-277d08e594ed162fa4069881
+    resource: repo://tests/test_mcp_carrier.py
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 集成：dsh 基座（同步 SDK 异步桥接与运行时池）
@@ -286,6 +300,7 @@ dsh 的会话状态全部在 `DSH_HOME` 下（session 元数据 + profiles + pat
   home 缺失且带 payload 时走 `import_session` 再恢复，import 失败降级新建会话。
   恢复能否快路径命中还受 `resume_requires` 指纹约束（session_id / cwd / model /
   skills / sandbox 五元组一致，声明在 `registry.py`），编排见
+<!-- openwiki: broken internal link [../concepts/context-handoff.md] file "../concepts/context-handoff.md" does not exist. Fix the href or restore the target, then delete this comment. -->
   [上下文交接](../concepts/context-handoff.md) 的 resume 判定链一节。
 
 ## usage 的上下文窗口补齐（model_context_window）
@@ -322,6 +337,7 @@ dsh 从环境变量 `DSH_PERMISSION_MODE` 读沙盒档位，平台默认
 `stream()` 的数据源是 `Session.run(on_notification=...)`——运行时每产生一条会话事件
 同步回调一次（`RunResult.events` 要等整轮跑完才有，不能用作实时输出）。本页只记
 桥接入口与两条硬约束；事件对账、重试修正、分段/合并语义等内部细节全部拆在
+<!-- openwiki: broken internal link [../workflows/dsh-stream-bridging.md] file "../workflows/dsh-stream-bridging.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [dsh 流式桥接](../workflows/dsh-stream-bridging.md) 页（对应模块
 `dsh_stream_bridge.py` / `dsh_stream_state.py` / `resources/dsh_stream_bridge.js`）：
 
@@ -409,6 +425,27 @@ bug**。对应的运行时行为：`DshSession.cancel()` 降级为关闭运行�
   新 id），顺序不影响结果；insert 层放最后便于排查 dump-config。MCP 清单
   是 **runtime 实例级**配置（每任务新建实例），不进槽位 key——与技能根（会话级、
   每步可变）不同。
+  - **凭据承载 `auth` 字典（1.3.0）**：每个服务项可带可选
+    `auth={location,name,prefix,env_var,value_env}`，经 `_normalize_auth` 归一
+    （location 只认 header/query/env，各字段按正则校验）；**不传 `auth` 时与旧版
+    逐字一致**（http/sse 只认 `env_ref` → 派生 `DSH_MCP_AUTH_*` 变量的
+    `Authorization: Bearer` 通道）。dsh 三种承载位置全部支持
+    （`placement_supported("dsh", …)` 皆 True）：
+    - `header`：patch 写 `headers.<name>: !!js process.env.<value_env>`——变量
+      指向**完整头值**（含前缀），真实值经 `mcp_env` 启动期注入；
+    - `query`：patch 用 `!!js` 表达式在**运行时**拼 URL 查询参数
+      `url + sep + name= + encodeURIComponent(process.env.<value_env>)`
+      （`sep` 按 URL 是否已含 `?` 选 `&`/`?`），token 不进 patch 文件；
+    - `env`（stdio 端点）：`env` 数组按变量名逐条引用
+      `VAR: !!js process.env.VAR`，`value_env` 缺省回填为 `name`，与 `env_ref`
+      合并不重复。
+    - **不匹配与非法一律跳过并告警**：远端（http/sse）端点配 `env` 承载、
+      stdio 端点配 header/query 承载、显式 `auth` 不合校验（如 header 缺
+      `value_env`、头名/变量名不合正则、prefix 超 16 字符或含换行）时，
+      `render_dsh_mcp_patch` 跳过该服务并记 warning，**绝不静默降级为无鉴权
+      挂载**。口径与 codex 侧及 [技能收敛与 MCP 清单注入](skills-and-mcp.md)
+      页一致；实测与回归守护见 `CHANGELOG` 1.3.0 与
+      `tests/test_mcp_carrier.py`。
 - `_route_patch_path` 里「路由未填接入地址」的告警按 provider 名去重，每个 provider
   只提醒一次（子进程按槽位拉起，不节流会刷屏）。
 
@@ -443,7 +480,10 @@ dsh 支持运行时向用户提问：`DeepSeekHarnessConfig` 提供 `on_user_que
 ## 相关页面
 
 - [架构总览](../architecture/overview.md)：分层结构、惰性 SDK 加载规则与 `HarnessCapabilities` 能力模型地图。
+<!-- openwiki: broken internal link [../concepts/context-handoff.md] file "../concepts/context-handoff.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [上下文交接](../concepts/context-handoff.md)：SessionManager 的 resume 判定链与 home 丢失后的交接材料。
+<!-- openwiki: broken internal link [../concepts/event-protocol.md] file "../concepts/event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [统一事件协议](../concepts/event-protocol.md)：`stream_events()` 归一到的 AgentEvent v1 协议。
+<!-- openwiki: broken internal link [../workflows/dsh-stream-bridging.md] file "../workflows/dsh-stream-bridging.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [dsh 流式桥接](../workflows/dsh-stream-bridging.md)：启动期桥接插件、事件对账/重试修正与合并窗口的完整实现细节。
 - [集成：codex 基座](codex-backend.md)：会话期技能热改、逐轮技能收敛、结构化输出等 dsh 缺失能力的对照面。

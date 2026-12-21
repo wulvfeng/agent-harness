@@ -5,12 +5,14 @@ description: tests/ 套件的任务地图——权威跑法（python -m unittest
 tags: [testing, unittest, backend-contract, public-api, fault-matrix, test-suite, agent-harness]
 verified:
   - by: openwiki/0.10.0
-    at: 2026-12-19T11:17:43.976Z
+    at: 2026-12-16T16:17:32.625Z
 sources:
   - id: openwiki-source-ca6cb4b1a14fd7969dfae3ec
     resource: repo://CHANGELOG.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
+  - id: openwiki-source-d79fb00a32f972119eb9814f
+    resource: repo://src/agent_harness/mcp.py
   - id: openwiki-source-578cccd7b0c7b66dd1c2a3c3
     resource: repo://src/agent_harness/testing.py
   - id: openwiki-source-6e74af83798eaa995f0676d2
@@ -27,6 +29,8 @@ sources:
     resource: repo://tests/test_fault_matrix.py
   - id: openwiki-source-f65ca95c20c9a2ee4b472617
     resource: repo://tests/test_lazy_import.py
+  - id: openwiki-source-277d08e594ed162fa4069881
+    resource: repo://tests/test_mcp_carrier.py
   - id: openwiki-source-04bd42d13652df0726ce38dc
     resource: repo://tests/test_pool.py
   - id: openwiki-source-e57c0cc30106f6c130e549d1
@@ -37,7 +41,7 @@ sources:
     resource: repo://tests/test_text_accumulator.py
   - id: openwiki-source-604258050ac626a2f402fe05
     resource: repo://tests/test_user_input.py
-generated: { by: "openwiki/0.10.0", at: "2026-12-19T11:17:43.976Z" }
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 测试体系：套件布局、故障矩阵、API 守卫与契约自验
@@ -79,12 +83,13 @@ import 到的 `agent_harness` 必须位于本仓库 `src/agent_harness` 下，�
 验证：import 本包不得拉入 `openai_codex` / `deepseek_harness` / `django`，且注册表、
 能力查询、`resolve_backend` 在无 SDK 环境下必须可用。
 
-**全量规模以 CHANGELOG 最新条目为准**（不写死在本文档里）：例如 1.2.3 条目记录
-「全量 410 tests OK」，1.2.2 记录「406 tests OK」。新增用例后应同步核对最新条目的数字。
+**全量规模以 CHANGELOG 最新条目为准**（不写死在本文档里）：当前最新为 1.3.0 条目
+（其未记录全量测试数，以实际运行 `discover` 为准）；1.2.3 记录「全量 410 tests OK」、
+1.2.2 记录「406 tests OK」仅作历史参考。新增用例后应同步核对最新条目的数字。
 
 ## 套件地图：改动子系统 → 跑哪些测试
 
-`tests/` 下共 27 个测试文件。按「你改了什么」路由：
+`tests/` 下共 28 个测试文件（另有 `fixtures/` 夹具目录）。按「你改了什么」路由：
 
 | 改动的子系统 | 先跑 | 关键夹具 / 文件 |
 |---|---|---|
@@ -95,6 +100,7 @@ import 到的 `agent_harness` 必须位于本仓库 `src/agent_harness` 下，�
 | 池（容量、LRU、`config_fp` 重建、崩溃判 stale） | `test_pool.py` | `FakeManager` |
 | 用户输入桥（提问 / 权限申请）与孤儿泵 | `test_user_input.py` | `UserInputBridge` / `UserInputRouter` |
 | dsh 流式桥接对账（增量 / 重试 / 最终对账） | `test_dsh_stream_bridge.py` | `DshStreamReconciler`、`install_stream_bridge` |
+| MCP 清单翻译与凭据承载（auth header/query/env、placement_supported） | `test_mcp_carrier.py` | — |
 | 正文分段累计（`TextAccumulator`） | `test_text_accumulator.py` | — |
 | 公共 API 兼容承诺 | `test_public_api.py` | README 稳定性表的可执行化 |
 | 惰性 import / 零依赖 / 包身份 | `test_lazy_import.py` | 子进程隔离 |
@@ -131,6 +137,7 @@ ThreadItem 与 dsh 的 dict 块）：
   终态 = 中断失败（补发 `turn.failed` 并抛 `HarnessIncompleteTurnError`）；
   `strict=False` 保留旧的可观测行为。
 
+<!-- openwiki: broken internal link [../concepts/event-protocol.md] file "../concepts/event-protocol.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 协议本身的口径见[统一事件协议](../concepts/event-protocol.md)。
 
 ## 轮次编排与终态（test_conversation.py / test_fault_matrix.py）
@@ -142,7 +149,9 @@ ThreadItem 与 dsh 的 dict 块）：
 且断言 `session.checkpointed` 在 `turn.completed` 之前（done 顺序硬约束）。
 文件末尾另有 `TaskContextTests` 覆盖 `render()` / `to_dict()` 往返、`merge` 非空优先、
 规范化去重与异常输入不抛。编排全貌见
+<!-- openwiki: broken internal link [../workflows/conversation-turn.md] file "../workflows/conversation-turn.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [ConversationRunner 轮次编排](../workflows/conversation-turn.md)与
+<!-- openwiki: broken internal link [../architecture/conversation-orchestration.md] file "../architecture/conversation-orchestration.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [会话编排层](../architecture/conversation-orchestration.md)。
 
 [`tests/test_fault_matrix.py`](../../tests/test_fault_matrix.py) 是**自动化故障矩阵**，
@@ -216,6 +225,28 @@ dsh 实时文本增量桥接的 P1/P2/P3 回归：
   harness config。
 - **事件映射**（`EventProtocolTests`）：`_events_for_chunk` 对 `delta` /
   `text_replace`（含 `reason` 透传）的映射，`merge_delta_chunks` 尊重 step 边界。
+
+## MCP 清单翻译与凭据承载（test_mcp_carrier.py）
+
+[`tests/test_mcp_carrier.py`](../../tests/test_mcp_carrier.py)（v1.3.0 新增，11 条
+单测）直接测 `src/agent_harness/mcp.py` 的 MCP 清单翻译与凭据承载扩展：
+
+- **`placement_supported` 矩阵**：codex 支持 header / env、不支持 query；dsh 三者皆
+  支持，未知承载位置返回 False。
+- **旧行为逐字不变**：不传 `auth` 时，codex 仍输出 `bearer_token_env_var`、dsh 仍
+  输出 `Authorization: !!js process.env.DSH_MCP_AUTH_<NAME>`。
+- **codex header 分流**：默认 `Authorization` + `Bearer ` 前缀走
+  `bearer_token_env_var`；其他头名 / 空前缀走 `env_http_headers`（不再出现
+  `bearer_token_env_var`）。codex 无 query 机制，`location="query"` 时整个服务被跳过
+  （返回空）。
+- **dsh query**：用 `!!js` 表达式在运行时拼 `?<name>=<encodeURIComponent(token)>`，
+  **token 不进 patch 文件**。
+- **stdio env**：codex 写 `env_vars`、dsh 写 `env` 段，按配置的变量名引用。
+- **fail-closed**：显式 `auth` 不完整 / 不合法（如缺 `value_env`）、或承载位置与端点
+  类型不匹配（远端配 env、stdio 配 header）时**跳过该服务**（codex 返回空元组、
+  dsh 返回空串），绝不静默降级成无鉴权挂载。
+
+承载语义的完整口径见[技能与 MCP](../integrations/skills-and-mcp.md)。
 
 ## 正文分段累计（test_text_accumulator.py）
 

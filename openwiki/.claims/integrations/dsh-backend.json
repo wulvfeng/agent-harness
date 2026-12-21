@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:b3c5d8add575f24457a112244d90aa5665d536bd327e7124c401e7a2e484620f",
+  "pageVersion": "sha256:6457d780d8f7000fb909e9c83cf09d588f752a7f9b99041ec459afc377a85785",
   "claims": [
     {
       "id": "claim_4ca5aa40e17441459c3f976b4477d153",
@@ -79,7 +79,7 @@
       "statement": "官方依赖来源是 deepseek-harness-sdk + deepseek-harness-runtime-bin（dsh extra 逐字硬钉同版本 0.3.0rc2，1.1.8 由 0.2.2rc2 升上来）；on_user_question / approval_requests 自 0.2.2rc2 起提供、0.3.0rc2 保留（pyproject dsh extra 注释口径），0.3.0rc2 另新增 ResumeSessionOptions(permission_mode) 与 time_zone（当前代码未引用；恢复会话省略 permission_mode 则保留历史会话权限）。PyPI 上的 deepseek-harness 是第三方同名个人包，会顶替 deepseek_harness 模块名（依赖混淆风险），_validate_environment 的报错文案专门点名它。本模块刻意不复用仓库根目录的 dsh_sdk_runner.py（属于另一个项目，其配置回退链最后一步会静默 ImportError 并回落到写死的默认 API Key，且针对含 stream() 的旧版 SDK），改为直接读 Django settings / 环境变量。",
       "evidence": [
         {
-          "resource": "repo://CHANGELOG.md#L118-L120",
+          "resource": "repo://CHANGELOG.md#L130-L132",
           "version": "repo-lines-v1:sha256:c19651f4b5dce07dee4f3c684e2b881df73f1f2a7eb2fac049cdf31b8950d192:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmE4MDg0ZTQxZWM3NWE1NGRiNDU5NzJlYzIyZmNlOGIxNWI2ZjkyNDNhYzFiZDUxMzZkNmUzN2I5YTgxZmI5YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjA2YTBhYmQ1YWNjY2RlOTE4YzIyMjA0OTRjNjZhNTFlYWUzZGEzMzA2MTFkNzJlYmRiZWQ4MDcwN2Q0MjIwMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTBiZjdmNWU5NjZkYmY4Y2U5ZTEzNTI0MWQ3NjFjMGJjN2Y4MWVkMzk2NGIxZWI2OGYzY2U3MTljNzhkMGI0MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWVmYzA5MzZlYTI3NjBhM2M1ZDgxZGY5ZmUzZTMxMjhmYTc3YWJlZmI2NDRhZTNjZmEwMzExMTQ5M2JhZDM2ZSJ9"
         },
         {
@@ -107,6 +107,42 @@
         {
           "resource": "repo://src/agent_harness/registry.py#L139-L169",
           "version": "repo-lines-v1:sha256:29be75a7eed9404de3b693c81db5a4823933ab6b1f2d6dd657a35a41f1274cc3:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg4MzEyMzNkMjhkOTUzNWQ3YjM3NjFkMjFhM2U5YWU0M2Q4MTYwZmQ1MTAzNWExNTM3ZDAxODJlODY4OGY4OWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRkNTlmYmYzZDE2MjE3N2QwZWVhYTY5ZTcxMjMxNDRhN2RjMWZjMjUwYTg2MDExZjMzMjZiMWViOWRhMjgxYjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkxNzAyNjk0YTI1Yjg3N2E5ZmFmYjgyZjcwMjYxYWJlNGNiMWNlZGJjY2VlNjAxMjI1NDY3MGFiZjI0MjcxOTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d935e9d9de6345fd9038950a7dfc6a25",
+      "statement": "dsh 基座内置 MCP 支持 1.3.0 可选 auth 凭据承载字典 {location,name,prefix,env_var,value_env}（经 _normalize_auth 归一，location 只认 header/query/env），dsh 三种承载位置全部支持（placement_supported 皆 True）：header 承载下 patch 写 `headers.<name>: !!js process.env.<value_env>`（变量指向含前缀的完整头值）；query 承载下用 `!!js` 表达式在运行时拼 URL 查询参数（`url + sep + name= + encodeURIComponent(process.env.<value_env>)`，sep 按 URL 是否已含 ? 选 &/?），token 不进 patch 文件；stdio 端点 env 承载下 env 数组按变量名逐条引用 `VAR: !!js process.env.VAR`（value_env 缺省回填为 name，与 env_ref 合并不重复）。不传 auth 时与旧行为逐字一致（http/sse 只认 env_ref → 派生 DSH_MCP_AUTH_* 变量的 Authorization: Bearer 通道）。",
+      "evidence": [
+        {
+          "resource": "repo://CHANGELOG.md#L3-L16",
+          "version": "repo-lines-v1:sha256:58bad9fd4cf1c1d024133cfca10dbc775f05d300b06b918a25e5ed20796e6781:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyNDhjYmEwYmFmMTA4MjRiYWY1NDc0ZDViNzVhYWMzNmZlN2U4Yzk1ZGZlZDRlMzI5MGEyMmU1ZTVmNDJjNDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjoyLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJkNjhjNWI4OGFjNDg3MmM2MDNkNjZlNjUxMzcwNzRjZmJmMTg4MjdkZmU3NTYyNTA5NDJmOGEyMTM2OTQwNzEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFkMTY0ZmUyODQzM2Q1NmY1OGY2NTJiMDExZTJmZjkzZWI4MWI1MWUyN2MyNjRiMTE2MjA2ZDE5MDkwNjU1MmQifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/mcp.py#L340-L458",
+          "version": "repo-lines-v1:sha256:a5bb0b7015e6ede4173d68b9f14c80bf5d6c3a7d9d503b5bbe99b42e6b084e1f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiMGYyODU0YjViNjU3YzZkNTZkNTU4N2NkOWRlODMxZGY2MTA5YWJlYmY3M2YzMjhkOTNhODFmODA1OGNkYzNkIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJjYjIxYzY3YWFhYTFkZTQ2NzhjN2Y2YTU1M2U4NmM1YmFkNmU2OTQzZDU4MDU1YTM1Yzg2ODYxNzVkZGJjYWY4IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJjYzZmOGUxOGJlMzYyNDQ1YjQ5MjMxNWQwYzY2ODUyOTU0OGE5ZTlkZWVlZWI2M2MwOGIzYTk2NWIyMTJlMDc5IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        },
+        {
+          "resource": "repo://src/agent_harness/mcp.py#L96-L168",
+          "version": "repo-lines-v1:sha256:fcf6534ada5ded43103ed70e0cbddd736290c3ec92b340b80d1766ec4976a114:eyJzZWxlY3RlZExpbmVDb3VudCI6NzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmM2Y2OTJlMGZkNDU2MjUwZWYzMWU5MTEwYzM2NjM5M2RhMDhlYzIyMDkwZDMwNzUxODNiNDZhYWZiZmI1MjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVmODE4NmJiYTc0Zjc2NjYzNjgxNDlmNGVlNzNiMTJiY2QxM2ZiNGZkNGM5MTQ3ZmNhYjM4NTE3Y2E2NTc3ODkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQyNjEwMzg3ZTE4Njg5N2EyZmY5MDNmYWQ0ZjA0MDA3YjlhNDMwOGE0OWI3OTZjNGVmYzc1OGYwNmRkZjU3MjkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_1d8867ac990247e8ba7e46015a52f957",
+      "statement": "dsh 内置 MCP 凭据承载位置与端点类型不匹配或 auth 不合法时（远端 http/sse 端点配 env 承载、stdio 端点配 header/query 承载、显式 auth 不合校验如 header 缺 value_env、头名/变量名不合正则、prefix 超 16 字符或含换行），render_dsh_mcp_patch 跳过该服务并记 warning，绝不静默降级为无鉴权挂载；回归守护在 tests/test_mcp_carrier.py（test_invalid_auth_is_skipped_not_downgraded 等），与 codex 侧及 skills-and-mcp 页口径一致。",
+      "evidence": [
+        {
+          "resource": "repo://src/agent_harness/mcp.py#L365-L400",
+          "version": "repo-lines-v1:sha256:ab24053764483822668c9e914fd791b3ffbdcdc62924c6345d72cbe9de3e0dd6:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5Y2EzMDBlMTNkNzY2ZTViMjk0MzQ5YmJhN2RjNzJkOTA3NTE5MTYyYWMzMzZhNGM4ZmI5OTYzZjg5MzE3YjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE0ZmMwM2RmODViMTU3MjdkODRkZDRiYWY2OTViYzYxNjllODE5MTQ3Y2Y5NDc3YzRiNGFlNjM2YjZmZmY3YjIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFhZTMyOWU5M2NlZmEwMzQ2NDY2NjJiNmYwZDhlMTg2M2MyOGFkMDE0YjRhODNlOTZjNjU5MmNlOGMyYmU0ZWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZhYzNhNWEwNWQxMTE4NzcxNjAyM2Q2NjRiMDk0ZDFjNDE3NWY1MDgxY2I4MWNhODA4MGYyNDg2ODdmYTQ2MDEifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/mcp.py#L402-L445",
+          "version": "repo-lines-v1:sha256:d29a547af7c3fd6de4de0aa7600219c4808ceba7838fd5a376893cd08c3e889f:eyJzZWxlY3RlZExpbmVDb3VudCI6NDQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU2ZDQxNDMzYTQxYzJlNDIyNjljNDQwYmRlZGVkNjg1NTY5MTVmMDUyY2NjYjY2NzAyMDkwZGM4N2Y4MThhNDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU3ZjIzNDI0N2I3OThhOTE3ZjI4MmM5YWU4NjU2MWYxMTAwYmJhYWNhYWQ5MzdjOWYyY2VmOGUwNzdlYzA3NzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNiYzE0MzFkYzgyMzAyYTA4ZDNmM2E4NWIyYzkxZDJhMGExYTdkNGFmNzMxM2QyMzFiOTFmODUxMGU5MDQ2OTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM5ZGU5MTYyNzg5OGI1NGZiZGFmNDQxYjkxZjY0NzZjMDE0ZTdmNDY2ZWIwZDZjMWM0ODdjZjc2ZDc1MWVhNWMifQ"
+        },
+        {
+          "resource": "repo://tests/test_mcp_carrier.py#L158-L197",
+          "version": "repo-lines-v1:sha256:ac10d7cf7114c1b09123c5305f0e13f7aeaad30e4746611671f8ec47a65b31b4:eyJzZWxlY3RlZExpbmVDb3VudCI6NDAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg3YzZiODVjOGFkMzVhMTg4ODkxMzJiOTk5MDIwNDYxMjFhMWU5OGQ2ZGZmZGNkYzMyN2Y1Mzg4NjI2M2UyYmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI0ZjNiOTllYWNkNDdkNThkNjFlZThlN2M2ZGY2OGU0YzI3YTBhOGJjZTgzZDViNTc4YjhlZjc2MjMyYzI5MTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImExOGUzZjNlMjNmNDk0OGY1OTY0MDkwMjcxNTZkMzJiYjRmODQyNjhkNGM2OTU2ZTliNDRiMThmOTI3NzIxYjAifQ"
         }
       ]
     }

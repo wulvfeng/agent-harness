@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:bd01abf622cc404ebf3a4d0d54ad11705b393daf8ad032623556ce7811f6fdc1",
+  "pageVersion": "sha256:5eff2f91971fb37d5ebb7ecb09b2814e38630f3f9b5ee0c226bc5655a34c1b63",
   "claims": [
     {
       "id": "claim_0153808f00f3490ba263fc617e5bd39d",
@@ -36,15 +36,19 @@
     },
     {
       "id": "claim_e12581e208554770bc3e881874164591",
-      "statement": "全量测试规模以 CHANGELOG 最新条目为准，不写死在文档里：1.2.3 条目记录全量 410 tests OK，1.2.2 记录 406 tests OK。",
+      "statement": "全量测试规模以 CHANGELOG 最新条目为准，不写死在文档里：当前最新为 1.3.0 条目（其未记录全量测试数，以实际运行 unittest discover 为准）；1.2.3 记录全量 410 tests OK、1.2.2 记录 406 tests OK，二者仅作历史参考，不得把 410 当作当前值。",
       "evidence": [
         {
-          "resource": "repo://CHANGELOG.md#L10-L10",
+          "resource": "repo://CHANGELOG.md#L22-L22",
           "version": "repo-lines-v1:sha256:3ccf51b1c17d3f011d4f288fdb07b96c5516647d72138ee4391bfb77e8908327:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiM2NjZjUxYjFjMTdkM2YwMTFkNGYyODhmZGIwN2I5NmM1NTE2NjQ3ZDcyMTM4ZWU0MzkxYmZiNzdlODkwODMyNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2NjZjUxYjFjMTdkM2YwMTFkNGYyODhmZGIwN2I5NmM1NTE2NjQ3ZDcyMTM4ZWU0MzkxYmZiNzdlODkwODMyNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzkzZmVjNGEzYzM0MmY3NDk2ODc1YWEwOTI5ZDg4MzY4NjBiZTc5MWVkZDRlNzk3NTMzMjczODQ1ZDA0ZTM2MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmQwZmU3N2FiMjEyMGU4YjUwZDhkOThkM2Y2NGEyNGFlNWE1YjI1MmFkYzVhYmJkNWE4MjczOGIwZmY0YmE4ZCJ9"
         },
         {
-          "resource": "repo://CHANGELOG.md#L28-L28",
-          "version": "repo-lines-v1:sha256:cee798f25ae07139e245994528e297e9765d014f22b650ec3ad57ce8c0f8b1c7:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2VlNzk4ZjI1YWUwNzEzOWUyNDU5OTQ1MjhlMjk3ZTk3NjVkMDE0ZjIyYjY1MGVjM2FkNTdjZThjMGY4YjFjNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiY2VlNzk4ZjI1YWUwNzEzOWUyNDU5OTQ1MjhlMjk3ZTk3NjVkMDE0ZjIyYjY1MGVjM2FkNTdjZThjMGY4YjFjNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTljNzI1MWUyNGY1M2U2ZTNkMDEzN2JjZDFlYzE0N2E0YjY2M2ZiOTZmNDg5MTIwNTQ5Mjk1MTcwMDUxNWYyMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDhkZGNjMGUwNzVhZGI5Zjg3OGUxYzI2YzRmODBkNzQ1N2MxN2VmOTY4MDY2ODgwOGE1ZmNkNGFiMDdlYTI0MyJ9"
+          "resource": "repo://CHANGELOG.md#L3-L13",
+          "version": "repo-lines-v1:sha256:716f30565891ee23d3a9abb5dc1b95a98ccac57e7cb777b2a2103ab3dc7812d4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyNDhjYmEwYmFmMTA4MjRiYWY1NDc0ZDViNzVhYWMzNmZlN2U4Yzk1ZGZlZDRlMzI5MGEyMmU1ZTVmNDJjNDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2NDlhZjEyYWI1NTI5NjZiMjQwYzAxMzc5NjBkNDEzZjgyY2I1MDgxZTUzODMwZDYwNjgzMDY4ZDQ3ODc4MjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjoyLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJkNjhjNWI4OGFjNDg3MmM2MDNkNjZlNjUxMzcwNzRjZmJmMTg4MjdkZmU3NTYyNTA5NDJmOGEyMTM2OTQwNzEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIxNTczOTBkODNhZGJmOGVmYjAyYWYwZTk1ZWU0MjMyZGY1ZmJiNmVhOGVlM2JjMDZjNDEyNzhiMTExOTliZWYifQ"
+        },
+        {
+          "resource": "repo://CHANGELOG.md#L33-L33",
+          "version": "repo-lines-v1:sha256:fb4b7c47633cc0bc02e2cf9ccad490e141706c1446b0f262ebf769577f66fe54:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmI0YjdjNDc2MzNjYzBiYzAyZTJjZjljY2FkNDkwZTE0MTcwNmMxNDQ2YjBmMjYyZWJmNzY5NTc3ZjY2ZmU1NCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZmI0YjdjNDc2MzNjYzBiYzAyZTJjZjljY2FkNDkwZTE0MTcwNmMxNDQ2YjBmMjYyZWJmNzY5NTc3ZjY2ZmU1NCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2Y2Zjg2NThkMzI2MjUwZmYyZTQ4NDJjOTA3YWM4NWQzNTk5YjcxYzk5NmVkYjllYWE3ZGE3NmNiNDU2YjExYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTIxYWY4Y2IzNzAyYzlhNGUzYTRlZDllNGU1NGU3Yzc5NmFjMzE5YTU0MmMxYmEwYmJkMDI2ODRkMzcyNzA5MSJ9"
         }
       ]
     },
@@ -227,7 +231,7 @@
       "statement": "DshStreamReconciler 的反向认领幂等（1.2.3 回归）：无标识完整消息被唯一在流 step 反向认领（step1 delta A → 无标识 message(id=1) A）时同步记录已消费消息的身份与签名；迟到的重复同一条消息按身份 + 签名去重丢弃（duplicate_messages 计数、不再输出 AA），同身份内容变化按原 (turn, step) 发 text_replace 修正，不同身份则作为独立回复追加。",
       "evidence": [
         {
-          "resource": "repo://CHANGELOG.md#L8-L10",
+          "resource": "repo://CHANGELOG.md#L20-L22",
           "version": "repo-lines-v1:sha256:a5c6e8de6240f6c1493ddbc2bc44f40916d6a134c194d674a391fb1b453637b5:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTYwNjIzM2I4ZDEyZDM2MjVlZDFiNTA0OGQ0MGQzMzA2NDA4MjViMjQ3MTY3ZDQ5Yjc1NGJkYmIzMGYwODZiMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2NjZjUxYjFjMTdkM2YwMTFkNGYyODhmZGIwN2I5NmM1NTE2NjQ3ZDcyMTM4ZWU0MzkxYmZiNzdlODkwODMyNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWQxNjRmZTI4NDMzZDU2ZjU4ZjY1MmIwMTFlMmZmOTNlYjgxYjUxZTI3YzI2NGIxMTYyMDZkMTkwOTA2NTUyZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmQwZmU3N2FiMjEyMGU4YjUwZDhkOThkM2Y2NGEyNGFlNWE1YjI1MmFkYzVhYmJkNWE4MjczOGIwZmY0YmE4ZCJ9"
         },
         {
@@ -241,7 +245,7 @@
       "statement": "无标识旧流完整消息的去重判断顺序为身份优先于内容（1.2.3 回归）：双方都有身份且身份不同 → 视为独立回复追加（msg-1 A + msg-2 A 得到 AA），身份相同且内容相同 → 重复丢弃，身份相同但内容不同 → 同段修正（text_replace），缺少身份时才按内容做兼容判断。",
       "evidence": [
         {
-          "resource": "repo://CHANGELOG.md#L8-L8",
+          "resource": "repo://CHANGELOG.md#L20-L20",
           "version": "repo-lines-v1:sha256:e606233b8d12d3625ed1b5048d40d330640825b247167d49b754bdbb30f086b1:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTYwNjIzM2I4ZDEyZDM2MjVlZDFiNTA0OGQ0MGQzMzA2NDA4MjViMjQ3MTY3ZDQ5Yjc1NGJkYmIzMGYwODZiMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTYwNjIzM2I4ZDEyZDM2MjVlZDFiNTA0OGQ0MGQzMzA2NDA4MjViMjQ3MTY3ZDQ5Yjc1NGJkYmIzMGYwODZiMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWQxNjRmZTI4NDMzZDU2ZjU4ZjY1MmIwMTFlMmZmOTNlYjgxYjUxZTI3YzI2NGIxMTYyMDZkMTkwOTA2NTUyZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWEwMWI0NmRkODRmMmY3M2M5MGMxMWM4ZTQyZjY5NWY3MDI0NGE2OWM4ZDhiZWM4NjQ1MmVmODAzNTgwYjYyYiJ9"
         },
         {
@@ -249,10 +253,56 @@
           "version": "repo-lines-v1:sha256:d708c6df7952f16a130349421c484a48702a9d20303fb4cfbaff9a521fa1ecc1:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjQ0NTVhNTJiZWEwMmVmNGVjZDRkMzkxMDJlNDgwMzU4NGFlNjgzMjdiNDkzMjZjNWE2NjM0ZGViZmViNzA1MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzBjM2ExNDcxZjEwNzI3ZDdkYTg2MzcyMDk4YmY2YjgyNTA0ZWRlMzdhYWFlYTA0ZWQ4NWZiMGIwZjlhZTVhNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTdkNDEzZTY3YTQ4YmI5M2RiZDZlNmU2NmY5NTg4Yjc4MDAyYTRhYjE0YzgxZjIyZDBhZDBkMDg5MWE0OGJkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzYyYjM2NWYxMTkyOGVlZTlmMDVjZDRkYzNhOWM1Mzk2ZWE3NDM1OTgxOTMzYzU1ODZlNzBjYzMxYjI5YTU0YyJ9"
         }
       ]
+    },
+    {
+      "id": "claim_0e1292515b1f47c5b198a9f89892d7ad",
+      "statement": "tests/test_mcp_carrier.py（v1.3.0 新增，11 条单测）直接测 agent_harness/mcp.py 的 MCP 清单翻译与凭据承载：placement_supported 矩阵（codex 支持 header/env、不支持 query，dsh 三者皆支持，未知位置 False）；不传 auth 时 codex 输出 bearer_token_env_var、dsh 输出 Authorization: !!js process.env.DSH_MCP_AUTH_<NAME>（旧行为逐字不变）；codex 非默认头走 env_http_headers、query 服务被整体跳过；dsh query 用 !!js 运行时拼 encodeURIComponent(token) 不进 patch 文件；stdio env 按配置变量名引用。",
+      "evidence": [
+        {
+          "resource": "repo://CHANGELOG.md#L5-L13",
+          "version": "repo-lines-v1:sha256:2634bfab1d44a740a4e11e4cf509ebb8605e84ead66b079ca5e0f3ff75d1df1e:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODc0NDdhODQ2YjcwM2NmZjNkYTBkYzFiNzFiYTdjOTJiZTY1YzlhOWUxNzgzMDBkNGZiMGM5ZTZiZWVkMmM3YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTY0OWFmMTJhYjU1Mjk2NmIyNDBjMDEzNzk2MGQ0MTNmODJjYjUwODFlNTM4MzBkNjA2ODMwNjhkNDc4NzgyMCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzFjMzgzMDExNjU1Y2E5MTk2YzU5NzQ1NGIzYzcwMzlmYjRlYjg1NjJiY2M3YjBiZjYxZmQzYTI4OTgxZThmMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjE1NzM5MGQ4M2FkYmY4ZWZiMDJhZjBlOTVlZTQyMzJkZjVmYmI2ZWE4ZWUzYmMwNmM0MTI3OGIxMTE5OWJlZiJ9"
+        },
+        {
+          "resource": "repo://src/agent_harness/mcp.py#L109-L121",
+          "version": "repo-lines-v1:sha256:268ba56635582845370ede8689ca68c2433e7d0728f5e3505ebc375886e9bd11:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMxMzQzYWU1NGVlMDZmYTI4YTQ5M2MyZDg2Y2NhNmFhMjdlODhmYjRhMzE2ZDYwNDI0MWQ0YTY0Y2Y1YzMzZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRkNTdmMjg4ZjJjOWQ2Yjc1OGU2NDE3YTljNzE1YWY0Zjc1YjAzZDExYmU4OTczZGM0NjhiNThkMGZiYTUzMGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJmNmE0MTUzNzJhNTI1MGI2OGJmOTU5NzZmNDc0MmYzY2ZmOWY1OGQzYmRkYjg2M2ZkYTljNGM5YmJhMzAwMTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRlNzU3NWMzYjc3NzZjZjJmOWMyYmZiY2E0NGYyMTQ4MTNhNzgyN2VhYTljMzg0NTRjNzAzYjY4OWE3NDQzODYifQ"
+        },
+        {
+          "resource": "repo://tests/test_mcp_carrier.py#L1-L60",
+          "version": "repo-lines-v1:sha256:d0a490811b55877214e25f85b3c79e2288d4ca6a4486bd4830299c1941cfee9a:eyJzZWxlY3RlZExpbmVDb3VudCI6NjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkMGU2YzYyNzc4ZWQ0ZGIxMGQyOTQ1MGZjNzYwZmZjYzE3NTViODA1M2UzNGM5YTI5ODY5ZDkyM2Q5NDZmYjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNmZWJiYjkyZTMxZGQwZDZkODA5ZTA3YWFkOTRhNzU4ZjZlNWQ0YWUxMTEwOWIwNjQ3ZDZmZGIwMTY0ZjBmZTkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA5YjI1OTY2NzUxN2NhMjA3ZjQ5ZWE4OGFmNTE4NzNhZDU1ZTg0NmE5ZTBiODQ5MmQ5MTk0ZDhkY2RmMDkyMDMifQ"
+        },
+        {
+          "resource": "repo://tests/test_mcp_carrier.py#L60-L155",
+          "version": "repo-lines-v1:sha256:5ac8ad9c643885c8654077b252f817be907af6befe92c504906e7354243cfd7d:eyJzZWxlY3RlZExpbmVDb3VudCI6OTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNmZWJiYjkyZTMxZGQwZDZkODA5ZTA3YWFkOTRhNzU4ZjZlNWQ0YWUxMTEwOWIwNjQ3ZDZmZGIwMTY0ZjBmZTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxY2E3YWJiNzg3Mzc2NTY1ODQxNzRlNjcyMGIwYjk1MGU3NmU0ZDlkNjJlMjdhODJiYWNkY2I4NGViNTZkYTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlkYmM2M2ZiNmNlODIyOWM2MTg1MGQ1MGM0YmFjNmMzYjAxNzc4NDEzYjMxODA0ODAxYWJlM2I4ODg2MzcyNGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRkMDlkYTU5MGMzOGJhNTk1NmY1NWFkMDQ3NDVjYmU0ZDJlMmVlZTZhZTU2MTYwYWJiOTcyYjNlNTg2MmZiYTEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_192e209cbe154e66801985b8ecbd2675",
+      "statement": "MCP 凭据承载是 fail-closed 语义：显式 auth 不完整/不合法（如缺 value_env）或承载位置与端点类型不匹配（远端配 env、stdio 配 header/query）时，mcp_overrides 返回空元组、render_dsh_mcp_patch 返回空串——跳过该服务，绝不静默降级成无鉴权挂载（test_mcp_carrier.py 的 test_invalid_auth_is_skipped_not_downgraded 固化此语义）。",
+      "evidence": [
+        {
+          "resource": "repo://CHANGELOG.md#L10-L11",
+          "version": "repo-lines-v1:sha256:7f663fc04ecc259de6a8720650a776a3c97f73e38ebf8d68e0d20fe63d10fc30:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWI3MzIwZWQ0NTlmNjQ4MDExMzQyZGIxNjliNDdhODM0ZDBmMjZiMWY3ZmQ4OWE4ZGIwNWE1NDUxYjU3MmJjYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOTYzMDUyOTViNWNjM2VlMGY3ZmNkZWZkZjIwN2E5MTNhYTdjNTdmZTYwNDNlOTZjYjBjN2U0YTE4YjM0ZmZkYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTA2Yzg3ZjBjNGM0YjIxZmM0N2Y3ZTMyZTVhZDc3ZTJhYWYxZmM5MmQ4N2FjMWU5Y2M5MzdhNzEyYjcxMGM1NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODdmOTIzMWQyNDE1NGRkNWI3ZDY5YTA0YzE0MmFlZTUxYjdiZGZjMWYzNzExNDNlZmJiOWZiZGU1YmY3YTZkYyJ9"
+        },
+        {
+          "resource": "repo://tests/test_mcp_carrier.py#L155-L195",
+          "version": "repo-lines-v1:sha256:0290281a555ae69414b14643c27953e14b1194e81308900aa7769bb7168d2e35:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxY2E3YWJiNzg3Mzc2NTY1ODQxNzRlNjcyMGIwYjk1MGU3NmU0ZDlkNjJlMjdhODJiYWNkY2I4NGViNTZkYTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2ZWY5YzMzZGQ4MGI2NTBjYTk0NDFiMzQ3ZGVlMzAyNGU0YzMwYTg1YTNjZmZkMzRlNmU4NDM4MGQzNDE5ZjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMxNzU2NjBhMzNhZTg3NGVkMzQyYjhkMjkyMDNmZjE1N2M2NjVkNzIxMmI4M2M1YjI5YjhmOTAzOWU3ZDU0NTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZiMGRkYTRhZjBkY2MxYmExOWIyZDYwZTQ4MWFhZjQzYTM3ODM5Y2YwNzdjYTA2YTViODViMmJhMDU5ZjlkYWIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_de45c03e45ab45fcb5840250db60995d",
+      "statement": "tests/ 下共 28 个测试文件（另有 fixtures/ 夹具目录）；套件地图中「MCP 清单翻译与凭据承载（auth header/query/env、placement_supported）」一行对应 test_mcp_carrier.py。",
+      "evidence": [
+        {
+          "resource": "repo://tests/test_mcp_carrier.py#L1-L13",
+          "version": "repo-lines-v1:sha256:34881e66fdfbfa911ad71885aca1439ff6ca1e9c74667a05fc72a04b3ad82513:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkMGU2YzYyNzc4ZWQ0ZGIxMGQyOTQ1MGZjNzYwZmZjYzE3NTViODA1M2UzNGM5YTI5ODY5ZDkyM2Q5NDZmYjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJhZDM3MGM2ODY0MGZkOTRmMThlN2YzODNiY2U5ZmY4Nzk0NDI0NjZlZjhjMjQxNDRlOTg3ZDUzMzIzNTUxYzkifQ"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.10.0",
-    "at": "2026-12-19T11:17:43.976Z"
+    "at": "2026-12-16T16:17:32.625Z"
   }
 }

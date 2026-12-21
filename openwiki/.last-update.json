@@ -1,7 +1,8 @@
 {
-  "updatedAt": "2026-12-19T11:46:16.081Z",
+  "updatedAt": "2026-12-20T08:15:03.861Z",
   "command": "update",
+  "gitHead": "e3fced8cec000683ded1dd9b1951adab3ace869a",
   "model": "qwen4",
-  "status": "interrupted",
+  "status": "complete",
   "language": "zh"
 }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:447114a1afa81124fa0d0ef359809fb614bbc724ba8308d75cfd245c9f00b394",
+  "pageVersion": "sha256:17d34992b1d0d66a4bf63e291c9ef60f9a12161b6aa92322511516c202655eec",
   "claims": [
     {
       "id": "claim_20b7f5285fe44a00abe89b60ef9d8e44",
@@ -120,19 +120,19 @@
     },
     {
       "id": "claim_fee5a0093eae4321a0a08ba1a5f4af6a",
-      "statement": "仓库当前版本为 1.2.3（pyproject.toml 的 version 字段），CHANGELOG.md 最新条目亦为 1.2.3（2026-12-19，DSH 流式末轮审查收尾：消息身份优先级 + 反向认领幂等，全量 410 tests OK；其前一条 1.2.2 记录全量 406 tests OK）；自 1.0.0 起公共 API 纳入兼容性承诺（同一主版本内不破坏签名与已文档化语义，确需变更时走「新增 + 弃用期」），该承诺范围表自 1.0 起持续有效。",
+      "statement": "仓库当前版本为 1.3.0（pyproject.toml 的 version 字段），CHANGELOG.md 最新条目亦为 1.3.0（2026-12-20，MCP 凭据承载扩展：服务项可选 auth={location,name,prefix,env_var,value_env}，header/query/env 三种承载，codex 不支持 query 会跳过并告警，新增 placement_supported(backend, location)）；1.2.3 是 DSH 流式末轮审查收尾（全量 410 tests OK）。自 1.0.0 起公共 API 纳入兼容性承诺（同一主版本内不破坏签名与已文档化语义，确需变更时走「新增 + 弃用期」），该承诺范围表自 1.0 起持续有效。",
       "evidence": [
         {
-          "resource": "repo://CHANGELOG.md#L1-L21",
-          "version": "repo-lines-v1:sha256:76b6558c38c3b57de4115ca7663bc5fc06e7113830d32e10b4cde3e4fa467a69:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlNzljNGNhZmI1MDRhMjFmODkxM2U0ZTBlNjZmMmZmN2IxMTkyYTEyN2M2ZjU2NGFhYjM3OWM4YjVmYTliZGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZiNGI3YzQ3NjMzY2MwYmMwMmUyY2Y5Y2NhZDQ5MGUxNDE3MDZjMTQ0NmIwZjI2MmViZjc2OTU3N2Y2NmZlNTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjEyMWFmOGNiMzcwMmM5YTRlM2E0ZWQ5ZTRlNTRlN2M3OTZhYzMxOWE1NDJjMWJhMGJiZDAyNjg0ZDM3MjcwOTEifQ"
+          "resource": "repo://CHANGELOG.md#L1-L17",
+          "version": "repo-lines-v1:sha256:091116ecfc37215786ed2460235599752d2efbdae33dcbd1e8424fc7ab60b9ad:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlNzljNGNhZmI1MDRhMjFmODkxM2U0ZTBlNjZmMmZmN2IxMTkyYTEyN2M2ZjU2NGFhYjM3OWM4YjVmYTliZGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkZjY1NTA2MjQ5MDM5OWFiM2QyNmZmYzcyM2ExNzM2NzE5ZmJlMTNmMGUzOWM3NTIxYTM2OTU2YTdiOTYxYTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjViNzVhZWU0ZTY3YzlhZGJhOWQ4NDUxMGRlMWNkNTBmOWEzZmE2YjliYTg3YWJmZGIyMGJjYTVlNDQ1ZjRiODUifQ"
         },
         {
           "resource": "repo://README.md#L441-L447",
           "version": "repo-lines-v1:sha256:6579f686e60d4aa95fd8a50c61333fa59a1f8c9802fc5d650d3611d1553c45cf:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTQyNmY2N2EyY2UwYmUzNmQwMGY1ODk3OTc4MDcwYTEyYjQ5NGQ1ZDc4YzU2MTg3MWVmZTJiOWRmMGMxMGZkNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWNiMDY4MmJjNWVlYzZhZjdkMTMzMGM4ZDJiOWZkM2E0YTUwYTU4OTFiYzVhY2RjMzFmOGRhMDZlMjMwOGRlYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2Y5YmUwYTk1NmVjZDhjOWNkNzViODY0NmNiODhmNTU2ZGUyZWZlNTA5MTU3NWRhMmNkMDI5MmNkMGFhNTZlZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmVhMjBmYjUzYjNhNzRmYzNiZDFhYTJlZGVkMzdjODY0M2UxMzg4OGUzOWM4NWI1NmNhYjRlMTA5ZTUzYzgzOSJ9"
         },
         {
-          "resource": "repo://pyproject.toml#L6-L7",
-          "version": "repo-lines-v1:sha256:ffaeb650e1252897877f3c0424b6f7fb20961605589d9bcdb87c8010ba291c86:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTgxZmM0NmVhZjM5ZWMwMDA0OWViODJiZDYxYzg1ZDFiOWQyZjNhNjZiMzg3NmE3NjRhMGFlZjRiZTM5NTE0YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzAxMmZjZWU5YTA4MGRjMzA2MTdkODQ5YzM2YmExZjliNTkyNzk3YmZiYjI2YjQ0NzlhY2NiYzNmMWZlNmI3OCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzlkNWI1NDhmNDA3MjA5MDc4NjRjYTZkZjNmNmFmMDNjODg3OTdiMmQzOGJkMzA4ZmM2OGNlODEzMDZmNDk3ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWIxYTM4ODMwNmY1YWJhOTBhNTg0MzNkNWY3OWNkNmU1YzAwNGMzY2ZlZjQ1ZWY3YTJkMDVjMjRhNGJkYjY3ZSJ9"
+          "resource": "repo://pyproject.toml#L5-L12",
+          "version": "repo-lines-v1:sha256:0f9d7b8594ea66db7d6b6e04d876150ea6a73075f0d94448550947dea3f26a83:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzAyYTgxYzM4MzZlZGVmMmQwYmExMWQyMzUzZmI2ZGFiYzc3NzE1MGE3Y2E4M2VhMGQ5ZTlhNzAzMTNmZWFiYiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNmUyMWNhZTJmMzA4NGZiYjE1YTZiMjIxZjllN2NlODQ2ZTkzYTE4ZjNlOGJiZDBiMTQ0YTIyMmY0MDJhNjhiNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZjEzN2FhYWFjOGFmNGYwY2JiMDhhNzFmNmU1NGMyOGZiMGE0ODFiN2VhZGVlYTEyMTM0YzQ3Mzg3NTM0ZTdmOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTM4YTg2ZTQwZDZkMTExY2JlMWE3Y2VjZGNiNWY3NjhmZDkyNDllMTIyZDY1NjM1OTFkMjhhMDA5ZTdkODA5NSJ9"
         }
       ]
     },
@@ -185,6 +185,24 @@
         {
           "resource": "repo://src/agent_harness/registry.py#L53-L80",
           "version": "repo-lines-v1:sha256:f85601f198d64b4b7bc2db5884207d7be129bf84b1a00cd0c91a9ec1acc00378:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiYTM3ZjAwNjA3NmQ0MjI4MGFmYWIwNDUyYzI1YjIzM2I1ZDViNzJjYzE1OTQ2ZDdlM2FhZjZjZWNhZDVjYmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ3OTJkMzdkMDNjNDAxOTRjNmI2ODBhNDQ3NWVkYTZjOThkNDY3ODExZWZmYmMyODljNzU1ZjJmODdlZjk1NjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI2MGQ4MjcxY2Y4NDM4YWRjOTUyNjEzNmNiMTAzMzhhZDgxN2IxYjkyNTFkMGFiNWExYzVmZTcxZmZiMzRmNjUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_589967e0fa1a491582b923d34b6417b3",
+      "statement": "Wiki 路由表把「改 MCP 凭据承载」路由到 integrations/skills-and-mcp.md：mcp.py 为 mcp_overrides / render_dsh_mcp_patch 提供可选 auth 字典（location 限 header/query/env，_normalize_auth 校验 name/prefix/env_var/value_env），placement_supported(backend, location) 给出支持矩阵（codex 支持 header/env、不支持 query，DSH 三者皆支持）；显式 auth 不合法或承载位置与端点类型不匹配时跳过该服务并告警，绝不静默降级成无鉴权挂载；不传 auth 时行为与旧版逐字一致。",
+      "evidence": [
+        {
+          "resource": "repo://CHANGELOG.md#L1-L17",
+          "version": "repo-lines-v1:sha256:091116ecfc37215786ed2460235599752d2efbdae33dcbd1e8424fc7ab60b9ad:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlNzljNGNhZmI1MDRhMjFmODkxM2U0ZTBlNjZmMmZmN2IxMTkyYTEyN2M2ZjU2NGFhYjM3OWM4YjVmYTliZGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkZjY1NTA2MjQ5MDM5OWFiM2QyNmZmYzcyM2ExNzM2NzE5ZmJlMTNmMGUzOWM3NTIxYTM2OTU2YTdiOTYxYTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjViNzVhZWU0ZTY3YzlhZGJhOWQ4NDUxMGRlMWNkNTBmOWEzZmE2YjliYTg3YWJmZGIyMGJjYTVlNDQ1ZjRiODUifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/mcp.py#L170-L240",
+          "version": "repo-lines-v1:sha256:72f17ab711e4662255a0d7750dd5725bc7e956d0c9377ca611fe4a79ef1e4561:eyJzZWxlY3RlZExpbmVDb3VudCI6NzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA1OGY0NjQwYzZhMmQxZDkxYjI5MGRiOGRiMDUwYTAyYjViMWQ3ZGI5M2ZiYmVkYTc5NTY4ZjY5MWMyN2I2OGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmNjUxZWVkMTRkNGYxNDAxMTcwNThkMjM0ODY3NmViNGJjZTRmNDhiZTNkYWQ0OTU1M2M4MmYxMjI0ZDE0MDgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRmYmQwMDkzMTRiYzI3MDg0MTY3MzRhMDJhZTVmZjM5YTFlNDhhMDUwYmU5MWY0M2IyZmFhOTIwMDJjNjJiZmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijc0YWEzMzZkMTQ3YzRlMGEyZTY3YjcyNTM3ZmNiMDE0ZDJjMDEzMmMxZGRjZGExNGNiMWMxODEzMjk1MWRiZTEifQ"
+        },
+        {
+          "resource": "repo://src/agent_harness/mcp.py#L96-L165",
+          "version": "repo-lines-v1:sha256:1ba4e096d3a37dc08a14fbedde1d7954235ea59dd42a7f46da164ce457e78e20:eyJzZWxlY3RlZExpbmVDb3VudCI6NzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmM2Y2OTJlMGZkNDU2MjUwZWYzMWU5MTEwYzM2NjM5M2RhMDhlYzIyMDkwZDMwNzUxODNiNDZhYWZiZmI1MjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5ZWQ0MzBkZTI0MDZiNTY2ZGE5MWJmZDVkZTExZTQ0MDYxMzgxYTIxZjgxZmYzNjQ0MzVhN2E3MzIzYjQxMGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVmODE4NmJiYTc0Zjc2NjYzNjgxNDlmNGVlNzNiMTJiY2QxM2ZiNGZkNGM5MTQ3ZmNhYjM4NTE3Y2E2NTc3ODkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBiZTQ2NWE3NGViZjhhNzk1N2I2ZTUxOTQxZmFlZmU2M2FlYjY0NTljNzMzNDE2ZDIzNmViN2M1NGUzOGE3NjIifQ"
         }
       ]
     }

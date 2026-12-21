@@ -1,11 +1,33 @@
 ---
 type: integration
 title: 集成：技能收敛与 MCP 清单注入（跨基座公共链路）
-description: agent_harness 的两条跨基座公共链路：skills.py 的逐轮技能开关收敛（codex 生效、dsh 恒 supported=False）与 mcp.py 的内置 MCP 清单→基座配置纯翻译层（codex config_overrides 与 dsh --patch insert），以及两者的凭据边界与实测依据。
+description: agent_harness 的两条跨基座公共链路：skills.py 的逐轮技能开关收敛（codex 生效、dsh 恒 supported=False）与 mcp.py 的内置 MCP 清单→基座配置纯翻译层（codex config_overrides 与 dsh --patch insert），以及 1.3.0 凭据承载扩展（可选 auth 字典、header/query/env 承载、跳过并告警的失败语义）与两者的凭据边界。
 tags: [skills, mcp, codex, dsh, integration]
 verified:
   - by: openwiki/0.10.0
     at: 2026-12-16T16:17:32.625Z
+sources:
+  - id: openwiki-source-a255bd6ba6812a1aa2440a24
+    resource: repo://src/agent_harness/backends/codex.py
+  - id: openwiki-source-c0fd7a7089969408a2aaedfd
+    resource: repo://src/agent_harness/backends/dsh.py
+  - id: openwiki-source-a6fffa38aeed357d72644704
+    resource: repo://src/agent_harness/codex/service.py
+  - id: openwiki-source-90fd63893ad1e1beda9b0fa4
+    resource: repo://src/agent_harness/conversation.py
+  - id: openwiki-source-d79fb00a32f972119eb9814f
+    resource: repo://src/agent_harness/mcp.py
+  - id: openwiki-source-ad3aa52fd7911af480631455
+    resource: repo://src/agent_harness/skills.py
+  - id: openwiki-source-5a85a51e4733099e9cec3f27
+    resource: repo://tests/test_contract.py
+  - id: openwiki-source-631fedd033aa8e75060835bd
+    resource: repo://tests/test_conversation.py
+  - id: openwiki-source-277d08e594ed162fa4069881
+    resource: repo://tests/test_mcp_carrier.py
+  - id: openwiki-source-a4705dd60ff1ea0de46fa087
+    resource: repo://tests/test_v040.py
+generated: { by: "openwiki/0.10.0", at: "2026-12-16T16:17:32.625Z" }
 ---
 
 # 集成：技能收敛与 MCP 清单注入（跨基座公共链路）
@@ -15,11 +37,14 @@ verified:
 
 1. **技能收敛**（`skills.py`）：把「勾选 = 可用」落实到基座的技能开关，
    发生在轮次编排的 SKILLS 阶段（见
+<!-- openwiki: broken internal link [../workflows/conversation-turn.md] file "../workflows/conversation-turn.md" does not exist. Fix the href or restore the target, then delete this comment. -->
    [轮次编排](../workflows/conversation-turn.md) 中 `ExecutionPhase.SKILLS`）。
 2. **MCP 清单注入**（`mcp.py`）：把内置 MCP 清单翻译成基座各自的配置覆盖形式
-   ——codex 基座走 `config_overrides`，dsh 基座走 `--patch insert` 覆盖文件。
+   ——codex 基座走 `config_overrides`，dsh 基座走 `--patch insert` 覆盖文件；
+   1.3.0 起服务项还支持可选 `auth` 字典声明凭据承载方式（header/query/env）。
 
-```mermaid
+<!-- openwiki: mermaid parse failed and this diagram was converted to a text fence so it does not break rendering. Fix the diagram source and restore the mermaid fence. Parser error: Heuristic: an unescaped angle bracket inside a label breaks rendering; rephrase the label. -->
+```text
 flowchart TD
     subgraph 编排层["轮次编排（conversation.py）"]
         SKILLS["SKILLS 阶段<br/>_apply_skills"]
@@ -31,6 +56,7 @@ flowchart TD
         DSHF["DshSession：恒 supported=False<br/>技能根是启动期 customSkillDirs"]
     end
     subgraph MCP链路["MCP 翻译层（mcp.py）"]
+        NA["auth 字典 → _normalize_auth 校验<br/>placement_supported 基座支持矩阵"]
         MO["mcp_overrides → codex -c 覆盖项"]
         INH["inherited_mcp_names → 宿主继承项枚举"]
         RDP["render_dsh_mcp_patch → dsh insert patch"]
@@ -46,9 +72,11 @@ flowchart TD
     BCDX --> MO
     BCDX --> INH
     BDSH --> RDP
+    MO --> NA
+    RDP --> NA
 ```
 
-图：两条链路的组件关系——技能收敛发生在轮次 SKILLS 阶段；MCP 翻译层在两个基座的构造/启动期被消费。
+图：两条链路的组件关系——技能收敛发生在轮次 SKILLS 阶段；MCP 翻译层在两个基座的构造/启动期被消费，auth 校验/承载支持矩阵是两个方向共享的前置环节。
 
 ## 一、技能收敛：为什么 `apply_skills` 不够，需要逐轮开关
 
@@ -109,6 +137,7 @@ codex 会把自带系统技能 seed 到 `CODEX_HOME/skills/.system`，在任何�
 技能收敛不是业务层各自调的，而是统一发生在 `ConversationRunner` 的轮次编排里，
 阶段标记为 `ExecutionPhase.SKILLS`（0.8.4 引入的阶段枚举，写进失败/取消终态事件的
 `data["phase"]`，详见
+<!-- openwiki: broken internal link [../workflows/conversation-turn.md] file "../workflows/conversation-turn.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 [轮次编排](../workflows/conversation-turn.md) 的 ExecutionPhase 说明）。
 内部方法 `_apply_skills` 每轮**无条件**执行（空列表也调，用于清残留）：
 
@@ -126,11 +155,11 @@ codex 会把自带系统技能 seed 到 `CODEX_HOME/skills/.system`，在任何�
 ## 二、MCP 清单注入：`mcp.py` 纯翻译层
 
 `mcp.py` 是内置 MCP 清单到基座配置的**纯翻译层**：不含 Django、不做网络调用，
-把同一份清单（每项含 `name` / `transport` / `command` / `args` / `url` / `env_ref`）
-分别翻译成 codex 的 `-c` 覆盖项与 dsh 的 patch YAML。config dict 里靠三个约定键
-启用管控：`mcp_servers`（清单）、`mcp_disable_inherited`（是否禁用宿主继承项）、
-`mcp_env`（凭据真实值）。**调用方不显式带 `mcp_servers` 键 = 冒烟/系统默认链路，
-行为逐字不变（零回归）**——codex 与 dsh 两侧都遵循这一约定。
+把同一份清单（每项含 `name` / `transport` / `command` / `args` / `url` / `env_ref`，
+1.3.0 起还可选 `auth`）分别翻译成 codex 的 `-c` 覆盖项与 dsh 的 patch YAML。
+config dict 里靠三个约定键启用管控：`mcp_servers`（清单）、`mcp_disable_inherited`
+（是否禁用宿主继承项）、`mcp_env`（凭据真实值）。**调用方不显式带 `mcp_servers`
+键 = 冒烟/系统默认链路，行为逐字不变（零回归）**——codex 与 dsh 两侧都遵循这一约定。
 
 ### 标识校验：注入层兜底，不是表单校验
 
@@ -157,9 +186,18 @@ codex.exe + `mcp get --json`）：
 
 | 输入 transport | 行为 |
 | --- | --- |
-| `stdio`（默认） | 必须有 `command`，输出 `command` + `args` + 可选 `env_vars`；缺 command 则跳过并告警 |
-| `http` | 必须有 `url`，输出 `url` + 可选 `bearer_token_env_var`（只取第一个凭据变量，多个则告警）；缺 url 则跳过 |
+| `stdio`（默认） | 必须有 `command`，输出 `command` + `args` + 可选 `env_vars`；缺 command 则跳过并告警；配了 header/query 承载也跳过并告警（stdio 只认 env 承载） |
+| `http` | 必须有 `url`，输出 `url` + 凭据承载（见下）；缺 url 则跳过；配了 env 承载则跳过并告警（HTTP 端点没有进程环境变量注入点） |
 | `sse`（旧式 HTTP+SSE） | **跳过并告警**：codex CLI 的 `--url` 只认 streamable_http，`transport="sse"` 被静默忽略；若把 `/sse` 当 `/mcp` 连会 405 且极难排查。这类端点由 dsh 基座承接 |
+
+http 端点的凭据承载分三支：
+
+- `Authorization` + 默认 `Bearer ` 前缀：仍走 `bearer_token_env_var`（指向存
+  **裸 token** 的环境变量名，codex 会自己补 Bearer 前缀）；
+- 自定义头名/前缀：走 `env_http_headers`，映射指向存**完整头值**的环境变量
+  `value_env`；
+- URL query 承载：codex 无此机制，**跳过并告警**；
+- 不传 `auth` 的存量通道：`env_ref` 第一个变量作 `bearer_token_env_var`，多个则告警。
 
 每个成功翻译的条目都追加 `mcp_servers.<id>.enabled=true` 显式启用；
 `disabled` 集合里的宿主继承项则逐个输出 `enabled=false`（与内置清单同名的自动排除，
@@ -188,8 +226,8 @@ dsh 基座的 MCP 是 `@deepseek-ai/dsh-mcp-client` 插件行，靠启动期 `--
 - patch 必须走 `- insert:` 才能**新增**条目——直接写 `- id: mcp-xxx` 会被拒
   （`patch: entry "mcp-xxx" not found`，patch 只能覆盖已有 id）。这是上一轮
   误判「DSH 不支持 MCP」的直接原因；
-- `@deepseek-ai/dsh-mcp-client` 原生接受 `stdio` / `streamable-http` / `sse` 四种
-  transport，所以清单里的 `http` 映射为 `streamable-http`、`sse` 原样保留
+- `@deepseek-ai/dsh-mcp-client` 原生接受 `stdio` / `streamable-http` / `sse`，
+  所以清单里的 `http` 映射为 `streamable-http`、`sse` 原样保留
   （codex 侧不支持的旧式 SSE 端点在 dsh 基座下可用）；
 - `!!js process.env.X` 是 dsh 的表达式标量，运行时才求值。
 
@@ -197,11 +235,18 @@ dsh 基座的 MCP 是 `@deepseek-ai/dsh-mcp-client` 插件行，靠启动期 `--
 跳过生成 patch 文件，避免写出 `- insert:` 后为空、会被 dsh 拒绝的文件。
 stdio 条目的 `env_ref` 还会先按 `[A-Z][A-Z0-9_]{1,63}` 过滤变量名。
 
-http/sse 条目的 Authorization 头由 `dsh_auth_env_name(server_name)` 派生变量名
-（`DSH_MCP_AUTH_<大写服务名>`，截断到 64 字符），值为业务层拼好的 `Bearer ` 前缀
-token。派生原因：codex 的 `bearer_token_env_var` 会自己加 Bearer 前缀，而 dsh 的
-`headers.Authorization` 拿到什么就发什么——为了让管理员在 .env 里只填裸 token，
-这里统一派生一个带前缀的变量供 patch 引用。
+http/sse 条目的凭据承载按 `auth` 分流：
+
+- `header`：写 `headers.<name>: !!js process.env.<value_env>`；
+- `query`：用 `!!js` 表达式在运行时拼 `?<name>=<encodeURIComponent(token)>`
+  URL（token 不进 patch 文件；`_js_scalar` 负责单引号转义）；
+- `env`（stdio）：写 `env` 数组的 `!!js process.env.X` 引用；远端端点（http/sse）
+  配 env 承载则**跳过并告警**；
+- 不传 `auth` 的存量通道：由 `dsh_auth_env_name(server_name)` 派生变量名
+  （`DSH_MCP_AUTH_<大写服务名>`，截断到 64 字符）写 `Authorization` 头，值为业务层
+  拼好的 `Bearer ` 前缀 token。派生原因：codex 的 `bearer_token_env_var` 会自己加
+  Bearer 前缀，而 dsh 的 `headers.Authorization` 拿到什么就发什么——为了让管理员
+  在 .env 里只填裸 token，这里统一派生一个带前缀的变量供 patch 引用。
 
 运行时接线（`backends/dsh.py`）：
 
@@ -212,11 +257,43 @@ token。派生原因：codex 的 `bearer_token_env_var` 会自己加 Bearer 前�
   只记日志并返回 None（不挂 MCP，不阻断启动）。MCP 清单是 **DshRuntime 实例级**
   配置（与技能根不同——后者是会话级、必须进槽位 key），跨任务自然换实例。
 
+### 凭据承载扩展（1.3.0）
+
+`mcp_config` 会把每个服务的凭据承载方式整理成服务项的可选 `auth` 字典：
+
+```python
+{
+    "location": "header" | "query" | "env",
+    "name": "Authorization" / "X-API-Key" / "access_token" / "ENV_VAR",
+    "prefix": "Bearer ",
+    "env_var": "MCP_USER_AUTH_<NAME>",  # 裸 token 环境变量名
+    "value_env": "DSH_MCP_AUTH_<NAME>",  # 完整头值（header）/ token（query/env）
+}
+```
+
+**不传 `auth` 时与旧版逐字一致（零回归）**：codex 走 `env_ref` →
+`bearer_token_env_var`，dsh 走 `dsh_auth_env_name` 派生的 `Authorization` 头。
+
+`_normalize_auth` 的校验规则（非法/缺失返回 None）：
+
+- `location` 必须是 `header` / `query` / `env` 之一；
+- `header`：头名须匹配 `[A-Za-z0-9-]{1,64}`；`prefix` ≤16 字符且不含
+  `\n` / `\r`；`value_env` 必须是合法环境变量名（codex 自定义头与 DSH 都读它，
+  缺它就拼不出合法配置）；`env_var` 若有也必须合法；
+- `query`：参数名须匹配 `[A-Za-z0-9_.-]{1,64}`，`value_env` 须是合法环境变量名；
+- `env`：变量名须匹配大写形式 `[A-Z][A-Z0-9_]{1,63}`；`value_env` 缺省回落
+  `name`，最终 `env_var = value_env`。
+
+`placement_supported(backend, location)` 给调用方提供基座支持矩阵：**codex 支持
+header（`env_http_headers` / `bearer_token_env_var`）与 stdio env，不支持 URL
+query**（`query` 恒 False）；**dsh 三者皆支持**。承载位置与端点类型不匹配
+（HTTP 端点配 env、stdio 端点配 header/query）同样跳过并告警。
+
 ### 凭据边界（两个基座同一口径）
 
-`env_vars` / `bearer_token_env_var`（codex）与 patch 里的 `!!js process.env.X`
-（dsh）**只接收环境变量名**，真实值一律不落配置文件、不进 job 包、不进日志、
-不进落盘的 patch 文件：
+`env_vars` / `bearer_token_env_var` / `env_http_headers`（codex）与 patch 里的
+`!!js process.env.X`（dsh）**只接收环境变量名**，真实值一律不落配置文件、不进
+job 包、不进日志、不进落盘的 patch 文件：
 
 - codex：`config["mcp_env"]`（str→str dict）在构造 agent 那一刻经
   `backends/codex.py::_env` 装入 `CodexConfig(env=...)` 注入子进程；
@@ -224,12 +301,24 @@ token。派生原因：codex 的 `bearer_token_env_var` 会自己加 Bearer 前�
 - dsh：`mcp_env` 同样在运行时启动那一刻（`_spawn_blocking` 组装
   `DeepSeekHarnessConfig(env=...)` 时）注入子进程，且放在 `ENDPOINT_API_KEY_ENV`
   之前写入，保证固定 key 变量不被同名顶掉。
+- 失败语义：**显式 `auth` 不合法（`_normalize_auth` 返回 None）或承载位置与端点
+  类型/基座能力不匹配时，跳过该服务并告警，绝不静默降级成无鉴权挂载**——
+  「宁可少挂一个」与「绝不带残缺/无凭据配置启动」是同一原则的两面。
 - 审计面：`mcp_audit()` 只输出标识与 transport 的摘要，**绝不带**
   command / url / env_ref；dsh patch 文件因只含变量名，凭据轮换不需要改
   内容寻址文件名。
 
 ## 测试
 
+- `tests/test_mcp_carrier.py`（11 条单测，v1.3.0）直接测 `mcp.py` 的凭据承载
+  翻译：`placement_supported` 支持矩阵（codex 的 query 为 False、dsh 全 True、
+  非法 location 为 False）；不传 `auth` 的旧行为逐字不变（codex
+  `bearer_token_env_var`、dsh `DSH_MCP_AUTH_*` 派生头）；codex 默认
+  `Authorization`+`Bearer ` 走 `bearer_token_env_var`、自定义头走
+  `env_http_headers`、query 承载跳过（返回空元组）、stdio env 承载写
+  `env_vars`；dsh 的 `!!js` 运行时拼 query URL（token 不进 patch 文件）、
+  自定义头、stdio env 引用；以及「显式 auth 不合法或承载位置与端点类型不匹配
+  时跳过而非静默降级」（`mcp_overrides` 返回空、`render_dsh_mcp_patch` 返回空串）。
 - `tests/test_v040.py::TestSkillSelection` 直接测公共 `enforce_skill_selection`：
   未勾选与系统技能被关闭（`changed=2`、`list_skills` 只收到 `[cwd]`）、
   `keep_system_skills=True` 保留系统技能且不产生开关、`enabled` 缺失按开启处理
@@ -247,5 +336,6 @@ token。派生原因：codex 的 `bearer_token_env_var` 会自己加 Bearer 前�
 
 - [codex 基座](codex-backend.md)：`config_overrides` / `env` 注入的完整链路
 - [dsh 基座](dsh-backend.md)：启动期参数、patch 装配与运行时池
+<!-- openwiki: broken internal link [../workflows/conversation-turn.md] file "../workflows/conversation-turn.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 - [轮次编排](../workflows/conversation-turn.md)：SKILLS 阶段在整轮中的位置
 - [快速上手](../quickstart.md)
