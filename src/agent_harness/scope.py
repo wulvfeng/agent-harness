@@ -13,6 +13,7 @@ import os as _os
 from typing import Any
 
 from .config import config_fingerprint
+from .identity import resolve_runtime_identity
 from .contracts import AgentBackend
 from .registry import HarnessRegistry, create_default_registry
 
@@ -76,12 +77,76 @@ def _resolve_target(backend: Any) -> str:
         return text
 
 
+#: backend + transport='acp' → 规范注册名。省略/None 的 transport 走原默认基座。
+_ACP_BACKENDS: dict[str, str] = {
+    "codex": "codex-acp",
+    "dsh": "dsh-acp",
+}
+_KNOWN_TRANSPORTS = frozenset({"sdk", "acp"})
+
+
+def resolve_target(
+    backend: Any,
+    *,
+    transport: str | None = None,
+    registry: HarnessRegistry | None = None,
+) -> str:
+    """把 backend + transport 解析成**唯一规范注册名**（B1，1.4）。
+
+    - ``transport`` 省略 / ``sdk``：完全走旧的 :func:`_resolve_target` 语义，
+      codex/dsh 保持原默认值，未知名透传给注册表。老调用零行为变化。
+    - ``transport='acp'``：codex→codex-acp、dsh→dsh-acp；显式 ``acp`` 基座
+      原样返回；``llm`` 基座不接受 acp（提前报错，禁止静默改走默认基座）。
+    - 直接传规范注册名（``codex-acp`` / ``llm`` 等）时 ``transport`` 必须省略，
+      避免双重指定产生歧义。
+
+    解析只产出名字，**不在这里 build**：目标是否启用由传入的 ``registry``
+    决定（``registry.get`` 会对未注册项抛清晰错误）。不传 registry 时不校验，
+    由后续 build_agent 用默认表报错 —— 保证“未启用提前报错”且不会静默降级。
+    """
+    target = _resolve_target(backend)
+    if transport is None:
+        return target
+
+    t = str(transport).strip().lower()
+    if t not in _KNOWN_TRANSPORTS:
+        raise ValueError(
+            f"未知 transport={transport!r}；可选: {', '.join(sorted(_KNOWN_TRANSPORTS))}"
+        )
+
+    # 已经是规范注册名（如 codex-acp/llm/acp）时，transport 只能与其一致或省略。
+    if target in _ACP_BACKENDS.values() or target in ("acp", "llm"):
+        expected = "acp" if target != "llm" else "sdk"
+        if t != expected:
+            raise ValueError(
+                f"backend={target!r} 与 transport={transport!r} 冲突；"
+                f"该注册名要求 transport={expected!r} 或省略"
+            )
+        return target
+
+    if t == "sdk":
+        # 显式 sdk：codex/dsh 原样；未知第三方名也原样（transport 不参与）。
+        return target
+
+    # transport='acp'：codex/dsh 映射到 ACP 预设；未知名拒绝（禁止静默改基座）。
+    mapped = _ACP_BACKENDS.get(target)
+    if mapped is None:
+        raise ValueError(
+            f"backend={target!r} 不支持 transport='acp'；"
+            "ACP 仅适用于 codex / dsh / acp"
+        )
+    if registry is not None:
+        registry.get(mapped)  # 未启用时提前抛清晰错误
+    return mapped
+
+
 def build_agent(
     backend: Any,
     *,
     config: dict[str, Any] | None = None,
     logger: logging.Logger | None = None,
     registry: HarnessRegistry | None = None,
+    transport: str | None = None,
     **kwargs: Any,
 ) -> Any:
     """构造（未启动）指定基座的实例。默认注册表含 codex / dsh。
@@ -89,10 +154,12 @@ def build_agent(
     Args:
         backend: 基座名；None = 按 settings 默认；支持第三方注册名。
         registry: 自定义注册表（含第三方基座时必须传，否则用内置两家）。
+        transport: 接入方式（``sdk``/``acp``）；省略 = 原默认。显式 acp 需
+            传入含扩展基座的 registry（如 create_extended_registry(acp=True)）。
         **kwargs: 透传给工厂（如 `user_input_handler=`）。
     """
-    key = _resolve_target(backend)
     reg = registry or create_default_registry()
+    key = resolve_target(backend, transport=transport, registry=reg)
     return reg.build(key, config=config, logger_=logger, **kwargs)
 
 class TaskAgentScope:
@@ -144,11 +211,18 @@ class TaskAgentScope:
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         await self.close()
 
+    @property
+    def registry(self) -> HarnessRegistry | None:
+        """本 scope 使用的注册表（B1）：供 SessionManager 在仅注入 scope 时
+        查询同一份能力声明，避免「构建用扩展表、能力查询用默认表」的不一致。"""
+        return self._registry
+
     async def get(
         self,
         backend: AgentBackend | str | None,
         *,
         config: dict[str, Any] | None = None,
+        transport: str | None = None,
         **kwargs: Any,
     ) -> Any:
         """取（必要时构建并启动）指定基座的 agent。
@@ -157,12 +231,16 @@ class TaskAgentScope:
             backend: 目标基座；None = 按 settings 默认；支持第三方注册名。
             config: 接入点配置；None = 系统默认。仅在**首次**构建该基座时生效，
                 之后命中缓存（一个任务内同一基座只有一个实例）。
+            transport: 接入方式（``sdk``/``acp``）；省略 = 原默认。缓存 key 用
+                解析后的规范注册名，故 codex 与 codex-acp 是两个独立实例。
             **kwargs: 透传给工厂（如 `user_input_handler=`），同样只在首次构建生效。
 
         Returns:
             Any: 已启动的 agent（满足 AgentRuntime 契约）。
         """
-        target = _resolve_target(backend)
+        target = resolve_target(
+            backend, transport=transport, registry=self._registry,
+        )
         lock = self._locks.get(target)
         if lock is None:
             # 判断与赋值之间无 await，单线程事件循环里天然原子
@@ -170,7 +248,9 @@ class TaskAgentScope:
             self._locks[target] = lock
         async with lock:
             current = self._agents.get(target)
-            fp = config_fingerprint(config)
+            # P1-2：扩展后端用自动身份解析（含 command/凭据值），原生后端
+            # 仍走 config_fingerprint（逐字不变）。
+            fp = resolve_runtime_identity(target, config)
             if current is not None:
                 old_fp = self._config_fps.get(target, "")
                 # 两边都有显式配置且不同 → 重建；config=None / 初次无配置 →

@@ -33,6 +33,8 @@ usage 解析不出来）。
 - 工具：工具事件结构合法（无工具事件时自动跳过）。
 - 取消：``cancel()`` 存在且调用不抛（本包不校验取消后的续用语义，
   各基座降级方式不同）。
+- 1.4 opt-in：原生 ``stream_events`` 通道（require_native_event_stream=True）
+  与能力声明一致性（expected_capabilities）—— 默认关闭，老第三方零影响。
 """
 
 from __future__ import annotations
@@ -82,6 +84,13 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
     raw_stream_timeout: float = 30.0
     check_ask: bool = False
     check_cancel: bool = True
+    # 1.4：后端声明的能力（按能力测试；None = 不校验能力声明）。
+    # 子类可设为 HarnessCapabilities 实例，契约会校验 MCP 承载位置声明与
+    # placement_supported 一致、以及未声明能力保守默认。
+    expected_capabilities: Any = None
+    # 1.4：是否要求原生 stream_events 通道。新后端（ACP/LLM）必须暴露；
+    # 老第三方只实现旧 stream() 时可设 False（契约仍走归一化，不算放宽）。
+    require_native_event_stream: bool = False
 
     # ---- 子类实现 ------------------------------------------------------
 
@@ -228,6 +237,43 @@ class BackendContract(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(terminals), 1, "策略只应交付首个终态")
         if terminals:
             self.assertIs(seen[-1], terminals[0], "首个终态之后不得再有事件")
+
+    # ---- 1.4：原生事件通道 / 能力声明（按能力 opt-in）------------------
+
+    async def test_native_event_stream_channel(self) -> None:
+        """新后端必须暴露原生 stream_events()（否则 Runner 会误走 legacy 归一化）。
+
+        默认关闭（require_native_event_stream=False），老第三方只实现 stream()
+        仍合规；ACP/LLM 等新后端在子类里开启。
+        """
+        if not self.require_native_event_stream:
+            self.skipTest("require_native_event_stream=False")
+        chat = await self._open_session()
+        method = getattr(chat, "stream_events", None)
+        self.assertTrue(
+            callable(method),
+            "后端必须暴露 stream_events() 原生事件通道，"
+            "否则 ConversationRunner/StepRunner 会把 AgentEvent 当 legacy chunk 归一化",
+        )
+
+    async def test_capabilities_declaration_is_consistent(self) -> None:
+        """能力声明与凭据承载判定一致（按能力 opt-in，不放宽旧契约）。"""
+        if self.expected_capabilities is None:
+            self.skipTest("expected_capabilities 未设置")
+        from .mcp import placement_supported
+
+        cap = self.expected_capabilities
+        for loc in ("header", "query", "env"):
+            declared = cap.supports_mcp_carrier(loc)
+            actual = placement_supported(
+                self.backend_name, loc, capabilities=cap,
+            )
+            # 内置 codex/dsh 用硬编码矩阵；扩展后端用声明，二者应一致
+            self.assertEqual(
+                actual, declared,
+                f"backend={self.backend_name} location={loc}: "
+                f"placement_supported={actual} 但能力声明={declared}",
+            )
 
     # ---- 资源 ----------------------------------------------------------
 

@@ -106,20 +106,33 @@ _QUERY_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
 _ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{1,63}\Z")
 
 
-def placement_supported(backend: str, location: str) -> bool:
+def placement_supported(
+    backend: str, location: str, *, capabilities: Any = None,
+) -> bool:
     """该基座是否支持指定的凭据承载位置。
 
     codex：header（原生 env_http_headers / bearer_token_env_var）与 stdio env；
            不支持 URL query。
     DSH：header / query / env 全支持。
+
+    B3（1.4）：内置两家行为**逐字不变**。未知 / 扩展后端不再「非 codex 即放行
+    query」，而是 fail-closed —— 只有显式传入 ``capabilities`` 且声明支持该
+    location 才放行。``capabilities`` 可为 ``HarnessCapabilities`` 或任何带
+    ``supports_mcp_carrier`` 方法的对象；不传 = 未知后端一律拒绝。
     """
     loc = str(location or "header").strip().lower()
     if loc not in ("header", "query", "env"):
         return False
-    is_codex = str(backend or "").strip().lower() == "codex"
-    if loc == "query":
-        return not is_codex
-    return True
+    key = str(backend or "").strip().lower()
+    if key == "codex":
+        return loc in ("header", "env")
+    if key == "dsh":
+        return True
+    # 扩展 / 未知后端：按显式能力声明，未声明即拒绝（fail-closed）。
+    check = getattr(capabilities, "supports_mcp_carrier", None)
+    if callable(check):
+        return bool(check(loc))
+    return False
 
 
 def _normalize_auth(raw: Any) -> dict[str, str] | None:

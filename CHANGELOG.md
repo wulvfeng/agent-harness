@@ -1,5 +1,474 @@
 # Changelog
 
+## 1.7.0 (未发布，待独立审核验收)
+
+> 状态：工作版本，尚未发布到 PyPI。1.4–1.6 条目同样为未发布的开发阶段记录。
+
+### 第十轮审核修复
+
+- ACP 在新建会话期间收到显式关闭后，拒绝迟到的进入结果，回收没有其他持有者的新会话。关闭同一 ID 会使此前仍在等待的 load 和 resume 失效，避免恢复已关闭的会话或重复发送关闭请求。等待记录随操作结束释放。
+- 自定义同步 LLM transport 超时或取消后，工作线程会清理迟到的返回对象。如果取消发生在创建迭代器期间，线程返回后会跳过首次 next 并分别关闭独立的迭代器和外层对象。已进入的同步调用仍需自行返回。
+
+### 第九轮审核修复（P1 1 / P2 2–3）
+
+- **取消关闭等待者后同 ID 不再被提前恢复（P1）**：`AcpRuntime.is_session_closing`
+  除 wrapper 归属令牌外，同时以共享关闭任务（`_close_records` 中 `task` 尚未
+  完成）作为关闭状态依据，覆盖远端 `close_session` 与队列清理全过程；取消
+  `close_native()` / 上下文退出等待者不会取消共享 RPC，也不再提前撤销关闭标记。
+  `load_session` / `resume_session` 自身入口显式拒绝清理中的同 ID（抛
+  `AcpResumeError("closing", ...)`），`session()` 失败进入清理在关闭/共享任务
+  inflight 期间不删除其队列与缓存。其他 ID 不受影响；取消等待者后共享 RPC
+  仍只发送一次；失败/超时结束即按终态记录不自动重试；旧连接迟到任务仍受连接
+  代际守卫。退出上下文且不在活动表的旧句柄显式关闭若在 `Runtime.close()` 时
+  仍 inflight，关停不无限等待：旧任务由 `close_timeout` 有界收尾，记录被重置后
+  其回调不会写新连接状态或新队列（保证范围：旧连接任务可能短暂留存直至自身
+  超时/返回，但不触碰新连接）。
+- **长期运行 Runtime 不再持有已完成关闭 Task（P2）**：`_close_records` 仅保留
+  进行中操作（task/conn/spawned 等强引用），完成即由回调/等待方幂等归档为
+  `_close_done` 紧凑终态（仅 status/error_type，有界 LRU：`max(64, min(4096,
+  max_sessions * 4))`），并释放 Task/conn/spawned/token 引用；固定 64KB 关闭
+  布隆记录同连接历史已关闭 ID，终态淘汰后旧 ID 再次关闭不会无条件重发（固定
+  内存与永久精确去重的取舍）；新建/加载/恢复成功的会话通过
+  `_fresh_close_ids`（有界）及关闭令牌强制新生命周期关闭，`new_session`/
+  `load_session`/`resume_session` 同时清除同 ID 旧终态，避免误跳新会话必要
+  关闭；启停/新物理连接重置全部历史。
+- **自定义同步 LLM transport 资源清理（P2）**：新增 `_SyncResourceState` /
+  `_SyncIterToAsync`：同步 iterable 与 iterator 按身份去重并分别有界清理
+  （`close()` 放线程执行，默认 1.0s 宽限，不阻塞事件循环；超时后停止等待并
+  消费异常）；若线程中仍有 `next` 执行，`close()` 延后到该 `next` 返回的同一
+  线程执行，不与 `next` 并发；`__iter__` 抛错/解析失败/提前关闭/超时/取消均
+  保留原始错误、单次关闭并释放会话锁；`send_stream`/`send_nonstream` 与
+  `session._call_nonstream` 同步备用路径统一复用，异步资源清理逻辑保持。
+
+### 第八轮审核修复（P1 1–2 / P2 3–4）
+
+- **ACP 迟到 RPC 不再越过连接代际修改新代状态（P1-1）**：`AcpRuntime` 新增
+  连接代际令牌（Runtime 代际 + 物理连接对象身份）与归属判定；`new_session` /
+  `load_session` / `resume_session` / `list_sessions` 在 RPC 返回（成功、错误、
+  超时）后均复核归属，迟到成功不写 `_record_safe_session`/隔离标记、不返回旧
+  结果而按句柄失效失败；`close_session` 的远端 RPC 绑定发起时物理连接，队列
+  `router.drop` 增加连接代际 guard（在 router 锁内复核）；`begin_session_close`
+  返回唯一归属令牌，`end_session_close` 仅匹配令牌时清除，旧 `finally` 不清理
+  新一代同 ID 关闭标记；会话侧 `_finish_exit`/`_detach`/`close_native` 捕获并
+  传递令牌，`_drop_router` 走代际守卫，缓存/安全状态写入保持原代际检查；
+  Runtime.close 使用原连接的合法清理路径保留。
+- **ACP close 已开始后 start 不再提前返回（P1-2）**：`AcpRuntime` 追踪活跃关停
+  内部任务 `_close_tasks`；`start()` 在获取生命周期锁之前先等待所有已观察到的
+  关停任务与 `_closing` 结束（锁内再次复核 `_closing`，若发现则释放锁重试，
+  避免持锁等待同一把锁）；`close()` 将闸门/计数清理放入外层 `finally`，即使
+  内部清理任务失败或调用方取消也能保证计数归零与可重启；覆盖紧邻调度、暂停在
+  `_close_serialized` 进入锁前、并发多次 close、调用方取消与内部失败后重启。
+- **ACP 显式关闭与 Runtime.close 共享同一远端关闭尝试（P2-3）**：新增按物理
+  连接生命周期保存的 `_close_records`；同一 `sessionId` 只发起一次远端
+  `close_session` 尝试，状态显式区分 `inflight` / `succeeded` / `failed` /
+  `skipped_stale`；并发调用等待同一个受 shield 保护的共享任务（取消等待方不
+  取消共享 RPC）；成功或失败记录后同一连接生命周期内不自动重试，新连接/重启
+  才重置记录；`Runtime.close` 聚合会话时复用记录，不再对已显式关闭（含失败/
+  取消/在途）的会话重复发送远端 close；安全可恢复会话保留路径不变。
+- **LLM 非流式异步可迭代对象外层资源有界关闭（P2-4）**：新增
+  `_close_iterable_resources(iterable, iterator)`：区分可迭代对象与其迭代器，
+  不同时按“先迭代器、后外层可迭代对象”各自有界清理（默认 1.0s，两次清理互不
+  短路），相同对象仅关闭一次；`runtime._consume_async` 即使 `__aiter__` 抛错也
+  会关闭外层资源；`session._call_nonstream` 备用消费分支与 `_turn_stream` 流式
+  路径统一复用，清理异常不覆盖正文/超时/取消原始错误，失败不写历史且不遗留
+  会话锁。
+- **验证**：新增 `tests/test_round8_acp.py`（12 项）与 `tests/test_round8_llm.py`
+  （5 项）共 17 项；修复前复现 `failures=18, errors=1`，修复后全部通过并连续
+  重复 3 轮通过；完整依赖环境 815 项（799 通过 / 16 跳过 / 0 失败错误 / 0 资源
+  告警），无扩展依赖 venv 815 项（595 通过 / 220 跳过 / 0 失败错误）；`git diff
+  --check` 通过。wheel 重建 60 entries（ACP 10 / LLM 12 / DSH JS 2256B），
+  `base`、`acp+llm`、`codex+dsh` 三组隔离安装 `pip check` 与 site-packages 冒烟
+  通过（默认注册 `('codex','dsh')`、扩展六后端 `('acp','codex','codex-acp',
+  'dsh','dsh-acp','llm')`）。本机 DSH 0.2.1-rc.2 握手/协商复验通过，`new_session`
+  仍被上游 `koffi.node` 缺失阻塞；原生 `codex`/`dsh` BackendContract 因 `D:/Py312`
+  无 `openai_codex` 与可用模型凭据未执行（隔离 `codex,dsh` 安装矩阵仅证明 extras
+  可安装），PLAN 两项保持未勾选。
+
+### 第七轮审核修复（P1 1–3 / P2 4–5）
+
+- **ACP 关停闸门与旧句柄跨重启失效（P1-1）**：`AcpRuntime` 新增 `_closing`
+  闸门，`close()` 在入口同步推进代际并禁止 `session()` / `new_session` /
+  `load_session` / `resume_session` / `list_sessions` 等新业务操作；关停清理在
+  独立任务中执行并抵抗调用方取消（清理完成后仍向上抛取消），并发
+  `close()`/`start()` 由生命周期锁与关闭计数串行化；关停期间获取或此前获取
+  未进入的句柄在重启后仍永久失效；Runtime 仍使用原连接执行必要远端
+  `close_session` 且去重（重复并发 close 只发送一次）。
+- **ACP 原生 sessionId 切换状态与锁隔离（P1-2）**：`_enter` 切换到新原生 ID 时
+  通过 `_adopt_native_id` 重置该对象上旧 ID 的 `_native_closed`/`_unsafe_local`
+  状态（不洗掉 Runtime 中旧 ID 的隔离标记）；显式 `close_native()` 后对象永久
+  退役，重入在发出任何 RPC 前拒绝；真实原生 ID 之间切换前若旧轮次仍在途或
+  旧会话锁仍被持有，抛出 `AcpSessionConflictError` 且不发出新建 RPC；
+  `bind_session` 仅允许“临时键→真实 ID”迁移锁，真实 ID 切换绝不迁移仍被持有
+  的锁，只在旧锁空闲且无在途轮次时清理旧键残留；旧轮次收尾始终按原 sid 执行。
+- **ACP 最后持有者清理与共享关闭语义（P2-3）**：`_finish_exit` 按原生 ID 与
+  当前持有者核定最终清理，不再因缓存指向其他已退出包装而跳过；先在无 `await`
+  的临界区同步释放空闲缓存/锁，再用 `_closing_sids` 阻止清理期间同 ID 新对象
+  进入，远端关闭后进行有界收尾且不误删刚接管的新包装缓存；覆盖两种退出顺序、
+  延迟结束的轮次、正常与不安全会话；`close_native()` 在仍有其他活动上下文/
+  在途轮次时明确拒绝，避免关闭共享远端会话后其他持有者继续向已关闭 ID 发请求。
+- **LLM 非流式异步迭代器有界清理（P2-4）**：`runtime._consume_async` 与
+  `session._call_nonstream` 的备用消费路径统一复用 `_close_asyncgen_bounded`
+  （默认 1.0s 清理宽限），正常结束、超时、`cancel`、`release_session`、
+  `runtime.close()` 与外层任务取消均在宽限内关闭一次迭代器、释放会话锁、不写
+  失败历史且不覆盖原始错误；外部实现若吞掉取消永久阻塞清理，宽限到期后取消
+  清理任务并释放锁（不保证外部协程自身终止，已记录限制）。
+- **复核与回归（P1-3）**：第七轮复核 ACP/LLM 最外层上下文退出后排队请求的
+  `ask` / `stream` / `stream_events` 路径，现有第六轮进入令牌/退出事件保护在
+  当前基线（777 项）上已覆盖所述场景（新增独立回归固化并通过，未放宽/删除
+  旧测试）：退出后旧等待者均以 `HarnessCancelledError`/拒绝结束，无新 prompt/
+  transport 调用；立即重进同一对象不会让旧等待者借用新令牌；已收到远端结果
+  的缓冲事件/终态仍按原契约交付且不计作新 RPC。
+- **验证**：新增 `tests/test_round7_acp.py`（16 项）与
+  `tests/test_round7_llm.py`（5 项）共 21 项；修复前复现 `failures=14,
+  errors=5`（P1-3 两项按现状通过），修复后全通过；完整依赖环境 798 项
+  （782 通过 / 16 跳过 / 0 失败错误 / 0 资源告警），无扩展依赖 venv 798 项
+  （590 通过 / 208 跳过 / 0 失败错误 / 0 资源告警）；`git diff --check` 通过。
+  wheel 重建 60 entries（ACP 10 / LLM 12 / DSH JS 2256B），base、`acp+llm`、
+  `codex+dsh` 隔离安装 `pip check` 与 site-packages 冒烟通过（默认注册
+  `('codex','dsh')`、扩展六后端 `('acp','codex','codex-acp','dsh','dsh-acp','llm')`）。
+  本机 DSH 0.2.1-rc.2 握手/协商复验通过，`new_session` 仍被上游 `koffi.node`
+  缺失阻塞；原生 `codex`/`dsh` BackendContract 因无可用模型凭据未执行（隔离
+  venv 安装 `openai-codex==0.179.0` 与 `deepseek-harness-sdk==0.3.0rc2` 仅验证
+  安装矩阵，不代表真实模型联调通过）；PLAN 两项保持未勾选。
+
+### 第六轮审核修复（P1 1–3 / P2 4–5）
+
+- **ACP 同 Runtime 内旧退出对象不再干扰新持有者**（P1-1）：`AcpRuntime` 按原生
+  sessionId 新增活动上下文/在途轮次引用表（`register/unregister_session_context`、
+  `register/unregister_session_turn`、`session_is_idle`、`session_has_other_active`、
+  `session_cache_owned_by_other`）；共享锁、更新队列与包装缓存仅在最后一个引用
+  释放时清理，活动/in-flight 会话不被淘汰。`AcpSession` 退出或异常清理时只移除
+  自身引用，失败进入不再 drop 他人队列/锁/缓存；已退出或已转交对象的
+  `cancel()` / `close_native()` 明确拒绝且不发远端 RPC；`close_native` 保留
+  “无其他持有者时可显式关闭”的既有契约；两个包装对象合法重入、串行与共享
+  不安全状态的第三轮契约保持。`AcpSession` 非流式 `ask`/`stream_events` 继续
+  兼容 `async for`/`await`。
+- **ACP 取消收尾跨重启不再污染新连接**（P1-2）：`_send_cancel_once` 在取连接前、
+  cancel 返回后与外层 await 后复查 Runtime 代际，延迟执行的 `_do` 不再获取重启后
+  新连接、迟到成功/异常不写回状态；`_abort_turn` 在每次 await 后动态重查代际，
+  旧代清理不发 cancel、不标记新连接 `is_unsafe`、不 drain 新连接队列；同代取消
+  仍正常隔离并清理，旧请求自身取消结果保持不变。
+- **ACP/LLM 最外层上下文退出撤销旧等待请求**（P1-3）：ACP 引入上下文令牌 +
+  `_entry_abort` 事件，`ask`/`stream`/`stream_events` 在调用时绑定令牌；等锁改为
+  可取消竞争，最外层退出立即撤销等待者，拿锁后再次校验令牌/句柄/安全状态；
+  退出后立即重进同一对象时旧等待者不能借新上下文发请求；已发出的在途轮次保留
+  其缓冲事件/终态并延迟到最后引用释放再清理。LLM 引入 `_context_token` /
+  `_context_abort`，`_acquire_turn` 同时等待锁、生命周期失效与上下文退出事件，
+  拿锁后复查令牌与可用性；嵌套 `_enter_count` 内层退出不改变令牌/不取消外层；
+  已有完成轮次历史保留且重进不产生新 RPC。
+- **ACP Runtime 关闭执行必要远端清理**（P2-4）：`AcpRuntime.close()` 在递增代际
+  后，直接使用关停中的原连接按策略组（不安全、`session_close_policy="close"`、
+  无恢复能力 → 远端 `close_session`；安全可恢复 auto/keep → 保留）执行有界、
+  幂等、去重清理，远端失败被捕获不影响关停；旧句柄代际保护保持不变，不再依赖
+  已被 stale 拦截的旧对象 `_detach/_release_wrapper`。
+- **LLM 提前关闭流先清理后放锁**（P2-5）：`_stream_impl` 显式持有内部
+  `_turn_stream` 并在 `finally` 中调用有界清理（默认 1.0s，取消恶意阻塞清理，
+  不无限等待、不覆盖原始错误），确保 transport/内部流 `aclose` 完成于会话锁
+  释放之前；正常结束、异常、取消、提前 `aclose` 路径均只关闭一次，下一请求
+  不会抢在清理前打开；`_turn_stream` 关闭迭代器/底层流同样去重且有界。
+- **验证**：新增 `tests/test_round6_acp.py`（8 项）与 `tests/test_round6_llm.py`
+  （6 项）共 14 项回归；修复前复现 12 个断言失败 + 1 个错误，修复后全部通过。
+  完整依赖环境 777 项（761 通过/16 跳过/0 失败错误/0 资源告警），无扩展依赖
+  venv 777 项（585 通过/192 跳过/0 失败错误/0 资源告警）；`git diff --check`
+  通过；wheel 仍 60 entries（含 DSH JS 资源），base / `acp,llm` / `codex,dsh`
+  三组干净 venv `pip check` 与取消 `PYTHONPATH` 的 site-packages 冒烟通过。
+  真实 DSH 握手复验通过、`new_session` 仍受上游 `koffi.node` 阻塞；原生
+  `openai_codex` 仍未安装，PLAN 两项保持未勾选。
+
+### 第五轮审核修复（P1 1–4 / P2 5–8）
+
+- **ACP 旧句柄跨 Runtime 重启永久失效**（P1-1）：`AcpRuntime` 新增单调生命周期
+  代际 `_generation`，`close()` 在生命周期锁内先推进代际；`AcpSession` 创建时
+  绑定代际，`ask`/`stream`/`stream_events`/`cancel`/`close_native` 与 `_prompt_stream`
+  锁内、跨 `await` 后均复查代际，旧句柄一律拒绝，不得向新连接发 prompt/cancel/
+  close，也不得清理新连接的缓存/锁/路由队列；旧代 `__aexit__` 延迟退出仅本地
+  失效；旧轮失败清理在旧代不发远端 cancel、不标记不安全、不 drain 新队列。
+  保留可恢复远端 ID 时，新建对象仍通过正常 `load/resume` 恢复（严格假 Agent
+  `FAKE_ACP_STRICT=1` 验证）。
+- **ACP 重复进入 / 会话冲突拒绝**（P1-2）：同一活动会话重复 `__aenter__` 在任何
+  状态变更与 RPC 前抛 `AcpSessionConflictError`（同时是 `RuntimeError`/
+  `ValueError` 子类），外层上下文保持可用；`rt.session(thread_id, cwd=...)`
+  不同 cwd 不再静默复用；`bind_session` 发现远端 `new_session` 返回已被其他活动
+  会话占用的重复 ID 时拒绝覆盖并只清理自身临时缓存，不误关/误清原对象。
+- **LLM 流建立阶段受取消与绝对截止时间约束**（P1-3）：`_open_stream` 将建流调用
+  与读取共用同一绝对 deadline 和 `cancel_event`（`_race` + `asyncio.timeout`），
+  `chat.cancel()` / `release_session()` / `runtime.close()` / 超时 / 外层任务取消
+  都能中止等待中的 `async def transport` 协程并及时收尾；单终态、失败不写历史、
+  流资源 `aclose`、等锁任务与追踪任务清理均有回归；同步线程 transport 的真实限制
+  写入 README/VALIDATION（线程内同步阻塞不可强制中断）。
+- **LLM 排队请求在发起时绑定模型**（P1-4）：`ask` / `stream` / `stream_events`
+  在进入会话锁等待前捕获模型快照（`stream` 改为调用即捕获并返回异步生成器），
+  之后同 ID 别名在排空期间通过 `runtime.session(model=...)` 切换不会改投已发起/
+  已排队请求；切换后新发起请求使用新模型，历史与锁仍共享不被拆散。README 明确
+  说明空闲/活跃时同 ID 切换模型对后续请求的别名语义。
+- **LLM Runtime 启停竞态**（P2-5）：`start()` / `close()` 由 `_lifecycle_lock`
+  串行化，关闭后早先启动任务不能复活 Runtime；并发 `start()` 只创建一个共享
+  `AsyncClient`；取消启动会通过完成回调关闭线程稍后产出的孤儿 client；构造失败
+  可重启；`close()` 幂等且清理活动任务。生命周期代际仍在 `close()` 递增使旧会话
+  永久失效。
+- **三协议文本字段类型严格校验**（P2-6）：新增 `coerce_text`，只接受字符串（或
+  `None`/缺失），OpenAI Chat 保留合法文本分块数组并逐块校验 `text` 必须为字符串；
+  OpenAI Responses / Anthropic 的流式 `delta`、内容块 `text` 与非流式文本字段
+  遇对象/数字/混合非法块明确失败（`llm_invalid_text_type`），不再 `str(dict)` 把
+  异常类型当正文成功或写入下一轮历史。
+- **验证**：新增 `tests/test_round5_acp.py`（6 项）与 `tests/test_round5_llm.py`
+  （14 项）共 20 项回归；修复前复现 34 个断言失败 + 1 个错误，修复后全部通过。
+  完整依赖环境 763 项（747 通过/16 跳过/0 失败），无扩展依赖 venv 763 项
+  （579 通过/184 跳过/0 失败），两套均无 ResourceWarning/悬挂任务；
+  `git diff --check` 通过；wheel 仍 60 entries（含 DSH JS 资源），基础 /
+  `acp,llm` / `codex,dsh` 三组干净 venv `pip check` 与取消 `PYTHONPATH` 的
+  site-packages 导入冒烟通过。真实 DSH 握手复验通过、`new_session` 仍受上游
+  `koffi.node` 阻塞；原生 `openai_codex` 仍未安装，PLAN 两项保持未勾选。
+
+### 第四轮审核修复（P1-1 ~ P1-4 / P2-5 ~ P2-8）
+
+- **ACP 不安全会话有限内存不重新信任**（P1-1）：`mark_unsafe()` 容量耗尽时提升
+  隔离代际并清空当前代记录，旧代/未知 ID 保守禁止 `load/resume`；当前代新建会话
+  记录安全代际；固定 64KB 布隆过滤器跨代记住已隔离 ID，`new_session` 返回重复旧
+  ID（含跨代）不再清除风险标记；`load_session`/`resume_session` 自身也拒绝不安全
+  ID（不向远端发送 `load/resume`）。`SessionState` 新增向后兼容的
+  `resume_invalidated` 字段，`checkpoint` 持久化失效状态，重启/换 Runtime/
+  SessionManager/Runner 恢复前直接新建（`session_invalidated`）；真实取消未确认
+  路径与重复 ID 均覆盖。
+- **LLM Runtime 关闭后旧会话不可继续发请求**（P1-2）：`close()` 开始即置关闭
+  标记并永久失效全部会话句柄（递增生命周期代际），有界等待活跃与等锁任务收尾；
+  会话锁获取与传输入口双重校验生命周期，关闭后新增 HTTP 调用为 0；旧 Session
+  在 Runtime 重新 `start()` 后仍不可复活；`release_session` / `close_session` /
+  LRU 淘汰同样使旧句柄失效，同逻辑 ID 不出现两把可执行锁；默认 HTTP 与注入
+  transport 的 `ask`/`stream`/`stream_events`、关闭幂等与无悬挂任务均验证，
+  关闭时活动任务在 `close()` 返回前已完成。
+- **OpenAI Responses 终态协议事件与内部状态联合校验**（P1-3）：流式
+  `response.completed` 必须显式 `status=completed`；`queued` / `in_progress` /
+  未知 / 缺失 `status` / 矛盾状态（completed 事件配 incomplete 状态或
+  incomplete_details）均不得成功；`response.incomplete` 缺少内部 `status` 时按
+  `incomplete_details.reason` 归类（如输出长度限制），不再回落 `normal`；
+  `response.failed` / `response.cancelled` 事件优先失败；非流式同样严格校验
+  status 与 incomplete_details，空对象 `{}` 仍按既有空响应不完整语义处理；
+  正常响应、usage 与唯一终态保留，失败不写历史且不重试。真实本地 HTTP Mock 覆盖
+  ask/stream、缺失字段、冲突字段、部分正文 + 后续 `[DONE]`。
+- **ACP MCP URL/查询/userinfo/头/环境凭据统一脱敏**（P1-4）：集中收集启动
+  环境、显式 `acp.env`、MCP URL 查询值/userinfo（含 URL 编码与解码变体）、MCP
+  headers/env 与已记录秘密；`transport._redact` 支持编码变体、URL userinfo/
+  查询参数通用掩码与敏感 key=value 掩码；`spawn_agent` 将 MCP 秘密纳入 stderr
+  脱敏集合；`new_session` / `load_session` / `resume_session` / `list_sessions`
+  / `start()` 认证 / MCP 参数校验 / cancel 与 close 失败日志 / prompt 失败事件 /
+  Journal / SessionState 全部收口；公开异常消息、`error`、异常链格式化不含明文；
+  脱敏失败返回固定占位符，绝不回退明文，保留异常类型与原因分类。
+- **ACP 逐轮 Skills 与显式能力校验**（P2-5）：`ask` / `stream` / `stream_events`
+  逐轮显式 `skills` 在提交前 fail-closed 拒绝（远端 prompt 次数为 0）；
+  `stream_events`/`session` 不再通过 `**kwargs` 静默吞掉 `model`/`sandbox`/
+  `mcp_servers`/`effort` 等显式能力；上层正常默认参数（`allow_user_input` /
+  `yield_items` / `drain_timeout`）不误拒绝；LLM `stream_events`/`session` 同步
+  收紧显式能力参数。
+- **LLM 空闲过期与模型选择修正**（P2-6）：缓存命中前先判断空闲过期再刷新访问
+  时间，改用单调时钟；`session_home_exists` 与实际可恢复状态一致（过期/关闭/
+  失效返回 False 并移除）；缓存会话显式指定新 `model` 时按契约更新后续请求
+  模型，不再静默发往旧模型；历史所有权与宿主历史注入不重复。
+- **LLM 在用引用保护与串行锁**（P2-7）：仍在上下文内 / 持锁 / 排队任务对应的
+  会话不被 LRU 淘汰，允许容量暂时超限并在退出上下文后及时回收；同 ID 再次获取
+  返回同一对象与同一把锁，并发提交实测最大并发 1；上下文进入引用计数，嵌套
+  退出不会误取消外层在途请求；旧句柄被淘汰后永久失效。
+- **ACP 未知会话统计与关联存储有界**（P2-8）：`UpdateRouter` 淘汰 pending 会话时
+  同步清理对应溢出明细，诊断表带上限（默认 256）；`dropped`/`orphaned` 汇总
+  保留；`closed` / `pending` / `closed_maxsize` 及重复关闭均有界；新增单会话
+  文本/思考合并 UTF-8 字节预算（`acp.update_queue_max_bytes`，默认 1 MiB），
+  条数未满但字节超限时明确标记溢出并由 Session 判定不完整失败，不静默截断已入队
+  正文。
+- **同连接多轮与 `keep` 边界**：仅支持同一连接内多轮的 Agent（无 load/resume）
+  同一上下文连续两轮保留历史，跨上下文与 Runner 跨轮明确新建（Runner 通过上下文
+  摘要注入衔接，不谎称原生续接）；`session_close_policy="keep"` 在无恢复能力时
+  修正为关闭，避免远端会话泄漏。
+- **验证**：新增 `tests/test_round4_acp.py`（18 项）与 `tests/test_round4_llm.py`
+  （13 项，纯 parser 测试在无 httpx 环境也运行）等共 31 项第四轮回归；完整依赖
+  环境 743 项（727 通过/16 跳过/0 失败）与无扩展 venv 743 项（569 通过/174 跳过/
+  0 失败）通过；wheel 重建 60 entries（含 DSH JS 资源），8 组干净 venv 安装矩阵
+  `pip check` 全通过，取消 `PYTHONPATH` 实测导入路径为各 venv `site-packages`；
+  真实 Codex ACP 3 项可选联调复跑通过，真实 DSH 握手通过但 `new_session` 仍受
+  上游 `koffi.node` 阻塞（不假报通过）。
+
+### 第三轮审核修复（P1-1 ~ P1-6 / P2-1 ~ P2-7）
+
+- **直接 SessionManager 跨账号会话隔离**（P1-1）：`effective_runtime_identity()`
+  统一收敛自动身份与调用方附加身份（幂等合并，外部身份不能覆盖自动身份）；
+  `SessionManager.resume()` / `resume_detailed()` 直接调用自动计算扩展后端身份，
+  `checkpoint` 保存实际有效身份；扩展后端旧存档缺少身份时保守新建
+  （`runtime_identity_missing`），绝不向新账号发送旧原生 ID 的 `load`；原生
+  codex/dsh 旧语义不变。ConversationRunner / RuntimePool / StepRunner /
+  TaskAgentScope 统一口径，不再重复拼接。
+- **ACP 取消后绝不误报成功**（P1-2）：每轮独立 `cancel_event`，`_prompt_stream`
+  同时等待 prompt / update / 取消；`cancel()` 被接受后即使远端忽略取消并返回
+  `end_turn`、延迟确认、继续发迟到正文、权限等待中取消或远端退出，都只产出唯一
+  `turn.cancelled` 并抛 `HarnessCancelledError`；已提交的成功终态不被迟到取消
+  覆盖；取消通知并发共享同一发送任务，区分通知送达与远端确认停止；无法确认时
+  按原生 ID 标记不可复用。
+- **ACP 队列溢出不静默丢正文**（P1-3）：`UpdateRouter` 改为有界 `UpdateQueue`：
+  队满时正文/思考增量保序合并（容量 1/2/10 下 100 条增量完整保留）、usage 快照
+  取最新；无法合并的关键事件（工具/未知等）标记会话溢出并计数，Session 收尾前
+  判定为 `HarnessIncompleteTurnError`，绝不残缺成功；按会话区分溢出诊断；
+  慢消费者不阻塞其他会话。
+- **LLM 空响应/纯空白不再伪造成功**（P1-4）：三协议流式与非流式统一要求有效
+  正文（空串/纯空白/仅元数据/仅 usage/仅结束标志均失败，不写历史）；合法空格
+  与代码块内容不受影响。
+- **LLM 终态严格化**（P1-5）：`[DONE]` 只表示传输结束，不替代任何协议的原生
+  完成事件；Responses 要求 `response.completed` 有效状态，Anthropic 要求
+  `message_delta.stop_reason` + `message_stop`；`response.failed` /
+  `response.incomplete` / `max_tokens` / `tool_use` / 拒绝等非正常原因不被后续
+  普通结束标记覆盖；迟到正文/重复终态/异常后完成均按首个终态与失败语义处理；
+  非流式同步判定。
+- **显式能力需求 fail-closed**（P1-6）：新增 `HarnessUnsupportedCapabilityError`；
+  ACP 显式 `sandbox` / `model` / `skills` 在创建会话前拒绝（标准 ACP 无法保证，
+  不静默扩大权限）；`acp.mcp_servers` 按握手协商的传输类型校验后实际传给
+  `new_session` / `load_session` / `resume_session`；LLM 拒绝显式 `sandbox` /
+  `skills`（`model` 支持会话级覆盖）；SessionManager / ConversationRunner /
+  StepRunner / 直接 Runtime 路径一致，第三方后端保持旧兼容行为。
+- **LLM 会话缓存有界**（P2-1）：`llm.max_sessions`（默认 128）+ 空闲回收
+  `session_idle_seconds`（默认 1800）+ LRU；正在执行的会话不淘汰；
+  `release_session()` / `close_session()` 显式释放；`Runtime.close()` 中止在途
+  请求并关闭 HTTP 客户端；淘汰后 `session_home_exists=False`，历史不跨会话泄漏。
+- **ACP 路由/不安全集合生命周期**（P2-2）：已关闭会话的迟到事件不重建常驻队列
+  （有界关闭集合）；未知会话预注册事件进入有界临时缓存；不安全 session ID 集合
+  有界 LRU；锁/包装对象/队列统一释放；缓存淘汰不触碰已进入/持锁会话。
+- **有效环境变量进入身份**（P2-3）：启动环境解析与身份计算共用
+  `resolve_launch_env`（预设 + 白名单继承 + 显式 env）；`CODEX_HOME`、
+  `DSH_HOME`、`HOME`/`USERPROFILE`、显式允许的认证类环境变量、非本机 LLM 代理
+  变量纳入受控摘要；`PATH`/`TEMP` 等噪声变量不触发重建。
+- **ACP 会话关闭/恢复边界**（P2-4）：退出上下文时，支持原生恢复且安全的会话保留
+  远端原生会话（只释放本地包装/队列），不支持恢复或不可复用时关闭；
+  `acp.session_close_policy`（auto/close/keep）与 `chat.close_native()` 显式控制；
+  Runtime 关闭保留持久会话的可恢复可能；严格假 Agent 验证 close 后旧 ID 失效、
+  `resume_unsupported` / `resume_not_found`、跨 Runtime 重启恢复、缓存键/锁重绑。
+- **ACP 非正常停止原因**（P2-5）：`end_turn` 唯一成功；`max_tokens` →
+  `AcpOutputLimit`、`max_turn_requests` → `AcpTurnLimit`、`refusal` →
+  `AcpRefusal`、缺失 → `AcpMissingStopReason`、未知 → `AcpStopReason`；保留原始
+  `stop_reason`；部分输出仍可展示但终态明确失败。
+- **脱敏与认证**（P2-6）：权限回调异常日志只记类型不记消息/堆栈；ACP 错误文本与
+  取消日志脱敏（env / MCP 头与环境凭据 / Bearer / sk-*）；认证方法发现与显式
+  `auth_method_id` 选择、认证失败提示（含可用方法）；MCP 凭据不进日志/事件/
+  存档；LLM api_key/extra_headers 不进事件、Journal、SessionState。
+- **稳定性与回归测试**（P2-7）：新增 `test_identity_direct.py`、
+  `test_acp_round3.py`、`test_llm_round3.py`、`test_stability_round3.py`；覆盖
+  多 Runtime/多 Session 并发、进程崩溃隔离、慢消费者隔离、取消后立即新任务、
+  同原生会话双包装对象竞争与共享不安全状态、多次 RuntimePool 启停、25 次会话
+  创建释放、1000 会话缓存有界、无任务/连接泄漏；契约测试扩展为 LLM 三协议 +
+  ACP 三预设。
+
+### 第二轮审核修复（P1-1 ~ P1-9）
+
+- **LLM 默认非流式 ask() 修复**（P1-1）：消除 `timeout` 重复传参导致的
+  `TypeError`；单次 timeout 统一优先于配置默认值；默认 httpx 路径通过本地
+  HTTP Mock Server 对三协议（openai-chat / openai-responses / anthropic）
+  实测；HTTP 401/403/429/5xx/连接失败/超时/无效 JSON/空响应均映射为包内异常，
+  不泄漏响应体、不重复请求。
+- **LLM 流式整体 deadline**（P1-2）：单次 timeout 覆盖配置默认值并覆盖整个
+  turn（心跳/零碎事件不能延长）；超时关闭实际 HTTP 请求、抛 `HarnessTimeoutError`、
+  不写成功历史、不遗留任务/连接/生成器；`AsyncClient` 构造放到线程中避免
+  阻塞事件循环。
+- **LLM 取消真正中断阻塞 HTTP**（P1-3）：请求头等待与响应体读取均与
+  `cancel_event` 竞速，流式与非流式 `ask()` 都可立即取消；取消不产生
+  `TURN_COMPLETED`、不写历史、不污染下一轮、不影响其他会话；同会话并发串行。
+- **ACP 超时/取消通知远端**（P1-4）：超时、主动取消、调用方提前 `aclose`、
+  外部任务取消、进程异常等统一清理：发送 `session/cancel`、有界等待远端停止、
+  清理任务/队列；非正常中止按原生 session ID 标记不可安全复用；清理不覆盖原始
+  异常，每轮最多发送一次取消；记录 `last_abort_notified/confirmed`。
+- **ACP 同会话并发锁竞态**（P1-5）：拿到原生 session 锁后重新检查安全状态；
+  安全状态按真实原生 session ID 在 Runtime 层管理，多个包装对象无法绕过；
+  等锁任务取消不影响持锁任务。
+- **运行时身份全配置覆盖**（P1-6）：`resolve_runtime_identity` 对整份有效
+  config 做结构化规范化摘要，覆盖 `dsh_home`、env 值、`env_allowlist`、
+  permissions 字典值、回调身份、LLM `extra_headers` 等；`runtime_fingerprint`
+  改用结构化 JSON 序列化避免分隔符碰撞；身份自动贯穿 Scope / RuntimePool /
+  ConversationRunner / SessionManager / SessionState / 恢复流程；原生
+  codex/dsh 仍用旧 `config_fingerprint`；旧存档读取兼容。
+- **LLM 完成原因严格判定**（P1-7）：Anthropic 保存 `message_delta.stop_reason`，
+  `message_stop` 不覆盖工具/长度/拒绝原因，并识别 `tool_use` 内容块；
+  OpenAI Responses 识别 function_call / incomplete / failed / refusal；
+  OpenAI Chat 识别 tool_calls / function_call / length / content_filter；
+  三协议非流式 `ask()` 同样执行这些判定；未成功请求不写历史。
+- **ACP 动态能力协商接入运行路径**（P1-8）：解析真实 SDK `InitializeResponse`
+  （snake/camel 兼容）为 `AcpNegotiatedCapabilities`（loadSession/resume/list/close、
+  MCP 传输、authMethods、prompt 能力）；注册表静态能力注入实例；
+  `effective_capabilities` 收窄 resume/MCP/认证信息；SessionManager 恢复逻辑
+  使用实例有效能力；实例协商互不污染全局注册表；上下文窗口 `usage_update`
+  与 PromptResponse token 用量分开上报。
+- **ACP 恢复失败分类**（P1-9）：`load_session` 按异常分类：仅「不支持 / 会话
+  不存在」走可解释新建；认证/权限/连接/协议错误抛 `AcpResumeError` 不静默新建；
+  区分 load / resume / list / close 支持；恢复成功不声称历史已重放；
+  SessionManager 如实上报 `resumed=False` + reason 并 checkpoint 新 ID；
+  旧原生 ID 不再映射到新建会话。
+
+### 其他可靠性补齐
+
+- ACP Runtime `start()` 并发安全、`close()` 幂等、全部调用有界等待；关闭时
+  清理会话缓存/锁/路由队列；会话数量上限淘汰；Windows 子进程树清理（taskkill
+  /T 在父进程存活时执行并验证后代退出）；stderr 诊断捕获（脱敏）。
+- ACP 权限审批返回官方 `RequestPermissionResponse(outcome=...)` 包装（真实双向
+  允许/拒绝已联调）；回调线程执行 + 超时 + 异常默认拒绝；队列有界背压。
+- LLM 传输：显式 `stream` 元数据判定；`classify_http_error` 接入请求路径；
+  同步自定义 transport 放线程执行；不自动重试已交付请求。
+- LLM 会话：逻辑会话 ID；同会话串行；历史预算（`max_history_turns` /
+  `max_history_chars`）防止无限增长；内存会话恢复（Runtime 存活期内可续接，
+  关闭后走新建 + 宿主历史注入）；system/developer 角色按协议映射。
+- 架构整理：`backends/acp/{transport,capabilities,permissions}.py`、
+  `backends/llm/{transport,sse,history}.py` 与 `backends/llm/providers/`
+  三协议子模块；保留原有导入路径。
+- 版本统一：`pyproject.toml` / `agent_harness.__version__` / CHANGELOG 统一
+  为 1.7.0（未发布工作版本）。
+
+### 运行可靠性修复（第一轮审核后 P1/P2）
+
+- **ACP 等待竞态**（P1-1）：prompt 完成与 update 到达改为 `asyncio.wait` 双等待，整体 deadline 控制，不再出现"已返回却空等 timeout"；prompt 完成后有界 drain。
+- **运行时身份闭环**（P1-2）：新增 `resolve_runtime_identity(backend, config)`，由包自动计算扩展后端身份（含 command/args/env 值/凭据摘要），贯通 TaskAgentScope / ConversationRunner；原生 codex/dsh 仍用旧 `config_fingerprint`。换程序/换账号不再误复用 runtime。
+- **ACP 同会话并发**（P1-6）：按原生 sessionId 加互斥锁，同会话串行、不同会话并行。
+- **LLM 非阻塞 HTTP**（P1-3）：`llm` extra 启用 `httpx==0.28.1`，用 `AsyncClient.stream` 做真正异步流式；基础包仍零强制依赖，可注入 transport 保留。HTTP 异常分类（401/403/429/5xx/timeout/connect）。
+- **LLM 断流检测**（P1-4）：三种协议必须收到有效完成信号（finish_reason / response.completed / message_stop）；半截正文抛 `HarnessIncompleteTurnError`，绝不写入成功历史。
+- **取消机制**（P1-5）：ACP 取消走 `session/cancel` + 有界等待，取消后会话标记不可安全复用；LLM 取消置位 cancel_event 关闭实际 HTTP 响应。
+- **能力三层模型**（P2-1）：ACP initialize 协商结果按实例保存；新增 `effective_capabilities()` = 静态声明 ∩ 协商 ∩ 宿主允许，不回写全局 spec。
+- **ACP 会话 ID 绑定**（P2-2）：新建后把临时缓存键换成真实原生 ID，关闭后释放缓存/锁；ACP usage 改用 SDK 真实字段 total_tokens/input_tokens/output_tokens（P2-3）。
+- **LLM 逻辑会话 ID**（P2-4）：新建会话生成 `llm_<uuid>` 稳定逻辑 ID；基础历史每轮都带、失败轮不入历史（P2-5）；有状态 SSE 解码器支持跨行 event / 多行 data / [DONE]（P2-6）；工具请求/length/内容过滤明确失败，不伪造成功（P2-7）。
+- **测试与交付**：新增 `tests/test_fault_injection.py`（14 项针对性复现）；ACP 契约测试在缺 SDK 时整类跳过（P2-8）；PLAN.md 勾选实际完成项；干净环境验证基础包/llm/acp extras 安装矩阵。
+
+### 真实 DSH ACP 联调（dsh 0.3.0rc2，2026-12-21）
+
+- 环境：`D:\Py312`（Python 3.12.10）、`deepseek-harness-sdk` / `deepseek-harness-runtime-bin` **0.3.0rc2**（本机由 0.2.1rc2 升级）、`agent-client-protocol==1.1.0`、Windows。
+- 本地 Mock 模型网关：Anthropic Messages SSE（`POST /v1/messages`、`x-api-key`、模型 `deepseek-v4-flash`），通过 `acp.env` 注入 `DEEPSEEK_BASE_URL` / `DEEPSEEK_API_KEY`，临时 `DSH_HOME` + 临时工作目录，未写用户项目。
+- 实测通过：initialize 协商（`protocol_version=1`、`load_session=False`、`resume_session=True`、`list_sessions=True`、`close_session=True`、`mcp_transports=('http',)`）；`session/new`；连续两轮 `text.delta` + `usage.updated` + `turn.completed`（第二轮模型请求 `roles=[user, assistant, user]` 携带上一轮回复）；关闭 runtime 后用同一 `DSH_HOME` 重启并 `session/resume` 成功（`resumed=True`，请求带首轮助手回复）。
+- 修复：dsh 0.3.0rc2 对未知会话 `session/resume` 返回 `Invalid params: session is not resumable: <id>`，原分类命中 `invalid params` → `protocol` 直接抛 `AcpResumeError`；`transport.classify_resume_error` 将 `not resumable` / `cannot be resumed` 归为 `not_found`，走「新建并重绑」，认证/权限/连接/协议错误仍继续抛错；新增 2 项分类回归用例。
+- 实测边界：DSH **ACP profile 不做 token 级增量推送**——模型侧 0.203s 已输出首片段、1.016s 第二段，客户端直到 2.610s `message_stop` 才收到唯一一条 `agent_message_chunk`（整段「你好，世界」）。真 token 级流式仍只在 SDK 路径（`--patch` 桥接）；ACP 通道按「单条 text.delta + 终态」如实映射，不伪造流式。
+- 仍未验证：真实模型调用/计费、真实 dsh 下的工具/思考/取消/权限审批（本轮 Mock 只回纯文本）、codex-acp 适配器（本机未装）。
+
+## 1.6.0 (未发布)
+
+### 通用 LLM 直连（openai-chat / openai-responses / anthropic）
+
+- 新增 `backends/llm/`：`LlmRuntime` / `LlmSession` + 三协议 provider 适配器（请求序列化 / SSE 流解析 / usage 映射）。初版曾用 stdlib urllib（零强制依赖）；1.7 已替换为可选依赖 `httpx.AsyncClient`（`[llm]` extra），基础包仍零强制依赖。
+- `build_llm_agent(config=...)` 走注册表 `create_extended_registry(llm=True)`；首版**不执行** Shell / 文件写入 / MCP / Skills / 工具请求，收到工具请求不伪造成功。
+- 复用已有 `protocol` 配置名（openai-chat / openai-responses / anthropic），不自动拼接版本路径；api_key 只进请求头，不落日志/事件/状态。
+- 历史所有权：宿主 `history` 只注入一次，后续轮次带本会话 user/assistant 对，恢复不重复注入；无 usage 时不伪造零费用。
+- `llm` extra 保持空槽位（无外部依赖）；三协议用本地模拟服务验证流式/非流式/上下文/取消/计量。
+
+## 1.5.0 (未发布)
+
+### 通用 ACP 后端（stdio JSON-RPC）
+
+- 新增 `backends/acp/`：runtime / session / client / events / permissions / config / presets，基于官方 `agent-client-protocol`（导入名 `acp`，钉 1.1.0）。
+- 三个预设：`dsh-acp`（`dsh --profile acp`，需显式 `DSH_HOME`）、`codex-acp`（Zed 的 codex-acp 适配器，非原生）、`acp`（命令由可信宿主配置，默认关闭）。
+- `spawn_agent_process` + `acp.Client` 回调；按 session_id 路由 update，同会话串行 prompt；取消走 `session/cancel` 不杀进程；stdout 只走 JSON-RPC 帧，诊断走 stderr。
+- 事件映射：agent_message_chunk → text.delta、agent_thought_chunk → reasoning.delta、tool_call(_update) → tool.*；终态由 `PromptResponse.stop_reason` 单独生成，交 TerminalPolicy 统一处理；usage_update 是上下文快照，不当作本轮计费。
+- 权限审批默认拒绝（DeniedOutcome），仅宿主 handler 显式返回已知 optionId 才放行；环境变量最小白名单继承。
+- 假 ACP server 实测：握手 / 创建 / 流式文本+工具 / 唯一终态 / ask / 多会话隔离 / cancel / 权限拒绝 / ConversationRunner 接入全通过；dsh-acp profile 存在性已验证，真实会话与 codex-acp 因凭据/适配器环境限制记为未验证项。
+
+## 1.4.0 (未发布)
+
+### 兼容扩展基础（注册表 / 身份 / 能力 / 依赖）
+
+- 新增 `create_extended_registry(*, acp=False, llm=False)`：从默认表创建**独立实例**，按需注册扩展后端；老入口 `create_default_registry().names() == ("codex","dsh")` 不变。
+- 新增 `resolve_target(backend, *, transport=None, registry=None)`：transport `sdk/acp` 解析到规范注册名（codex+acp→codex-acp、dsh+acp→dsh-acp）；未启用/冲突提前报错，禁止静默改走默认基座；贯通 `build_agent` / `TaskAgentScope.get`（均加可选参数）。
+- 新增 `runtime_fingerprint()`（独立于 `config_fingerprint`，后者输出逐字不变）：覆盖规范注册名/程序/参数/环境键/权限/模型/地址/协议/凭据，敏感值只进受控哈希。
+- `SessionState` 加带默认值字段 `runtime_identity` / `provider`（1.3.0 存档可读）；`resume_detailed`/`checkpoint` 贯通身份，不符则新建会话并给原因；修复「仅注入 scope 时能力查询用默认表」的不一致。
+- `HarnessCapabilities` 加带默认值字段 `mcp_carrier_locations` / `capabilities_negotiated`（位置参数兼容）；`mcp.placement_supported` 保留 codex/dsh 旧行为，未知/扩展后端改 fail-closed（堵住「非 codex 即放行 query」）。
+- pyproject 新增独立 `acp` / `llm` extras；基础零强制依赖、codex/dsh/all 行为不变。
+- 新增 `tests/test_compat_baseline.py` 等升级守卫测试；全量测试 421 → 500。
+
 ## 1.3.0 (2026-12-20)
 
 ### MCP 凭据承载扩展（header / query / env）

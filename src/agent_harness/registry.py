@@ -88,7 +88,24 @@ class HarnessRegistry:
         logger_: Any = None,
         **kwargs: Any,
     ) -> Any:
-        return self.get(name).build(config=config, logger_=logger_, **kwargs)
+        spec = self.get(name)
+        instance = spec.build(config=config, logger_=logger_, **kwargs)
+        # P1-8：把注册表静态能力注入支持能力协商的实例（不回写全局 spec，
+        # 不向第三方工厂强加不兼容参数——只调用可选 setter/写可选属性）。
+        cap = spec.capabilities
+        if cap is not None:
+            setter = getattr(instance, "set_declared_capabilities", None)
+            if callable(setter):
+                try:
+                    setter(cap)
+                except Exception:  # noqa: BLE001 - 能力注入失败不影响构建
+                    logger.warning("注入静态能力失败: backend=%s", name, exc_info=True)
+            elif hasattr(instance, "_declared_capabilities"):
+                try:
+                    instance._declared_capabilities = cap
+                except Exception:  # noqa: BLE001
+                    pass
+        return instance
 
 
 def create_default_registry() -> HarnessRegistry:
@@ -135,6 +152,8 @@ def create_default_registry() -> HarnessRegistry:
             resume_scope="thread",
             resume_requires=("session_id", "model"),
             portable_export=True,
+            # MCP 凭据承载：codex 原生支持 header/env，不支持 URL query（实测）。
+            mcp_carrier_locations=("header", "env"),
         ),
     ))
     reg.register(HarnessSpec(
@@ -164,6 +183,86 @@ def create_default_registry() -> HarnessRegistry:
             resume_scope="session",
             resume_requires=("session_id", "cwd", "model", "skills", "sandbox"),
             portable_export=True,
+            # MCP 凭据承载：dsh 原生支持 header/query/env（实测 0.2.1rc2）。
+            mcp_carrier_locations=("header", "query", "env"),
         ),
     ))
+    return reg
+
+
+# ---- 扩展后端（B1，1.4）------------------------------------------------
+# codex 的 MCP 承载能力也在此显式声明（与 mcp.placement_supported 的实测一致）。
+# 老的 create_default_registry() 语义逐字不变：names() == ("codex", "dsh")。
+
+#: 扩展注册名 → (模块路径, 工厂函数名)。模块在阶段 C/D 才落地，这里延迟 import。
+_EXTENDED_FACTORIES: dict[str, tuple[str, str]] = {
+    "codex-acp": ("backends.acp", "build_codex_acp_agent"),
+    "dsh-acp": ("backends.acp", "build_dsh_acp_agent"),
+    "acp": ("backends.acp", "build_acp_agent"),
+    "llm": ("backends.llm", "build_llm_agent"),
+}
+
+
+def _lazy_extended_factory(module_path: str, builder: str):
+    """延迟 import 扩展后端工厂；模块未安装时给清晰错误（不静默走默认基座）。"""
+    import importlib
+
+    def _factory(*, config=None, logger=None, **kwargs):
+        try:
+            mod = importlib.import_module(f".{module_path}", package="agent_harness")
+        except ImportError as exc:
+            raise ImportError(
+                f"扩展后端 {module_path!r} 不可用：{exc}。"
+                "请安装对应 extras（agent-harness[acp] / [llm]）或确认该后端已实现。"
+            ) from exc
+        build = getattr(mod, builder, None)
+        if build is None:
+            raise ImportError(f"{module_path} 缺少工厂函数 {builder}")
+        return build(config=config, logger=logger, **kwargs)
+
+    return _factory
+
+
+def create_extended_registry(*, acp: bool = False, llm: bool = False) -> HarnessRegistry:
+    """从默认表创建**独立实例**，按需注册扩展后端（codex/dsh 语义不变）。
+
+    老入口 :func:`create_default_registry` 永远只含 codex/dsh；调用方显式开启
+    扩展时，本函数才注册 codex-acp / dsh-acp / acp（acp=True）或 llm（llm=True）。
+    工厂延迟 import，只有真正 build 时才加载对应模块 —— 未安装SDK的干净环境
+    也能安全拿到注册表、查询能力。
+
+    扩展后端的能力声明保守默认（resume=False 等）；真实能力待阶段 C/D 落地后
+    在对应模块内细化。重复注册保护与 :class:`HarnessRegistry` 一致。
+    """
+    reg = create_default_registry()
+    from .capabilities import HarnessCapabilities
+
+    names: list[str] = []
+    if acp:
+        names += ["codex-acp", "dsh-acp", "acp"]
+    if llm:
+        names += ["llm"]
+    for name in names:
+        module_path, builder = _EXTENDED_FACTORIES[name]
+        if name == "llm":
+            # LLM 直连：原生事件通道；会话续接仅限同进程 Runtime 存活期（内存
+            # 会话，无磁盘持久化），Runtime 关闭后走新建 + 宿主历史注入。
+            cap = HarnessCapabilities(
+                event_stream=True,
+                resume=True,
+                resume_scope="session",
+                resume_requires=("session_id", "model"),
+                capabilities_negotiated=False,
+            )
+        else:
+            # ACP 协议层静态声明（与 backends.acp.capabilities 保持一致）：
+            # 原生事件通道 + cancel + 会话恢复（实例握手后由协商结果收窄）。
+            from .backends.acp.capabilities import default_acp_capabilities
+
+            cap = default_acp_capabilities()
+        reg.register(HarnessSpec(
+            name,
+            _lazy_extended_factory(module_path, builder),
+            capabilities=cap,
+        ))
     return reg

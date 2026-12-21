@@ -18,9 +18,13 @@ API 与平台现有 `core.agent` 逐字一致：
 
 from __future__ import annotations
 
+#: 包版本（与 pyproject.toml / CHANGELOG.md 保持一致；1.7.0 为未发布工作版本）
+__version__ = "1.7.0"
+
 from .capabilities import (
     ExecutionReport,
     HarnessCapabilities,
+    effective_capabilities,
     SandboxLevel,
     SandboxScope,
     SkillReport,
@@ -29,7 +33,12 @@ from .capabilities import (
     UserInputAnswer,
     UserInputRequest,
 )
-from .config import FINGERPRINT_FIELDS, config_fingerprint
+from .config import FINGERPRINT_FIELDS, config_fingerprint, runtime_fingerprint
+from .identity import (
+    effective_runtime_identity,
+    resolve_pool_fingerprint,
+    resolve_runtime_identity,
+)
 from .contracts import (
     AgentBackend,
     AgentRuntime,
@@ -46,6 +55,7 @@ from .errors import (
     HarnessNotStartedError,
     HarnessTimeoutError,
     HarnessTurnFailedError,
+    HarnessUnsupportedCapabilityError,
     classify_error,
 )
 from .events import (
@@ -81,8 +91,19 @@ from .handoff import (
     append_turn,
 )
 from .pool import RuntimePool, SessionLease
-from .registry import HarnessRegistry, HarnessSpec, create_default_registry
-from .scope import CLOSE_TIMEOUT, TaskAgentScope, build_agent, resolve_backend
+from .registry import (
+    HarnessRegistry,
+    HarnessSpec,
+    create_default_registry,
+    create_extended_registry,
+)
+from .scope import (
+    CLOSE_TIMEOUT,
+    TaskAgentScope,
+    build_agent,
+    resolve_backend,
+    resolve_target,
+)
 # 会话状态抽象（P0，2026-12-07）：零 SDK / 零 Django 依赖
 from .session import ResumeResult, SessionManager
 from .session_state import EMPTY_STATE, SessionEvent, SessionState
@@ -96,12 +117,14 @@ from .session_store import (
 )
 
 __all__ = [
+    "__version__",
     "AgentBackend",
     "AgentRuntime",
     "AgentSession",
     "HarnessRuntime",
     "HarnessSession",
     "HarnessCapabilities",
+    "effective_capabilities",
     "SandboxLevel",
     "SandboxScope",
     # 流式块契约用 StreamChunkSpec 这个名字；不要与 codex.service.StreamChunk
@@ -115,9 +138,11 @@ __all__ = [
     "HarnessRegistry",
     "HarnessSpec",
     "create_default_registry",
+    "create_extended_registry",
     "TaskAgentScope",
     "build_agent",
     "resolve_backend",
+    "resolve_target",
     "CLOSE_TIMEOUT",
     # 会话状态抽象
     "SessionState",
@@ -147,6 +172,7 @@ __all__ = [
     "HarnessCancelledError",
     "HarnessTurnFailedError",
     "HarnessIncompleteTurnError",
+    "HarnessUnsupportedCapabilityError",
     "DuplicateTurnError",
     "ExecutionPhase",
     "TerminalPolicy",
@@ -156,6 +182,10 @@ __all__ = [
     "classify_error",
     "FINGERPRINT_FIELDS",
     "config_fingerprint",
+    "runtime_fingerprint",
+    "resolve_runtime_identity",
+    "effective_runtime_identity",
+    "resolve_pool_fingerprint",
     # 多会话并发池（0.5.0）
     "RuntimePool",
     "SessionLease",

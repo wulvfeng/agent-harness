@@ -33,8 +33,17 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .capabilities import HarnessCapabilities
+from .errors import HarnessUnsupportedCapabilityError
 from .handoff import TaskContext
+from .identity import (
+    NATIVE_BACKENDS,
+    effective_runtime_identity,
+    resolve_runtime_identity,
+)
 from .registry import HarnessRegistry
+
+#: 内置扩展后端：显式能力需求必须严格校验（第三方后端保持旧兼容行为）
+_KNOWN_EXTENDED_BACKENDS = frozenset({"acp", "codex-acp", "dsh-acp", "llm"})
 from .scope import TaskAgentScope
 from .session_state import SessionEvent, SessionEventKind, SessionState
 from .session_store import SessionStore, create_default_session_store
@@ -74,6 +83,9 @@ class _LiveContext:
     skills: tuple[str, ...] = ()
     sandbox: str = ""
     runtime: Any = None
+    # B2：扩展后端的可比较目标身份 / LLM provider（默认空 = 老后端，不参与比对）
+    runtime_identity: str = ""
+    provider: str = ""
     last_seen: float = field(default_factory=time.time)
 
 
@@ -123,6 +135,12 @@ class SessionManager:
     def _capabilities(self, backend: str) -> HarnessCapabilities:
         reg = self._registry
         if reg is None:
+            # B1：仅注入 scope 时从 scope 的注册表取能力，保证「构建后端」与
+            # 「查询能力」用同一份表（扩展后端只注入 scope 时不会被误判成默认表）。
+            scope_reg = getattr(self._scope, "registry", None)
+            if scope_reg is not None:
+                reg = scope_reg
+        if reg is None:
             from .registry import create_default_registry
 
             reg = create_default_registry()
@@ -136,6 +154,26 @@ class SessionManager:
     def _runtime_method(runtime: Any, name: str) -> Callable[..., Any] | None:
         fn = getattr(runtime, name, None)
         return fn if callable(fn) else None
+
+    @staticmethod
+    def _effective_identity(
+        backend: str, config: dict[str, Any] | None,
+        runtime_identity: str = "", provider: str = "",
+    ) -> tuple[str, str]:
+        """计算本次调用实际生效的运行时身份与 provider（P1-1）。
+
+        扩展后端（非 codex/dsh）由包自动计算安全身份，调用方传入的身份只能
+        追加不能覆盖；原生后端保持旧行为（调用方身份原样，空串 = 不参与比对）。
+        """
+        key = str(backend or "").strip().lower()
+        extra = str(runtime_identity or "")
+        prov = str(provider or "")
+        if key in NATIVE_BACKENDS:
+            return extra, prov
+        identity = effective_runtime_identity(key, config, extra)
+        if not prov and key == "llm" and isinstance(config, dict):
+            prov = str(config.get("protocol") or "")
+        return identity, prov
 
     def _fingerprint_mismatch(
         self, state: SessionState, cap: HarnessCapabilities,
@@ -190,6 +228,8 @@ class SessionManager:
         model: str = "",
         skills: Any = (),
         sandbox: str = "",
+        runtime_identity: str = "",
+        provider: str = "",
     ) -> Any:
         """恢复（或新建）一个会话，返回**已 __aenter__ 的** chat（简版入口）。
 
@@ -208,6 +248,7 @@ class SessionManager:
         result = await self.resume_detailed(
             key, backend=backend, config=config, cwd=cwd,
             model=model, skills=skills, sandbox=sandbox,
+            runtime_identity=runtime_identity, provider=provider,
         )
         return result.chat
 
@@ -254,6 +295,8 @@ class SessionManager:
         skills: Any = (),
         sandbox: str = "",
         user_input_handler: Any = _UNSET,
+        runtime_identity: str = "",
+        provider: str = "",
     ) -> ResumeResult:
         """恢复（或新建）会话并返回 :class:`ResumeResult`。
 
@@ -279,18 +322,38 @@ class SessionManager:
         allow_input = (
             user_input_handler is not _UNSET and user_input_handler is not None
         )
+        # P1-1：直接调用 SessionManager 时也自动计算扩展后端安全身份（不依赖
+        # 宿主手填 runtime_identity）；原生后端保持旧语义。
+        eff_identity, eff_provider = self._effective_identity(
+            backend, config, runtime_identity, provider,
+        )
+        backend_key = str(backend or "").strip().lower()
+        extended = backend_key not in NATIVE_BACKENDS
+        cap = self._capabilities(backend)
+        # P1-6：内置扩展后端显式 Skills 需求在不支持时提前失败（不静默忽略）；
+        # 第三方后端保持旧行为（不破坏已有第三方调用）。
+        if (
+            backend_key in _KNOWN_EXTENDED_BACKENDS
+            and skill_tuple
+            and not (cap.apply_skills or cap.skills_at_session_start)
+        ):
+            raise HarnessUnsupportedCapabilityError(
+                "skills",
+                f"后端 {backend!r} 不支持 Skills 注入（显式请求 {len(skill_tuple)} 个）",
+                backend=str(backend),
+            )
         state = await self._store.load(key)
         prev_backend = state.backend if state is not None else ""
         prev_session_id = state.session_id if state is not None else ""
         prev_context = state.context if state is not None else ""
         prev_task_context = dict(state.task_context) if state is not None else {}
-        cap = self._capabilities(backend)
 
         async def _fresh(reason: str) -> ResumeResult:
             chat = await self._new_session(
                 key, backend=backend, config=config, cwd=cwd, model=model,
                 skills=skill_tuple, sandbox=sandbox, reason=reason,
                 user_input_handler=user_input_handler,
+                runtime_identity=eff_identity, provider=eff_provider,
             )
             return ResumeResult(
                 chat=chat, resumed=False, reason=reason,
@@ -305,9 +368,33 @@ class SessionManager:
             reason = "no_state" if state is None else "resume_unsupported"
             return await _fresh(reason)
 
+        # P1-1：持久化的失效会话（取消未确认 / 原生关闭）禁止自动恢复，
+        # 在触碰 runtime / 发送 load/resume 之前直接新建。
+        if state.resume_invalidated:
+            return await _fresh("session_invalidated")
+
         # 指纹校验（换基座 / 换模型等 → 新会话）
         if state.backend and state.backend != backend:
             return await _fresh(f"backend: {state.backend!r} != {backend!r}")
+        # P1-1：扩展后端身份校验 —— 换程序/账号/参数/权限/回调时禁止复用旧
+        # 原生 session_id。扩展后端必须两边都有可靠身份：旧存档缺少身份时
+        # 采用保守策略（新建），绝不凭空身份加载旧原生会话。
+        if extended:
+            if not eff_identity:
+                return await _fresh("runtime_identity_unavailable")
+            if not state.runtime_identity:
+                return await _fresh("runtime_identity_missing")
+            if state.runtime_identity != eff_identity:
+                return await _fresh(
+                    f"runtime_identity: {state.runtime_identity!r} != {eff_identity!r}"
+                )
+        elif state.runtime_identity and state.runtime_identity != eff_identity:
+            # 原生后端旧兼容：仅在存档带身份时比对（空串 = 老存档，跳过）
+            return await _fresh(
+                f"runtime_identity: {state.runtime_identity!r} != {eff_identity!r}"
+            )
+        if state.provider and state.provider != eff_provider:
+            return await _fresh(f"provider: {state.provider!r} != {eff_provider!r}")
         mismatch = self._fingerprint_mismatch(
             state, cap, backend=backend, model=model, cwd=cwd,
             skills=skill_tuple, sandbox=sandbox,
@@ -316,9 +403,15 @@ class SessionManager:
             return await _fresh(mismatch)
 
         runtime = await self._get_runtime(backend, config, user_input_handler)
+        # P1-8：能力协商结果真正参与恢复判定（例如 ACP 握手声明
+        # loadSession=false 时不得再尝试恢复，直接走可解释的新建）。
+        eff = getattr(runtime, "effective_capabilities", None)
+        if eff is not None and not bool(getattr(eff, "resume", True)):
+            return await _fresh("resume_unsupported")
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skill_tuple,
             sandbox=sandbox, runtime=runtime,
+            runtime_identity=eff_identity, provider=eff_provider,
         )
 
         # home 检测：适配器可选方法；未实现 = 按「在」处理（fail-open，
@@ -365,6 +458,18 @@ class SessionManager:
             allow_user_input=allow_input,
         )
         await chat.__aenter__()
+        # P1-9：恢复失败（不支持/会话不存在/不可复用）时 AcpSession 会新建并
+        # 置 resumed=False；这里必须如实上报 fallback，而不是谎称 resumed。
+        if not bool(getattr(chat, "resumed", True)):
+            reason = str(getattr(chat, "resume_reason", "") or "resume_failed")
+            self._emit("fallback", key, reason)
+            return ResumeResult(
+                chat=chat, resumed=False, reason=reason,
+                previous_backend=state.backend,
+                previous_session_id=state.session_id,
+                context=state.context,
+                task_context=dict(state.task_context),
+            )
         self._emit("resumed", key, f"session_id={state.session_id}")
         return ResumeResult(
             chat=chat, resumed=True, reason="",
@@ -378,7 +483,11 @@ class SessionManager:
         self, key: str, *, backend: str, config: dict[str, Any] | None,
         cwd: str, model: str, skills: tuple[str, ...], sandbox: str,
         reason: str = "", user_input_handler: Any = _UNSET,
+        runtime_identity: str = "", provider: str = "",
     ) -> Any:
+        eff_identity, eff_provider = self._effective_identity(
+            backend, config, runtime_identity, provider,
+        )
         runtime = await self._get_runtime(backend, config, user_input_handler)
         cap = self._capabilities(backend)
         allow_input = (
@@ -387,6 +496,7 @@ class SessionManager:
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skills,
             sandbox=sandbox, runtime=runtime,
+            runtime_identity=eff_identity, provider=eff_provider,
         )
         chat = runtime.session(
             thread_id=None, cwd=cwd or None, model=model or None,
@@ -455,6 +565,21 @@ class SessionManager:
             # 空 TaskContext 表示「没有任务上下文」：存空 dict，避免持久化一堆空字段
             if TaskContext.from_dict(task_dict).is_empty():
                 task_dict = {}
+        invalidated = False
+        try:
+            prop = getattr(chat, "resume_invalidated", None)
+            if isinstance(prop, bool):
+                invalidated = prop
+            else:
+                invalidated = bool(
+                    getattr(chat, "_native_closed", False)
+                    or getattr(chat, "_unsafe_local", False)
+                )
+            checker = getattr(runtime, "is_unsafe", None)
+            if callable(checker) and session_id:
+                invalidated = invalidated or bool(checker(session_id))
+        except Exception:  # noqa: BLE001 - 无法判定时保守按失效保存
+            invalidated = True
         state = SessionState(
             version=1,
             backend=backend,
@@ -467,6 +592,9 @@ class SessionManager:
             last_active_at=now,
             context=str(context_text or ""),
             task_context=task_dict,
+            runtime_identity=live.runtime_identity,
+            provider=live.provider,
+            resume_invalidated=invalidated,
             payload=payload,
         )
         await self._store.save(key, state)

@@ -358,6 +358,10 @@ class TurnRequest:
     #   提交回答（user.input.resolved）；无人值守任务必须保持 False，否则
     #   遇到提问会被无限期挂起直到取消。
     allow_user_input: bool = False
+    # B2（1.4）：扩展后端的可比较目标身份摘要（runtime_fingerprint 生成）与
+    # LLM provider。空串 = 原生 SDK 后端 / 老调用，不参与会话身份比对，零改动。
+    runtime_identity: str = ""
+    provider: str = ""
 
 
 @dataclass
@@ -674,7 +678,19 @@ class ConversationRunner:
             )
 
         try:
-            fp = config_fp or config_fingerprint(config or {})
+            # P1-1/P1-2：身份计算统一收敛到 identity 模块（幂等合并，避免
+            # ConversationRunner / Pool / SessionManager 重复拼接产生漂移）；
+            # 原生后端保持旧 config_fp 语义。
+            from .identity import effective_runtime_identity, resolve_pool_fingerprint
+
+            fp = resolve_pool_fingerprint(backend, config or {}, config_fp)
+            req_identity = str(getattr(request, "runtime_identity", "") or "")
+            runtime_identity = effective_runtime_identity(
+                backend, config or {}, req_identity,
+            )
+            provider = str(getattr(request, "provider", "") or "")
+            if not provider and backend == "llm":
+                provider = str((config or {}).get("protocol") or "")
             if self.sweep_idle:
                 try:
                     await self._pool.release_idle()
@@ -716,6 +732,8 @@ class ConversationRunner:
                     model=model,
                     sandbox=sandbox,
                     skills=roots,
+                    runtime_identity=runtime_identity,
+                    provider=provider,
                     **resume_kwargs,
                 )
                 chat = result.chat

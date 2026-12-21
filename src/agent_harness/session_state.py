@@ -49,6 +49,17 @@ class SessionState:
     # 结构化任务上下文（0.7.0）：TaskContext.to_dict() 的形态（目标 / 阶段 /
     # 产物 / 决定 / 约束 / 下一步）。与 context 互补，空 dict = 未设置。
     task_context: dict[str, Any] = field(default_factory=dict)
+    # ---- 扩展后端身份（B2，1.4）----
+    # runtime_identity：规范注册名 + 可安全比较的目标身份摘要（由适配层经
+    #   runtime_fingerprint 计算）。空串 = 1.3.0 旧存档 / 原生 SDK 后端，不参与
+    #   比对，保持旧会话可回退。禁止写入密钥或完整环境变量（受控哈希）。
+    runtime_identity: str = ""
+    # provider：LLM 直连的 provider 标识（与 model 一起区分「换供应商/换模型」）。
+    # 空串 = 非 LLM 后端或旧存档。
+    provider: str = ""
+    # resume_invalidated：该原生会话已被隔离/关闭，禁止自动 load/resume
+    # （P1-1：悲观持久化，重启后也不重新信任旧 ID；默认 False 兼容旧存档）。
+    resume_invalidated: bool = False
     # opaque：只有产出它的适配器认识；系统侧只搬运、不解析。
     # bytes 而非 str：各家 home 打包后是二进制（zip），base64 只在 json 落盘时做。
     payload: bytes = b""
@@ -69,6 +80,9 @@ class SessionState:
             "last_active_at": self.last_active_at,
             "context": self.context,
             "task_context": dict(self.task_context or {}),
+            "runtime_identity": self.runtime_identity,
+            "provider": self.provider,
+            "resume_invalidated": bool(self.resume_invalidated),
             "payload_b64": base64.b64encode(self.payload).decode("ascii") if self.payload else "",
         }
 
@@ -97,6 +111,9 @@ class SessionState:
             last_active_at=float(data.get("last_active_at") or 0.0),
             context=str(data.get("context") or ""),
             task_context=dict(raw_task) if isinstance(raw_task, dict) else {},
+            runtime_identity=str(data.get("runtime_identity") or ""),
+            provider=str(data.get("provider") or ""),
+            resume_invalidated=bool(data.get("resume_invalidated") or False),
             payload=payload,
         )
 

@@ -423,6 +423,8 @@ class RuntimePool:
         key: str,
         config_fp: str = "",
         timeout: float | None = None,
+        backend: str | None = None,
+        config: dict[str, Any] | None = None,
     ) -> AsyncIterator[SessionLease]:
         """租一个会话的独占运行时。
 
@@ -435,9 +437,17 @@ class RuntimePool:
         manager（``lease.rebuilt=True``）。lease 体内抛基座崩溃类异常时，
         释放阶段会回收该 runtime，下次请求自动重建。
 
+        ``backend`` / ``config``（1.7，可选）：未传 ``config_fp`` 时由包自动
+        计算运行时身份（扩展后端覆盖完整有效配置）；外部传入旧 ``config_fp``
+        且指定扩展后端时二者合并，保证相同外部指纹下换程序/账号仍能隔离。
+
         ``timeout``：可选等待上限（秒，<=0/None = 不限）。同一会话前一轮未结束、
         或池容量耗尽等待空闲槽位超过上限时，抛 :class:`HarnessTimeoutError`。
         """
+        if backend is not None:
+            from .identity import resolve_pool_fingerprint
+
+            config_fp = resolve_pool_fingerprint(str(backend), config, config_fp)
         lease = await self._acquire(str(owner), str(key), config_fp, timeout=timeout)
         invalidate = False
         try:

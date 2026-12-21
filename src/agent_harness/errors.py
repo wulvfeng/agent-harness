@@ -18,6 +18,7 @@ import asyncio
 __all__ = [
     "HarnessError",
     "HarnessConfigError",
+    "HarnessUnsupportedCapabilityError",
     "HarnessNotStartedError",
     "HarnessTimeoutError",
     "HarnessCancelledError",
@@ -38,6 +39,27 @@ class HarnessConfigError(HarnessError):
     """配置非法（接入点 / provider / 协议 / 缺参数）。"""
 
     kind = "config"
+
+
+class HarnessUnsupportedCapabilityError(HarnessConfigError):
+    """调用方显式要求了后端无法保证的能力（沙盒 / 模型 / Skills / MCP 等）。
+
+    fail-closed：绝不静默忽略或扩大权限。``capability`` 标明被拒绝的能力名，
+    ``backend`` 标明后端名，便于调用方区分「参数非法」与「该后端不支持」。
+    """
+
+    kind = "config"
+
+    def __init__(
+        self, capability: str, message: str = "", *, backend: str = "",
+    ) -> None:
+        self.capability = str(capability or "")
+        self.backend = str(backend or "")
+        super().__init__(
+            message or (
+                f"后端 {self.backend or '?'} 不支持显式能力要求: {self.capability}"
+            )
+        )
 
 
 class HarnessNotStartedError(HarnessError):

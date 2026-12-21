@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-harness"
-version = "1.3.0"
+version = "1.7.0"
 description = "Pluggable abstraction layer for coding-agent harnesses (codex / deepseek-harness / third-party)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -52,6 +52,13 @@ all = [
     "deepseek-harness-runtime-bin==0.3.0rc2",
     "pydantic==2.13.5",
 ]
+# B3（1.4）：扩展后端独立 extras，与 codex/dsh/all 完全隔离。
+# ACP（阶段 C）：官方 SDK agent-client-protocol，导入名 acp；1.1.0 实测通过
+#   spawn_agent_process + Client 回调 + stdio JSON-RPC 全链路，钉版本避免协议漂移。
+# LLM（阶段 D + P1-3）：httpx.AsyncClient 做非阻塞流式，钉版本避免 API 漂移；
+# 基础包仍零强制依赖，只有真正发请求时才 import httpx。
+acp = ["agent-client-protocol==1.1.0"]
+llm = ["httpx==0.28.1"]
 
 [project.urls]
 Homepage = "https://gitee.com/wulvlv666/agent-harness"
