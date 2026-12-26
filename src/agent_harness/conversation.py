@@ -460,10 +460,12 @@ async def _acquire_session(
     config_fp: str,
     timeout: float | None,
     cancel_event: asyncio.Event,
+    model_source: str | None = None,
 ):
     """获取池租约，同时监听取消信号（排队等待阶段点停止也能立即退出）。"""
     cm = pool.session(
         owner=owner, key=key, config_fp=config_fp, timeout=timeout,
+        model_source=model_source,
     )
     enter_task = asyncio.ensure_future(cm.__aenter__())
     cancel_task = asyncio.ensure_future(cancel_event.wait())
@@ -681,13 +683,16 @@ class ConversationRunner:
             # P1-1/P1-2：身份计算统一收敛到 identity 模块（幂等合并，避免
             # ConversationRunner / Pool / SessionManager 重复拼接产生漂移）；
             # 原生后端保持旧 config_fp 语义。
-            from .identity import effective_runtime_identity, resolve_pool_fingerprint
+            from .identity import make_resolved_identity
 
-            fp = resolve_pool_fingerprint(backend, config or {}, config_fp)
             req_identity = str(getattr(request, "runtime_identity", "") or "")
-            runtime_identity = effective_runtime_identity(
-                backend, config or {}, req_identity,
+            # 结构化内部身份：外部 config_fp、显式身份、自动身份字段各自独立，
+            # 调用链各层直接复用已计算结果，不再拼接/拆分字符串。
+            runtime_identity = make_resolved_identity(
+                backend, config or {}, runtime_identity=req_identity, config_fp=config_fp,
             )
+            fp = runtime_identity.pool_fingerprint()
+            model_source = runtime_identity.model_source
             provider = str(getattr(request, "provider", "") or "")
             if not provider and backend == "llm":
                 provider = str((config or {}).get("protocol") or "")
@@ -704,6 +709,7 @@ class ConversationRunner:
                     stack, self._pool, owner=owner_s, key=key_s,
                     config_fp=fp, timeout=self.acquire_timeout,
                     cancel_event=cancel_event,
+                    model_source=model_source,
                 )
                 manager = lease.manager
                 # 拿到独占租约后才创建并绑定本轮输入桥（1.1.1）。

@@ -10,11 +10,22 @@ from __future__ import annotations
 import asyncio
 import logging
 import os as _os
+from dataclasses import dataclass
 from typing import Any
 
 from .config import config_fingerprint
-from .identity import resolve_runtime_identity
+from .errors import HarnessError
+from .identity import (
+    compute_scope_identities,
+    scope_instance_effective_digest,
+    scope_native_base_fp,
+    scope_request_reuses_cached,
+)
 from .contracts import AgentBackend
+from .model_source import (
+    consume_framework_kwargs,
+    model_source_from_config,
+)
 from .registry import HarnessRegistry, create_default_registry
 
 logger = logging.getLogger(__name__)
@@ -160,7 +171,27 @@ def build_agent(
     """
     reg = registry or create_default_registry()
     key = resolve_target(backend, transport=transport, registry=reg)
-    return reg.build(key, config=config, logger_=logger, **kwargs)
+    # 1.8.0：模型来源在配置校验阶段 fail-closed（非法值 / 不支持 / native 冲突）。
+    # 必须先于 reg.build：不让未安装的 SDK 或无效请求把错误拖到构造之后。
+    # 统一消费框架拥有的 model_source / Home 参数：校验一致性后合入有效 config，
+    # 不把框架参数透传给不接受它们的底层 SDK / Runtime 构造函数。
+    effective_config, rest_kwargs = consume_framework_kwargs(
+        key, config, kwargs, capabilities=reg.capabilities(key),
+    )
+    return reg.build(key, config=effective_config, logger_=logger, **rest_kwargs)
+
+@dataclass
+class _InitState:
+    """一个由 Scope 统一拥有的初始化任务及其等待者状态（第四轮审核）。"""
+
+    backend: str
+    identity_key: tuple[str, str, str]
+    fp: str
+    model_source: str
+    task: "asyncio.Task[Any]"
+    waiters: int = 0
+    abandoned: bool = False
+
 
 class TaskAgentScope:
     """任务级 agent 持有者：一个生成任务期间的 agent 池。
@@ -204,6 +235,23 @@ class TaskAgentScope:
         # 每个基座构建时的配置指纹（0.4.0）：get() 收到**不同的显式 config**
         # 时重建实例 —— 修复「config 只在首次构建生效」的静默忽略问题。
         self._config_fps: dict[str, str] = {}
+        # 1.8.0：缓存实例对应的 model_source；模式切换必须重建（即使 config=None）。
+        self._model_sources: dict[str, str] = {}
+        # 1.8.0 第七轮：已缓存实例“创建时的实际有效配置摘要”（只存哈希，不存明文配置/凭据），
+        # 与 _agents / _config_fps 同生共死；用于把旧实例身份与当前请求有效配置比较，
+        # 绝不重读当前默认配置去推断已创建实例的身份。
+        self._effective_digests: dict[str, str] = {}
+        # 1.8.0 第八轮：内置 DSH native 缓存实例的完整原生账号身份维度摘要（与配置快照分离），
+        # 防止运行配置投影相等时覆盖 runtime_identity / native_identity 切换。
+        self._native_base_fps: dict[str, str] = {}
+        # 1.8.0 第二轮审核：防止 close() 与进行中的 start() 并发造成实例残留。
+        self._closed = False
+        # 1.8.0 第四轮审核：每个 backend 最多一个活跃初始化状态，关联有效身份与等待者。
+        self._initializing: dict[str, _InitState] = {}
+        # 唯一共享关闭任务：调用方取消 close() 不会中断 Scope 自己的整体清理。
+        self._close_task: asyncio.Task[None] | None = None
+        # 后台清理任务的强引用集合：完成后移除，确保无未消费异常/无管理任务。
+        self._bg_tasks: set[asyncio.Future[Any]] = set()
 
     async def __aenter__(self) -> "TaskAgentScope":
         return self
@@ -223,17 +271,23 @@ class TaskAgentScope:
         *,
         config: dict[str, Any] | None = None,
         transport: str | None = None,
+        runtime_identity: str = "",
         **kwargs: Any,
     ) -> Any:
         """取（必要时构建并启动）指定基座的 agent。
 
         Args:
             backend: 目标基座；None = 按 settings 默认；支持第三方注册名。
-            config: 接入点配置；None = 系统默认。仅在**首次**构建该基座时生效，
-                之后命中缓存（一个任务内同一基座只有一个实例）。
+            config: 接入点配置；None = 未指定新配置（已有实例时按方向性规则兼容复用；
+                若旧实例是未指定配置创建的默认实例而新请求带显式配置，则重建使新配置生效）。
             transport: 接入方式（``sdk``/``acp``）；省略 = 原默认。缓存 key 用
                 解析后的规范注册名，故 codex 与 codex-acp 是两个独立实例。
-            **kwargs: 透传给工厂（如 `user_input_handler=`），同样只在首次构建生效。
+            runtime_identity: 调用方显式账号/配置身份；仅参与复用判断，不传给
+                SDK 工厂。native 与扩展后端会与自动身份幂等合并；custom
+                codex/dsh 仍按旧 config_fingerprint 语义（忽略该参数）。
+            **kwargs: 透传给工厂（如 `user_input_handler=`）。影响最终运行时配置的
+                合法工厂覆盖参数参与身份判断（变化会触发重建或并发冲突）；动态回调
+                （如 `user_input_handler`）不触发缓存重建。
 
         Returns:
             Any: 已启动的 agent（满足 AgentRuntime 契约）。
@@ -241,72 +295,356 @@ class TaskAgentScope:
         target = resolve_target(
             backend, transport=transport, registry=self._registry,
         )
+        # Home / model_source 工厂参数先合入有效配置，保证缓存身份与最终 SDK 一致。
+        cap = self._registry.capabilities(target) if self._registry is not None else None
+        effective_config, rest_kwargs = consume_framework_kwargs(
+            target, config, kwargs, capabilities=cap,
+        )
+        # 第五轮：缓存复用 fp 与并发初始化 init_identity 统一由 compute_scope_identities
+        # 计算——DSH 内置工厂按最终 merged 运行时投影（真实合并优先级，config 与 kwargs
+        # 同效），其他后端保留 legacy fp 兼容并规范化 model_source / Home 等价形式。
+        builtin_dsh = target == "dsh" and (
+            self._registry is None
+            or getattr(self._registry.get(target).factory, "_builtin_backend", None) == "dsh"
+        )
+        fp, cfg_digest, new_source = compute_scope_identities(
+            target, effective_config, rest_kwargs, runtime_identity,
+            builtin_dsh=builtin_dsh,
+        )
+        init_identity = (new_source, cfg_digest, fp)
         lock = self._locks.get(target)
         if lock is None:
             # 判断与赋值之间无 await，单线程事件循环里天然原子
             lock = asyncio.Lock()
             self._locks[target] = lock
+        old_to_close: Any = None
+        old_closed = asyncio.Event()
+        old_closed.set()
+        state: _InitState | None = None
         async with lock:
+            if self._closed:
+                raise HarnessError("TaskAgentScope 已关闭")
             current = self._agents.get(target)
-            # P1-2：扩展后端用自动身份解析（含 command/凭据值），原生后端
-            # 仍走 config_fingerprint（逐字不变）。
-            fp = resolve_runtime_identity(target, config)
             if current is not None:
                 old_fp = self._config_fps.get(target, "")
-                # 两边都有显式配置且不同 → 重建；config=None / 初次无配置 →
-                # 沿用已有实例（不让不传 config 的调用把已建实例顶掉）。
-                if not (fp and old_fp and fp != old_fp):
+                old_source = self._model_sources.get(target, "custom")
+                # 方向性复用规则（第六轮）：
+                # - 新请求未指定配置（fp 为空，含仅动态回调）→ 沿用已有实例；
+                # - 旧实例为无配置默认实例（old_fp 为空），新请求带显式有效配置 → 重建使新配置生效，
+                #   除非能证明新请求与默认实例的最终运行时配置完全等价；
+                # 1.8.0：custom <-> native 是模式切换，无条件重建。
+                new_base_fp = (
+                    scope_native_base_fp(
+                        target, effective_config, runtime_identity, builtin_dsh=True,
+                    )
+                    if new_source == "native" and builtin_dsh else ""
+                )
+                if (
+                    new_source == old_source
+                    and not getattr(current, "_closed", False)
+                    and scope_request_reuses_cached(
+                        target, fp, cfg_digest, old_fp,
+                        cached_effective_digest=self._effective_digests.get(target, ""),
+                        new_source=new_source,
+                        cached_base_fp=self._native_base_fps.get(target, ""),
+                        new_base_fp=new_base_fp,
+                        effective_config=effective_config, rest_kwargs=rest_kwargs,
+                        runtime_identity=runtime_identity, builtin_dsh=builtin_dsh,
+                    )
+                ):
                     return current
                 self._agents.pop(target, None)
                 self._config_fps.pop(target, None)
-                try:
-                    await asyncio.wait_for(current.close(), timeout=CLOSE_TIMEOUT)
-                    logger.info("agent 基座配置变更，已重建: backend=%s", target)
-                except asyncio.TimeoutError:
-                    logger.warning(
-                        "重建前关闭旧 agent 超时（%ss），子进程可能残留: backend=%s",
-                        CLOSE_TIMEOUT, target,
+                self._model_sources.pop(target, None)
+                self._effective_digests.pop(target, None)
+                self._native_base_fps.pop(target, None)
+                old_to_close = current
+                old_closed = asyncio.Event()
+            active = self._initializing.get(target)
+            if active is not None and (active.task.done() or active.abandoned):
+                # 已完成或已废弃的初始化不再占用当前身份槽；旧任务回调按 state 身份
+                # 判断，不会误删新登记。
+                self._initializing.pop(target, None)
+                active = None
+            if active is not None:
+                if active.identity_key != init_identity:
+                    # 同一 Scope / backend 当前 API 无租约语义，不能为了切换身份关闭
+                    # 已交付或正在初始化的实例；明确拒绝并发身份冲突，绝不返回错误账号。
+                    raise HarnessError(
+                        f"backend={target!r} 正在以另一份有效身份初始化；"
+                        "同一 TaskAgentScope 不支持不同身份并发初始化，"
+                        "请等待当前初始化完成后重试，或为不同账号使用独立 Scope"
                     )
-                except Exception:  # noqa: BLE001 - 关闭失败不阻断重建
-                    logger.exception("重建前关闭旧 agent 失败: backend=%s", target)
-                current = None
-            if current is None:
-                instance = build_agent(
-                    target,
-                    config=config,
-                    logger=self._logger,
-                    registry=self._registry,
-                    **kwargs,
+                state = active
+            else:
+                state = _InitState(
+                    backend=target, identity_key=init_identity,
+                    fp=fp, model_source=new_source, task=None,  # type: ignore[arg-type]
                 )
-                await instance.start()
-                self._agents[target] = instance
-                if fp:
-                    self._config_fps[target] = fp
-                logger.info("agent 基座已启动: backend=%s", target)
-        return self._agents[target]
+                state.task = asyncio.ensure_future(
+                    self._initialize_agent(
+                        target, effective_config, rest_kwargs, fp, new_source,
+                        old_closed, state, cfg_digest=cfg_digest, builtin_dsh=builtin_dsh,
+                        native_base_fp=(
+                            scope_native_base_fp(
+                                target, effective_config, runtime_identity, builtin_dsh=True,
+                            )
+                            if new_source == "native" and builtin_dsh else ""
+                        ),
+                    )
+                )
+                self._initializing[target] = state
+                state.task.add_done_callback(
+                    self._make_init_done_callback(target, state)
+                )
+            state.waiters += 1
+        # 锁外关闭旧实例：close() 无需等待初始化锁，避免长时间 start() 阻塞收尾。
+        if old_to_close is not None:
+            try:
+                await self._close_old_on_rebuild(old_to_close, target)
+            except asyncio.CancelledError:
+                self._release_waiter(target, state)
+                raise
+            finally:
+                old_closed.set()
+        try:
+            # 共享初始化任务由 Scope 拥有，单个等待者取消不得传播给其他等待者。
+            instance = await asyncio.shield(state.task)
+        except BaseException:
+            self._release_waiter(target, state)
+            raise
+        self._release_waiter(target, state)
+        # SDK 吞掉取消信号仍返回成功时，不能把已取消的调用伪装成成功（也不回填缓存）。
+        current_task = asyncio.current_task()
+        if current_task is not None and current_task.cancelling():
+            raise asyncio.CancelledError()
+        if self._closed or self._agents.get(target) is not instance:
+            raise HarnessError("TaskAgentScope 已关闭或初始化结果已失效")
+        return instance
+
+    def _make_init_done_callback(self, target: str, state: _InitState):
+        """仅当登记仍是本 state 时才移除，避免旧任务回调误删新初始化任务。"""
+        def _done(done: "asyncio.Future[Any]") -> None:
+            if self._initializing.get(target) is state:
+                self._initializing.pop(target, None)
+            self._bg_tasks.discard(done)
+            if done.cancelled():
+                return
+            exc = done.exception()
+            if exc is not None:
+                logger.debug(
+                    "agent 基座初始化退出: backend=%s: %s",
+                    target, type(exc).__name__,
+                )
+        return _done
+
+    def _release_waiter(self, target: str, state: _InitState) -> None:
+        """释放一个等待者；最后一个等待者退出时由 Scope 回收未完成的初始化。"""
+        if state.waiters > 0:
+            state.waiters -= 1
+        if state.waiters == 0 and not state.task.done() and not state.abandoned:
+            state.abandoned = True
+            state.task.cancel()
+            self._track_bg_task(state.task, target)
+
+    def _track_bg_task(self, task: "asyncio.Future[Any]", target: str) -> None:
+        """后台清理任务的强引用生命周期管理：完成后移除并安全消费异常。"""
+        def _consume(done: "asyncio.Future[Any]") -> None:
+            if done.cancelled():
+                return
+            exc = done.exception()
+            if exc is not None:
+                if isinstance(exc, HarnessError):
+                    logger.debug(
+                        "后台初始化因 Scope 关闭退出: backend=%s", target,
+                    )
+                else:
+                    logger.warning(
+                        "后台关闭 agent 失败: backend=%s: %s",
+                        target, type(exc).__name__,
+                    )
+
+        if task.done():
+            _consume(task)
+            return
+        self._bg_tasks.add(task)
+
+        def _done(done: "asyncio.Future[Any]") -> None:
+            self._bg_tasks.discard(done)
+            _consume(done)
+
+        task.add_done_callback(_done)
+
+    def _detach_close_task(self, task: "asyncio.Future[Any]", target: str) -> None:
+        self._track_bg_task(task, target)
+
+    async def _initialize_agent(
+        self,
+        target: str,
+        effective_config: dict[str, Any],
+        rest_kwargs: dict[str, Any],
+        fp: str,
+        new_source: str,
+        old_closed: asyncio.Event,
+        state: _InitState,
+        cfg_digest: str = "",
+        builtin_dsh: bool = False,
+        native_base_fp: str = "",
+    ) -> Any:
+        """Scope 拥有的初始化任务：仅在自身仍为当前有效登记且仍有等待者时写缓存。"""
+        await old_closed.wait()
+        instance = build_agent(
+            target,
+            config=effective_config,
+            logger=self._logger,
+            registry=self._registry,
+            **rest_kwargs,
+        )
+        try:
+            await instance.start()
+        except BaseException as exc:
+            externally_cancelled = await self._cleanup_failed_start(instance, target)
+            if externally_cancelled and not isinstance(exc, asyncio.CancelledError):
+                raise asyncio.CancelledError() from exc
+            raise
+        # 写入缓存前确认任务归属、等待者与 Scope 状态：废弃/过期结果绝不回填缓存。
+        if (
+            self._closed
+            or state.abandoned
+            or state.waiters <= 0
+            or self._initializing.get(target) is not state
+        ):
+            await self._cleanup_failed_start(instance, target)
+            raise HarnessError("TaskAgentScope 已关闭或初始化结果已失效")
+        # 在 start 成功且归属校验通过后，从实际创建的实例配置计算创建时摘要，与实例一并登记。
+        eff_digest = scope_instance_effective_digest(
+            target, instance, cfg_digest, builtin_dsh=builtin_dsh,
+        )
+        self._agents[target] = instance
+        if fp:
+            self._config_fps[target] = fp
+        self._model_sources[target] = new_source
+        if eff_digest:
+            self._effective_digests[target] = eff_digest
+        else:
+            self._effective_digests.pop(target, None)
+        if native_base_fp:
+            self._native_base_fps[target] = native_base_fp
+        else:
+            self._native_base_fps.pop(target, None)
+        logger.info("agent 基座已启动: backend=%s", target)
+        return instance
+
+    async def _close_old_on_rebuild(self, agent: Any, target: str) -> None:
+        """重建前关闭旧实例（带超时 / shield / 后台持有，不覆盖调用方取消）。"""
+        close_task = asyncio.ensure_future(agent.close())
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(close_task), timeout=CLOSE_TIMEOUT,
+            )
+            logger.info("agent 基座配置变更，已重建: backend=%s", target)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "重建前关闭旧 agent 超时（%ss），子进程可能残留: backend=%s",
+                CLOSE_TIMEOUT, target,
+            )
+            self._track_bg_task(close_task, target)
+        except asyncio.CancelledError:
+            self._track_bg_task(close_task, target)
+            raise
+        except Exception:  # noqa: BLE001 - 关闭失败不阻断重建
+            logger.exception("重建前关闭旧 agent 失败: backend=%s", target)
+
+    async def _cleanup_failed_start(self, instance: Any, target: str) -> bool:
+        """构造成功但 start 失败/取消时清理实例，绝不覆盖原始异常。
+
+        严格区分「调用方取消当前任务」（current_task().cancelling() > 0）与
+        「清理任务自身抛出 CancelledError」：后者不是外部取消，不得替换原始启动异常。
+        返回是否检测到真实的外部取消。
+        """
+        close_task = asyncio.ensure_future(instance.close())
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(close_task), timeout=CLOSE_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "启动失败后关闭 agent 超时（%ss），后台继续收尾: backend=%s",
+                CLOSE_TIMEOUT, target,
+            )
+            self._track_bg_task(close_task, target)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            externally_cancelled = bool(current is not None and current.cancelling())
+            self._track_bg_task(close_task, target)
+            return externally_cancelled
+        except Exception:  # noqa: BLE001 - 清理失败不得掩盖原始启动异常
+            logger.exception("启动失败后关闭 agent 异常: backend=%s", target)
+        return False
+
+    async def _close_agent(self, agent: Any, target: str) -> None:
+        try:
+            await asyncio.wait_for(agent.close(), timeout=CLOSE_TIMEOUT)
+            logger.info("agent 基座已关闭: backend=%s", target)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "关闭 agent 基座超时（%ss），放弃等待 —— 子进程可能残留: backend=%s",
+                CLOSE_TIMEOUT,
+                target,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("关闭 agent 基座失败: backend=%s", target)
 
     async def close(self) -> None:
-        """关闭池中所有 agent 并释放资源（幂等）。
+        """幂等关闭整个 Scope：所有调用方等待同一个 Scope 拥有的关闭任务。
 
-        关闭失败 / 超时都**不向上抛**：这是收尾路径，抛异常会让「优雅退出」变成
-        「带错误退出」，而调用方此时已无事可做（只能记日志）。超时只警告子进程
-        可能残留，便于排查。
+        单个 close() 调用方被取消只取消自己的等待，不中断整体清理；
+        后续再次 close() 可以继续等待同一关闭流程，已启动实例不会残留。
         """
-        targets = list(self._agents)
-        for target in targets:
+        self._closed = True
+        if self._close_task is None:
+            self._close_task = asyncio.ensure_future(self._do_close())
+        await asyncio.shield(self._close_task)
+
+    async def _do_close(self) -> None:
+        """唯一实际关闭流程：有界取消初始化任务并关闭所有已缓存实例。"""
+        init_tasks = [
+            state.task for state in list(self._initializing.values())
+            if not state.task.done()
+        ]
+        for state in self._initializing.values():
+            state.abandoned = True
+        for task in init_tasks:
+            task.cancel()
+        if init_tasks:
+            _done, pending = await asyncio.wait(
+                init_tasks, timeout=CLOSE_TIMEOUT,
+            )
+            for task in pending:
+                self._track_bg_task(task, "init")
+            for task in init_tasks:
+                if task.done() and not task.cancelled():
+                    # done_callback 已消费异常，这里再取一次防止告警
+                    task.exception()
+
+        to_close: list[tuple[str, Any]] = []
+        for target in list(self._agents):
             agent = self._agents.pop(target, None)
-            if agent is None:
-                continue
-            try:
-                await asyncio.wait_for(agent.close(), timeout=CLOSE_TIMEOUT)
-                logger.info("agent 基座已关闭: backend=%s", target)
-            except asyncio.TimeoutError:
-                logger.warning(
-                    "关闭 agent 基座超时（%ss），放弃等待 —— 子进程可能残留: backend=%s",
-                    CLOSE_TIMEOUT,
-                    target,
-                )
-            except Exception:  # noqa: BLE001
-                logger.exception("关闭 agent 基座失败: backend=%s", target)
-        self._locks.clear()
+            if agent is not None:
+                to_close.append((target, agent))
         self._config_fps.clear()
+        self._model_sources.clear()
+        self._effective_digests.clear()
+        self._native_base_fps.clear()
+        if to_close:
+            tasks = [
+                asyncio.ensure_future(self._close_agent(agent, target))
+                for target, agent in to_close
+            ]
+            _done, pending = await asyncio.wait(tasks, timeout=CLOSE_TIMEOUT)
+            for task in pending:
+                self._track_bg_task(task, "close")
+            for task in tasks:
+                if task.done() and not task.cancelled():
+                    task.exception()
+        self._locks.clear()

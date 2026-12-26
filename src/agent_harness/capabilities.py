@@ -74,11 +74,28 @@ class HarnessCapabilities:
     # ---- P1-8（1.7）：握手协商出的认证需求（只读信息，不伪造支持）----
     # 空 = 未协商 / Agent 未声明认证方式；非空 = 该 Agent 声明的可用认证方法 id。
     auth_methods: tuple[str, ...] = ()
+    # ---- 1.8.0：模型来源能力 ----
+    # 该后端支持哪些 model_source。默认只有 custom：第三方适配器不改代码仍保持
+    # 兼容（不会因为新增字段而被迫实现 native）。需要 native 的后端显式声明。
+    supported_model_sources: tuple[str, ...] = ("custom",)
+    # native 模式下是否允许调用方指定模型 id（只选择原生 Provider 支持的模型，
+    # 不切换认证来源 / 不注入自定义 Provider）。ACP 等不能保证的后端保持 False。
+    native_model_override: bool = False
+    # 运行时是否实现可选的 check_auth()（认证状态检测）；默认 False。
+    auth_status_check: bool = False
 
     def supports_mcp_carrier(self, location: str) -> bool:
         """该基座是否声明支持指定凭据承载位置（保守：未声明即不支持）。"""
         return str(location or "").strip().lower() in {
             str(x).strip().lower() for x in self.mcp_carrier_locations
+        }
+
+    def supports_model_source(self, source: Any) -> bool:
+        """是否声明支持某个模型来源（接受 ModelSource / 字符串；非法值返回 False）。"""
+        value = str(getattr(source, "value", source) or "").strip().lower()
+        return value in {
+            str(getattr(x, "value", x)).strip().lower()
+            for x in (self.supported_model_sources or ())
         }
 
     def supports(self, level: SandboxLevel) -> bool:

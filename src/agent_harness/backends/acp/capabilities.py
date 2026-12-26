@@ -39,6 +39,10 @@ def default_acp_capabilities() -> Any:
         resume_scope="session",
         resume_requires=("session_id", "cwd", "model", "sandbox"),
         capabilities_negotiated=True,
+        # 1.8.0：ACP 外部 Agent 自己管理模型认证；native 不注入 custom 凭据。
+        # 标准 ACP 没有可验证的模型选择接口，故 native 模式不允许指定 model。
+        supported_model_sources=("custom", "native"),
+        native_model_override=False,
     )
 
 

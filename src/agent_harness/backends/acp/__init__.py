@@ -34,7 +34,10 @@ __all__ = [
 
 
 def _build(backend: str, config: dict[str, Any] | None, logger: Any, **kwargs: Any) -> AcpRuntime:
-    return AcpRuntime(backend, config=config, logger_=logger, **kwargs)
+    from ...model_source import consume_framework_kwargs
+
+    effective_config, rest_kwargs = consume_framework_kwargs(backend, config, kwargs)
+    return AcpRuntime(backend, config=effective_config, logger_=logger, **rest_kwargs)
 
 
 def build_codex_acp_agent(*, config=None, logger=None, **kwargs) -> AcpRuntime:

@@ -131,7 +131,9 @@ def _write_immutable(
     return False
 
 
-def install_stream_bridge(dsh_home: str, *, log: logging.Logger) -> str | None:
+def install_stream_bridge(
+    dsh_home: str, *, log: logging.Logger, patch_dir: str | os.PathLike[str] | None = None,
+) -> str | None:
     """安装（或复用）内容寻址的桥接插件与 patch，返回 patch 路径（失败返回 None）。"""
     home = str(dsh_home or "").strip()
     if not home:
@@ -145,10 +147,10 @@ def install_stream_bridge(dsh_home: str, *, log: logging.Logger) -> str | None:
     patch_name = f"{STREAM_BRIDGE_PATCH_PREFIX}-{patch_digest}.yml"
 
     try:
-        patch_dir = Path(home) / "patches"
-        patch_dir.mkdir(parents=True, exist_ok=True)
-        plugin_path = patch_dir / plugin_name
-        patch_path = patch_dir / patch_name
+        target = Path(patch_dir) if patch_dir is not None else Path(home) / "patches"
+        target.mkdir(parents=True, exist_ok=True)
+        plugin_path = target / plugin_name
+        patch_path = target / patch_name
         with _home_lock(home):
             if not _write_immutable(plugin_path, plugin_text, log=log):
                 return None

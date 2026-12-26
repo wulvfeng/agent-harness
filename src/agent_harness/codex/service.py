@@ -113,7 +113,7 @@ except ImportError:  # pragma: no cover
 # 文本工具（路径压缩 / 截断）与 dsh 侧**共用同一份实现** —— 各写一份已经漂移过一次
 # （dsh 压了路径、codex 只截断，界面风格不一致）。core.text 是纯函数模块、无框架依赖，
 # 对本层的「不反向依赖 core.agent」原则没有影响。
-from ..errors import HarnessError
+from ..errors import HarnessConfigError, HarnessError
 from ..events import AgentEvent, iter_agent_events
 from ..skills import enforce_skill_selection as _enforce_skill_selection
 from ..text import (  # noqa: E402  （放在 SDK import 之后，保持既有排版）
@@ -291,6 +291,10 @@ class CodexAgent:
         self._default_approval_mode = default_approval_mode
         self._default_effort = default_effort
         self._max_records = max(1, max_records)
+        # 1.8.0：由 build_codex_agent 按 model_source 设置；直接构造默认 custom。
+        self._model_source = "custom"
+        # native 显式 codex_home 时由此覆盖（不改进程级环境变量）。
+        self._codex_home: str | None = None
         # 用户问答处理器（Phase 5，默认 None = 不改变任何现有行为）。
         # 签名与 SDK 一致：(method, params) -> dict（同步，在 reader 线程内调用，
         # 回调内不要阻塞或等待其他通知，否则会卡住整个通知流）。
@@ -359,8 +363,15 @@ class CodexAgent:
                     f"codex 子进程启动超时（{self._start_timeout}s）"
                 ) from None
             except BaseException:
-                # 回滚循环记录，允许在正确的事件循环里重试 start()
+                # 回滚循环记录，允许在正确的事件循环里重试 start()；
+                # 半启动的 client 尚未挂到 self._codex，close() 无法回收，需就地清理。
                 self._loop = None
+                try:
+                    await asyncio.wait_for(
+                        client.__aexit__(None, None, None), timeout=5.0
+                    )
+                except BaseException:  # noqa: BLE001 - 清理失败不得掩盖原始异常
+                    pass
                 raise
             self._codex = client
         self.log.info("codex agent started")
@@ -403,12 +414,15 @@ class CodexAgent:
 
     # ---------------- 会话状态（P0，包内通用会话抽象用） ----------------
 
-    @staticmethod
-    def _session_home() -> Path:
+    def _session_home(self) -> Path:
         """codex 会话归档目录：CODEX_HOME/sessions + archived_sessions。"""
         import os
 
-        return Path(os.getenv("CODEX_HOME") or str(Path.home() / ".codex"))
+        return Path(
+            getattr(self, "_codex_home", None)
+            or os.getenv("CODEX_HOME")
+            or str(Path.home() / ".codex")
+        )
 
     def session_home_exists(self, session_id: str) -> bool:
         """home 里是否已有该 thread 的持久化记录（给 SessionManager 判快路径）。"""
@@ -423,15 +437,94 @@ class CodexAgent:
         """导出会话 payload；非 portable 返回空（就地引用，快路径不打包）。"""
         if not portable:
             return b""
+        if getattr(self, "_model_source", "custom") == "native":
+            # native 复用官方 CODEX_HOME：不把用户目录里的会话/配置打包进
+            # SessionState.payload（避免导出认证文件或跨用户复制会话）。
+            return b""
         from ..session_home import pack_home
 
         return pack_home(self._session_home(), ("sessions", "archived_sessions"))
 
     def import_session(self, state: Any) -> None:
         """把 portable payload 解包回 CODEX_HOME（跨机恢复的慢路径）。"""
+        if getattr(self, "_model_source", "custom") == "native":
+            raise HarnessConfigError(
+                "codex native 模式禁止导入会话 payload：避免覆盖官方 CODEX_HOME 中的配置/凭据"
+            )
         from ..session_home import unpack_home
 
         unpack_home(getattr(state, "payload", b"") or b"", self._session_home())
+
+    async def check_auth(self, *, timeout: float | None = None) -> Any:
+        """用官方 ``AsyncCodex.account()`` 查询当前 Codex 账号状态。
+
+        - 不发起真实模型请求、不登录/退出/刷新凭据（refresh_token 默认 False）；
+        - 只在无法确认 / 超时 / 异常时返回 unknown；不伪造成功；
+        - 返回值只含账号类型（chatgpt / api_key / amazon_bedrock / gcp），
+          不含邮箱、Token 或凭据文件内容。
+        """
+        from ..auth import AuthCheckResult, AuthStatus
+
+        base = {"backend": "codex", "model_source": self._model_source}
+        async def _read() -> Any:
+            await self.start()
+            client = self._codex
+            if client is None:
+                raise RuntimeError("codex client is not started")
+            return await client.account()
+
+        try:
+            if timeout is None:
+                resp = await _read()
+            else:
+                resp = await asyncio.wait_for(_read(), timeout=float(timeout))
+        except asyncio.TimeoutError:
+            return AuthCheckResult(
+                **base, status=AuthStatus.UNKNOWN,
+                message=f"认证状态查询超时（{timeout}s）",
+            )
+        except ImportError:
+            return AuthCheckResult(
+                **base, status=AuthStatus.UNSUPPORTED,
+                message="未安装 openai-codex SDK，无法查询认证状态",
+            )
+        except Exception as exc:  # noqa: BLE001 - 检测失败不伪造成功，也不回显 SDK 文本
+            return AuthCheckResult(
+                **base, status=AuthStatus.UNKNOWN,
+                message=f"认证状态查询失败：{type(exc).__name__}",
+            )
+        account = getattr(resp, "account", None)
+        requires = getattr(resp, "requires_openai_auth", None)
+        if account is None:
+            if requires is True:
+                return AuthCheckResult(
+                    **base, status=AuthStatus.UNAUTHENTICATED,
+                    message="Codex 报告需要登录，但当前没有账号",
+                )
+            return AuthCheckResult(
+                **base, status=AuthStatus.UNKNOWN,
+                message="Codex 未返回账号信息，无法确认认证状态",
+            )
+        root = getattr(account, "root", account)
+        if isinstance(root, dict):
+            kind = root.get("type")
+        else:
+            kind = getattr(root, "type", None)
+        if not kind:
+            return AuthCheckResult(
+                **base, status=AuthStatus.UNKNOWN,
+                message="Codex 账号信息缺少类型，无法确认认证状态",
+            )
+        kind_s = str(kind)
+        auth_method = {
+            "chatgpt": "chatgpt",
+            "apiKey": "api_key",
+            "amazonBedrock": "amazon_bedrock",
+            "gcp": "gcp",
+        }.get(kind_s, kind_s)
+        return AuthCheckResult(
+            **base, status=AuthStatus.AUTHENTICATED, auth_method=auth_method,
+        )
 
     async def __aenter__(self) -> "CodexAgent":
         await self.start()

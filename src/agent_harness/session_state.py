@@ -63,6 +63,10 @@ class SessionState:
     # opaque：只有产出它的适配器认识；系统侧只搬运、不解析。
     # bytes 而非 str：各家 home 打包后是二进制（zip），base64 只在 json 落盘时做。
     payload: bytes = b""
+    # ---- 1.8.0：模型来源 ----
+    # "custom"（默认）/ "native"。1.7.0 及更早存档没有该字段 → 默认 custom，
+    # 保持旧会话可读；native 存档与 custom 存档不能互相续接。
+    model_source: str = "custom"
 
     # ---- 序列化（FileSystemSessionStore 用；也可供系统自建 store 复用） ----
 
@@ -84,6 +88,7 @@ class SessionState:
             "provider": self.provider,
             "resume_invalidated": bool(self.resume_invalidated),
             "payload_b64": base64.b64encode(self.payload).decode("ascii") if self.payload else "",
+            "model_source": str(self.model_source or "custom"),
         }
 
     @classmethod
@@ -115,6 +120,7 @@ class SessionState:
             provider=str(data.get("provider") or ""),
             resume_invalidated=bool(data.get("resume_invalidated") or False),
             payload=payload,
+            model_source=str(data.get("model_source") or "custom"),
         )
 
 

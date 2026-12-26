@@ -15,4 +15,7 @@ __all__ = ["LlmRuntime", "build_llm_agent"]
 
 
 def build_llm_agent(*, config=None, logger=None, **kwargs) -> LlmRuntime:
-    return LlmRuntime(config=config, logger_=logger, **kwargs)
+    from ...model_source import consume_framework_kwargs
+
+    effective_config, rest_kwargs = consume_framework_kwargs("llm", config, kwargs)
+    return LlmRuntime(config=effective_config, logger_=logger, **rest_kwargs)

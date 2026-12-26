@@ -18,8 +18,8 @@ API 与平台现有 `core.agent` 逐字一致：
 
 from __future__ import annotations
 
-#: 包版本（与 pyproject.toml / CHANGELOG.md 保持一致；1.7.0 为未发布工作版本）
-__version__ = "1.7.0"
+#: 包版本（与 pyproject.toml / CHANGELOG.md 保持一致；1.8.0 为未发布工作版本）
+__version__ = "1.8.0"
 
 from .capabilities import (
     ExecutionReport,
@@ -34,6 +34,8 @@ from .capabilities import (
     UserInputRequest,
 )
 from .config import FINGERPRINT_FIELDS, config_fingerprint, runtime_fingerprint
+from .model_source import ModelSource
+from .auth import AuthCheckResult, AuthStatus, check_auth
 from .identity import (
     effective_runtime_identity,
     resolve_pool_fingerprint,
@@ -118,6 +120,10 @@ from .session_store import (
 
 __all__ = [
     "__version__",
+    "ModelSource",
+    "AuthStatus",
+    "AuthCheckResult",
+    "check_auth",
     "AgentBackend",
     "AgentRuntime",
     "AgentSession",

@@ -69,6 +69,15 @@ class AcpRuntime:
         self.backend = backend
         self.config = config or {}
         self._log = logger_ or logger
+        from ...model_source import (
+            ModelSource,
+            model_source_from_config,
+            validate_native_conflicts,
+        )
+        self._model_source = model_source_from_config(self.config)
+        if self._model_source is ModelSource.NATIVE:
+            # native：不注入 custom 模型连接 / 凭据环境；认证交给 Agent 自己。
+            validate_native_conflicts(backend, self.config, allow_model=False)
         self._preset: AcpPreset = resolve_preset(backend, self.config)
         self._max_sessions = max_sessions(self.config)
         self._router = UpdateRouter(
@@ -186,6 +195,17 @@ class AcpRuntime:
     @property
     def auth_methods(self) -> tuple[str, ...]:
         return tuple(self.negotiated_capabilities.auth_methods)
+
+    async def check_auth(self, *, timeout: float | None = None) -> Any:
+        """标准 ACP 没有认证状态查询接口 → 明确 unsupported（不猜测）。"""
+        from ...auth import AuthCheckResult, AuthStatus
+
+        return AuthCheckResult(
+            backend=self.backend,
+            model_source=self._model_source.value,
+            status=AuthStatus.UNSUPPORTED,
+            message="ACP 协议未提供认证状态查询接口（认证方式见 auth_methods）",
+        )
 
     # ---- 生命周期 ------------------------------------------------------
 

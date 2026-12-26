@@ -73,6 +73,16 @@ class LlmRuntime:
     ) -> None:
         self.config = config or {}
         self._log = logger_ or logger
+        from ...model_source import ModelSource, model_source_from_config
+        self._model_source = model_source_from_config(self.config)
+        if self._model_source is ModelSource.NATIVE:
+            # 纯 LLM 直连没有独立 Agent 登录环境：只支持 custom，native fail-closed。
+            raise HarnessUnsupportedCapabilityError(
+                "model_source",
+                "llm 后端是纯模型 API 直连，没有官方 Agent 登录/配置环境，"
+                "不支持 model_source='native'；请使用默认 custom 并提供连接配置。",
+                backend="llm",
+            )
         self.protocol = normalize_protocol(self.config)
         self._injected_transport = transport is not None
         self._transport = transport
@@ -378,6 +388,17 @@ class LlmRuntime:
                 self._evict_one(sid, "idle_expired")
                 return False
         return True
+
+    async def check_auth(self, *, timeout: float | None = None) -> Any:
+        """纯 LLM 直连没有官方 Agent 登录态 → 明确 unsupported。"""
+        from ...auth import AuthCheckResult, AuthStatus
+
+        return AuthCheckResult(
+            backend="llm",
+            model_source=self._model_source.value,
+            status=AuthStatus.UNSUPPORTED,
+            message="llm 直连由调用方管理 API Key；没有官方 Agent 认证状态可查询",
+        )
 
     def _transport_kwargs(
         self, cancel_event: asyncio.Event | None, timeout: float | None,

@@ -1,5 +1,240 @@
 # Changelog
 
+## 1.8.0 (未发布，待独立审核验收)
+
+> 状态：工作版本，尚未发布到 PyPI。
+
+### 新增：Native 原生模型配置模式（默认仍是 custom）
+
+- **ModelSource**：新增 `ModelSource`（custom / native）与 `model_source_from_config()`。
+  不传 / 显式 custom 与 1.7.0 行为逐字一致；非法值抛 `HarnessConfigError`，不静默降级。
+  支持顶层 `config['model_source']` 与 `config['acp']['model_source']`（二者冲突报错）。
+- **统一能力声明**：`HarnessCapabilities` 新增 `supported_model_sources`（默认
+  `('custom',)`，第三方适配器不改代码仍兼容）、`native_model_override`、
+  `auth_status_check`，以及 `supports_model_source()` 查询。codex / dsh / acp 三预设
+  声明 native；llm 仅 custom；native 显式 model 仅 codex / dsh 允许，ACP 拒绝。
+- **Codex native**：不注入 custom `model_provider` / `model_providers.*` /
+  `CODEX_USER_API_KEY` / `base_url` / 窗口覆盖；保留 sandbox、web_search、MCP、
+  `extra.reasoning_effort`；支持显式 `model` 与可选 `codex_home`（只给本次子进程注入
+  `CODEX_HOME`，不改 os.environ）。native 下 portable 导出返回空、导入拒绝。
+- **DSH native**：清除包内 `GEN_DSH_MODEL/PROVIDER/API_KEY/BASE_URL` 默认值，
+  DSH_HOME 走显式 dsh_home > 环境 DSH_HOME > ~/.dsh；不向 SDK 传 provider / api_key /
+  base_url（使用 SDK 自身默认 provider 与 DSH 自己的认证），显式 model 可透传。
+  保留权限、Skills、MCP、流式桥接；生成 patch 写到 `AGENT_HARNESS_CACHE_DIR` 或
+  `~/.agent-harness/dsh-patches/<home摘要>`，不修改官方 DSH_HOME。native 禁止 portable
+  导出/导入。项目锁定 SDK 0.3.0rc2（本机曾安装 0.2.1rc2，历史验证也覆盖
+  0.2.2rc2 / 0.3.0rc2）的 `DeepSeekHarnessConfig` 仍默认
+  `provider="deepseek-official"` / `model="deepseek-v4-flash"`，没有 profile 默认
+  模型查询接口：native 未指定 model 时使用 SDK 自身默认值，不解析 profile 的
+  `agent-default-model`（文档明确）。
+- **ACP native**：不注入 custom 模型连接；`codex-acp` / `dsh-acp` 的 `acp.env` 按
+  后端官方保留变量集合（Home / 认证 / 模型路由）在配置校验阶段拒绝，只报字段名，
+  通用 acp 第三方 Agent 的正常启动配置放行；native 默认额外继承
+  APPDATA / LOCALAPPDATA / XDG_* / GEMINI_CLI_HOME 等官方配置目录（不继承 API Key）；
+  dsh-acp 未显式 dsh_home 时默认 ~/.dsh；保留 auth_method_id 认证握手。
+- **LLM**：capabilities 只声明 custom；`build_agent` / `SessionManager` 在构建前抛
+  `HarnessUnsupportedCapabilityError`，直接构造 LlmRuntime 也拒绝 native。
+- **认证状态检测**：新增 `AuthStatus` / `AuthCheckResult` / `check_auth(runtime)` 与
+  运行时可选 `check_auth()`。Codex 使用官方 `AsyncCodex.account()`（不发起模型请求、
+  不登录/退出/刷新凭据），只返回账号类型；DSH / ACP / LLM 返回 unsupported；失败/
+  超时返回 unknown，不伪造 authenticated，不回显邮箱 / Token。
+- **身份、池与恢复**：custom 旧 `config_fingerprint` 输出不变；native 自动身份包含
+  model_source、原生 home、显式 model/profile、配置摘要与认证相关环境摘要（只回摘要）。
+  `SessionState` 新增 `model_source`（旧存档缺字段 = custom）；custom 与 native 不能
+  互相续接，native 必须 runtime_identity 一致。`RuntimePool` / `TaskAgentScope` 跟踪
+  model_source，custom <-> native 切换即使 config_fp 为空也重建。显式
+  `runtime_identity` / `config_fp` / `config['native_identity']` 可用于同 home 账号切换
+  后的失效重建（不读取 OAuth Token 作为身份）。
+- **验证**：新增 `tests/test_native_model_source.py`（34 项）与
+  `tests/test_native_model_source_lifecycle.py`（14 项）共 48 项；完整环境
+  `883 tests OK (skipped=16)`；无真实模型调用、无登录/退出、无凭据读取。
+  真实 Codex SDK/账号与 DSH 原生登录、Gemini CLI ACP 未做端到端验证（本机无
+  openai-codex / codex CLI，也无授权进行真实登录/付费调用）。
+
+### 第一轮审核问题修复（1.8.0 工作版本内）
+
+- **P1-1 身份变化重建**：SessionManager / TaskAgentScope / RuntimePool /
+  ConversationRunner 统一使用幂等有效身份计算；显式 `runtime_identity`、
+  `config['native_identity']`、原生 Home 变化时关闭旧 Runtime 并重建，custom 旧语义不变。
+- **P1-2 Native 环境变量保护**：按后端保留变量集合拒绝 `mcp_env` / `extra_env` /
+  `acp.env` 中的 Home / 认证 / 路由变量（Windows 大小写不敏感，仅报字段名不回显值），
+  正常 MCP 凭据与第三方 ACP 启动配置继续放行。
+- **P1-3 统一 Home 解析**：str / Path / os.PathLike / 相对路径 / 环境变量 / 官方默认统一
+  规范化，多来源冲突报配置错误；直接构造 `DshRuntime` 的 Session Home、环境校验、
+  patch 目录与 spawn 参数也已统一到同一有效 Home。
+- **P2-1 Custom 指纹等价**：省略 `model_source` 与显式 `custom` 在六后端
+  `resolve_runtime_identity` / `resolve_pool_fingerprint` 中完全一致，与 1.7.0 基准一致。
+- **P3-1 文档版本口径**：修正 README / CHANGELOG / VALIDATION-1.8 中锁定 SDK 版本描述，
+  明确区分项目锁定版本（0.3.0rc2 / 0.179.0）、本机安装版本与历史验证版本。
+- **验证**：新增 43 项审核回归（39 + 4）；完整环境 `926 tests OK (skipped=16)`；
+  锁定 SDK `openai-codex==0.179.0` 与 `deepseek-harness-sdk==0.3.0rc2` 配置契约验证通过。
+
+### 第二轮审核问题修复（1.8.0 工作版本内）
+
+- **P1-1 工厂 overrides 不得覆盖 Native**：`model_source` 正式入口为 `config`；工厂参数
+  重复给出且语义一致允许，冲突或非法值抛 `HarnessConfigError`（只报字段名）。native 下
+  `dsh_home`、`model_catalog`、模型连接字段与保留 env 的 overrides 冲突同样拒绝；
+  portable 导入导出保护与最终 Runtime 模式始终一致；其他工厂入口同步受统一闸门保护。
+- **P2-1 Native Home 优先级**：显式 Home > 宿主官方环境变量 > 官方默认；宿主环境变量
+  可被显式配置覆盖且不再污染身份计算，多个显式来源冲突仍拒绝，不修改 `os.environ`。
+- **P2-2 启动失败资源清理**：`TaskAgentScope` 对构造成功但 `start()` 失败/超时/取消的
+  实例执行带超时的 `close()` 清理，保留原始异常与取消语义，不污染缓存、不回退旧账号；
+  `close()` 与进行中的 `start()` 并发时持锁避免残留；Codex 半启动 client 也就地回收。
+- **P2-3 池身份结构化**：native / 扩展后端池指纹改为 `pool2:<JSON摘要>`，自动身份、
+  外部 `config_fp`、显式 `runtime_identity` 字段独立；调用链内用 `ResolvedIdentity` 传递
+  已计算身份，不再 `split("|")` 去重或 `endswith` 猜测；custom 旧指纹逐字不变。
+- **兼容性边界变化**：`resolve_pool_fingerprint` 对 native/扩展后端不再输出旧 `a|auto`
+  拼接格式（该格式存在字段碰撞）；显式 Home 与宿主环境变量不同不再报冲突（新优先级）。
+- **验证**：新增 29 项第二轮回归；完整环境 `955 tests OK (skipped=16)`；锁定 SDK 配置
+  契约验证与 wheel 源码一致性检查通过。
+
+### 第三轮审核问题修复（1.8.0 工作版本内）
+
+- **P1-1 工厂 Home 参数生效**：`consume_framework_kwargs` 统一把 `dsh_home` /
+  `codex_home` 工厂参数与 `config` / 嵌套显式 Home 合入唯一有效配置，冲突报错、等价
+  接受；`TaskAgentScope.get` 的缓存身份使用同一有效配置，切换 Home 正确重建 Runtime；
+  `llm` 拒绝 Home 参数，SDK 构造函数不收到框架 Home 参数；custom 顶层 `dsh_home`
+  合并行为同步修正。
+- **P2-1 有界初始化与关闭**：各 backend 初始化作为独立任务跟踪，`TaskAgentScope.close()`
+  主动取消并有界等待初始化任务，不再等待初始化锁；已关闭 Scope 不会回填延迟完成的
+  Runtime；不响应取消的第三方 SDK 由后台强引用集合持有并消费异常，Scope 等待有明确上限。
+- **P2-2 取消来源区分**：仅当 `current_task().cancelling() > 0` 时认定为外部取消；
+  清理任务自身抛 `CancelledError` 不再覆盖原始启动异常；后台清理任务有强引用生命周期
+  管理、完成后移除引用、无未消费异常。
+- **P2-3 重复 model_source 统一消费**：公共入口校验通过后消费框架拥有的 `model_source`
+  参数，六内置后端行为一致，不再向 `CodexAgent` / `AcpRuntime` / `LlmRuntime` 透传导致
+  `TypeError`；第三方适配器合法 kwargs 仍原样透传。
+- **验证**：新增 25 项第三轮回归；完整环境 `980 tests OK (skipped=16)`；并发与取消
+  用例连续 5 次复跑通过；1.7.0 六后端 Custom 身份/指纹对照与锁定 SDK 配置契约验证通过。
+
+### 第四轮审核问题修复（1.8.0 工作版本内）
+
+- **P1-1 并发身份隔离**：`TaskAgentScope` 初始化任务由 Scope 统一拥有并关联有效身份
+  （model_source + 有效配置全字段摘要 + 缓存身份）；同身份共享初始化，同 backend 不同
+  身份并发初始化明确抛 `HarnessError`（提示等待完成或使用独立 Scope），绝不返回错误账号
+  实例；顺序身份切换仍按既有语义关闭旧实例并重建；写入缓存前校验任务归属与等待者状态。
+- **P1-2 等待者取消隔离**：等待者通过 `asyncio.shield` 等待共享任务并登记等待者计数，
+  单个等待者取消不影响其他等待者；全部等待者取消后由 Scope 取消并托管未完成初始化，
+  废弃任务不回填缓存；新请求不继承废弃任务。
+- **P2-1 关闭生命周期**：`TaskAgentScope` 持有唯一共享 `close_task`，所有 `close()`
+  等待该任务；调用方取消不中断整体清理，后续 `close()` 可继续等待同一流程，已缓存
+  实例不会残留；不响应取消的第三方 SDK 仍由有界等待与后台强引用集合托管。
+- **验证**：新增 28 项第四轮回归（含真实 DshRuntime 工厂与跨层集成）；核心并发用例
+  连续 20 轮 0 失败；完整环境 `1008 tests OK (skipped=16)`。
+
+### 第五轮审核问题修复（1.8.0 工作版本内）
+
+- **P1 DSH custom 工厂 kwargs 身份缺失（1.7.0 历史遗留缺陷）**：此前 `TaskAgentScope`
+  对 custom codex/dsh 只按 `config_fingerprint(config)` 计算缓存身份，`scope.get("dsh",
+  config={"model": "m"}, api_key="A")` 后再传 `api_key="B"` 会静默复用旧 key 的实例。
+  现按内置 DSH 工厂**真实合并优先级与最终生效配置**计算身份：把 `build_dsh_agent`
+  的配置合并抽取为纯计算函数 `_resolve_dsh_factory_config`（工厂运行行为不变），Scope 对
+  最终运行时配置投影求摘要，覆盖 `api_key` / `base_url` / `model` / `provider` / `api` /
+  `model_catalog` / `dsh_home` / `dsh_bin` / `profile` / `reasoning_effort` /
+  `extra_env` / `mcp_env` / `mcp_servers` 及超时/窗口等静态运行时字段。
+- **合并优先级与无效参数口径**：工厂 kwargs override > `config.extra` 嵌套项 >
+  `config` 顶层字段（`provider_id + protocol` 仅在 config 阶段转换为 `provider`/`api`；
+  kwargs override 里裸写 `provider_id`/`protocol` 不触发路由转换，故不改变最终投影）>
+  settings/环境默认。`extra.dsh_home` 覆盖顶层 `dsh_home`。被高优先级 override 覆盖的
+  低优先级 config 值变化**不**触发重建；同一有效配置经 config 或 override 不同入口传入
+  可正常复用。`user_input_handler` / `logger` / `callback` 等动态对象参数不按 id 纳入
+  身份；凭据只以摘要参与，指纹与异常文本不回显明文 key。非内置同名第三方 `dsh`
+  工厂通过 `_builtin_backend` 标记区分，不强套内置合并逻辑。
+- **P2 model_source 与 Home 等价规范化**：`Scope` 并发初始化身份不再直接使用未规范化的
+  `canonical_config_digest`。新增 `normalize_identity_config()`：custom 省略
+  `model_source` 与 `"custom"` / `ModelSource.CUSTOM` / `None` / `""` / 大小写空白变体 /
+  `acp.model_source` 等价归一；native 的 `"native"` / `ModelSource.NATIVE` / 大小写空白
+  变体与嵌套形式统一；native 已确认一致的 Home 显式来源（后端实际支持的顶层与嵌套槽位）
+  折叠为规范路径，消除 `str`/`Path`、相对/绝对、分隔符、Windows 大小写差异。非法值与
+  顶层/嵌套冲突仍早抛 `HarnessConfigError`，`config=None` 与 `config={}` 并发身份仍区分，
+  且不修改调用方 dict。
+- **缓存与并发边界**：缓存 `fp` 与并发 `init_identity` 共用同一投影摘要。顺序切换有效
+  连接参数会关闭旧实例并新建；同身份不同入口并发共享同一初始化；不同身份（不同 key /
+  Home / `model_source` 等）并发初始化仍明确抛 `HarnessError`。内置六后端的稳定非 callable
+  kwargs（排除动态回调名单）纳入 Scope 身份，Codex/ACP/LLM 上误传的未知连接 kwargs
+  不再被缓存静默吞掉，而是进入工厂按其签名报错；第三方适配器 kwargs 继续原样透传，
+  公共 `resolve_runtime_identity` / `config_fingerprint` 与 custom codex/dsh 的
+  `resolve_pool_fingerprint` 保持 1.7.0 口径。
+- **验证**：新增 `tests/test_native_round5_review.py` 30 项（含真实 `DshRuntime` 工厂
+  mock `start`、六后端等价矩阵、独立子进程锁定 `deepseek-harness-sdk==0.3.0rc2`
+  `DeepSeekHarnessConfig` 与凭据 env 传递验证）；全量 `1038 tests OK (skipped=16)`；
+  核心并发测试 20 轮共 600 次执行 0 失败；`git archive` 对照 1.7.0 公共身份口径一致。
+
+### 第六轮审核问题修复（1.8.0 工作版本内）
+
+- **P1-1 默认实例错误吞掉后续显式配置（历史遗留缺陷修复）**：此前 Scope 复用判断
+  `fp and old_fp and fp != old_fp` 在旧实例为首次 `config=None` 创建的默认实例（`old_fp=""`）时，
+  会把后续显式 `api_key` / `model` / `base_url` / `dsh_home` 等请求直接命中旧实例而静默忽略。
+  新增内部方向性判断 `scope_request_reuses_cached`：新请求未指定配置（`fp` 为空）仍兼容复用；
+  旧实例 `old_fp` 为空而新请求有显式有效配置时，仅在与默认实例最终运行时配置可证等价时复用，
+  否则按既有重建流程关闭旧实例、使用新配置启动（`start` 失败不回退默认账号、不污染缓存）。
+  Custom/Native 模式切换、并发 `None` 与 `{}` 身份区分及前四轮取消/关闭机制保持不变。
+- **P1-2 DSH Custom 工厂 `dsh_home` 优先级回归修复**：`consume_framework_kwargs` 此前把工厂
+  `dsh_home` 提前塞进顶层 `config.dsh_home`，导致 `_merge_endpoint_config` 阶段被
+  `config.extra.dsh_home` 反压（1.7.0 为 `merged.update(overrides)`，工厂 Home 最高）。现对
+  **Custom DSH** 非空工厂 `dsh_home` 在统一消费阶段即覆盖顶层 `dsh_home`，并从拷贝的 `extra`
+  中移除被覆盖的 `dsh_home`（`PathLike` 转 `str`，不修改调用方嵌套 dict，二次消费幂等），恢复：
+  `kwargs.dsh_home > extra.dsh_home > config.dsh_home > settings/默认目录`。Native 严格 Home
+  冲突校验与非 DSH 后端逻辑完全不动；被覆盖的低优先级 Home 变化不再触发 Scope 重建。
+- **验证**：新增 `tests/test_native_round6_review.py` 35 项（真实 `DshRuntime` 工厂、9 宫格
+  Home 矩阵、方向切换矩阵、生命周期/取消/并发竞争及独立子进程锁定
+  `deepseek-harness-sdk==0.3.0rc2` `DeepSeekHarnessConfig.dsh_home` 验证）；全量
+  `1073 tests OK (skipped=16)`；并发与切换关键用例 20 轮共 760 次执行 0 失败；`git archive`
+  1.7.0 对照与 wheel 逐字节一致性/独立导入验证通过（详见 `VALIDATION-1.8.md` 第 12 节）。
+
+### 第七轮审核问题修复（1.8.0 工作版本内）
+
+- **默认 Runtime 创建时有效配置快照（历史错误复用修复）**：第六轮 `scope_request_reuses_cached`
+  在 `old_fp` 为空时通过重读当前 `_resolve_dsh_factory_config(config=None)` 推断旧默认实例身份，
+  当系统默认配置（如 `GEN_DSH_API_KEY` / `GEN_DSH_HOME` / `GEN_DSH_MODEL` / `GEN_DSH_BASE_URL`）
+  从 A 变成 B 后，显式请求 B 会因“与当前默认相等”而错误复用持有 A 的旧 Runtime。现改为：
+  `TaskAgentScope` 内部新增 `_effective_digests`（仅存 16 位哈希摘要，不存明文配置/凭据），
+  在实例 `start()` 成功且归属校验通过后从**实际实例 `instance._config`** 计算并登记，与
+  `_agents`/`_config_fps` 同步淘汰清理与 `close()` 清空；复用比较改为 `cached_effective_digest`
+  与新请求 `cfg_digest` 比较，彻底删除重读当前默认配置的推断。`compute_scope_identities` 对
+  内置 DSH 始终返回请求解析出的 `proj_digest` 作为 `cfg_digest`，但保留 `config=None` 时
+  `fp=""` 的公开兼容行为（因此未指定新配置时仍兼容复用，`None` 与 `{}` 并发仍区分）。
+- **构造窗口一致性**：由于快照取自 `start()` 完成后实际实例的 `_config` 投影，即使 `get()` 进入
+  或关闭旧实例的异步窗口内系统默认配置发生变化，保存的摘要也与新 Runtime 实际持有配置一致。
+- **边界声明**：本修复不提供全局凭据自动热更新或环境轮询；完全未指定新配置的请求继续沿用
+  历史兼容复用，SDK 在更晚子进程启动阶段才读取的外部环境/账号状态变化需调用方显式给参。
+- **验证**：新增 `tests/test_native_round7_review.py` 28 项；全量 `1101 tests OK (skipped=16)`；
+  Native 基线 238 项 OK；核心并发与快照用例 20 轮共 940 次执行 0 失败；1.7.0 对照与锁定
+  `deepseek-harness-sdk==0.3.0rc2` `DeepSeekHarnessConfig` 契约及 wheel 验证通过（见
+  `VALIDATION-1.8.md` 第 13 节）。
+
+### 第八轮审核问题修复（1.8.0 工作版本内）
+
+- **P1 DSH Native 完整账号身份被配置快照覆盖（第七轮引入的回归修复）**：第七轮
+  `scope_request_reuses_cached` 对内置 DSH 只比较 `cfg_digest`（SDK 配置投影摘要），绕过了
+  含 `runtime_identity` 与 `native_identity` 的 `base_fp` 完整身份，导致同一 Home 下切换
+  Native 账号错误复用旧 Runtime。现拆分为两个独立内部维度：Custom 继续沿用第七轮创建时配置
+  快照（`cfg_digest` vs `cached_effective_digest`）与未指定配置兼容规则；Native 必须同时满足
+  `new_base_fp == cached_base_fp`（经内部 `scope_native_base_fp` / 现有
+  `runtime_cache_identity` 结构化计算，覆盖 `native_identity`、`runtime_identity`、原生
+  Home 及配置/环境摘要，不字符串 split、不读 OAuth 文件）和 `cfg_digest == cached_effective_digest`，
+  且实例 `_closed` 为 False。Scope 内部新增 `_native_base_fps`（仅存哈希），与 `_config_fps` /
+  `_effective_digests` 同生共死（`start` 成功且归属校验后登记，淘汰 pop、失败/取消不留痕、
+  `_do_close` 清空）。公开指纹、`SessionState` 格式与异步取消/关闭机制未改。
+- **P2 Windows SDK 子进程测试编码兼容**：第 5、6、7 轮锁定 SDK 测试的子进程环境显式设置
+  `PYTHONIOENCODING=utf-8` 与 `PYTHONUTF8=1`，父进程 `subprocess.run` 显式指定
+  `encoding="utf-8", errors="replace"`，错误消息使用 `(proc.stdout or "")` / `(proc.stderr or "")`
+  避免 GBK 解码异常与 `NoneType` 切片掩盖真实失败；非零退出码仍如实报错并保留中文诊断文本。
+  `_find_locked_dsh_site`（第 7 轮）扩展发现顺序：`AH_LOCKED_DSH_SITE` 显式目录 → 当前 Python
+  环境正常安装且版本精确为 `0.3.0rc2` 的 `importlib.metadata.distribution` → uv 缓存目录；
+  不联网安装、不改全局环境、严格版本匹配、本机锁定契约测试不跳过且实际执行。
+- **附带消除第 2 轮测试固有抖动（仅测试代码，断言不减）**：
+  `test_native_round2_review.py::test_scope_close_during_startup_leaves_no_orphan` 原先在
+  `start()` 立即完成、`close_delay` 作用于 `close()` 的夹具上用固定 `sleep(0.02)` 对赌任务恢复
+  顺序，单测独立连跑实测每 50 次出现 3 次 `HarnessError("初始化结果已失效")` 抖动。改为先
+  `await asyncio.wait_for(task, timeout=2.0)` 确定取得已启动实例再 `await scope.close()`，
+  原有 `instance.closed == 1` 与 `resources == []` 断言一字不减，修复后连跑 100 次 0 失败。
+- **验证**：新增 `tests/test_native_round8_review.py` 26 项（全部基于默认注册表真实内置 DSH 工厂，
+  含 SessionManager + InMemorySessionStore 集成）；Windows 默认解码与 `PYTHONUTF8=1` 双环境
+  全量均为 `1127 tests OK (skipped=16)`；核心身份并发与 SDK 编码专项 20 轮重复 0 失败；1.7.0
+  对照与 wheel 逐字节一致性/独立导入验证通过（详见 `VALIDATION-1.8.md` 第 14 节）。
+
+
 ## 1.7.0 (未发布，待独立审核验收)
 
 > 状态：工作版本，尚未发布到 PyPI。1.4–1.6 条目同样为未发布的开发阶段记录。

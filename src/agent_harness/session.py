@@ -37,9 +37,11 @@ from .errors import HarnessUnsupportedCapabilityError
 from .handoff import TaskContext
 from .identity import (
     NATIVE_BACKENDS,
-    effective_runtime_identity,
+    ResolvedIdentity,
+    make_resolved_identity,
     resolve_runtime_identity,
 )
+from .model_source import ModelSource, model_source_from_config, validate_model_source
 from .registry import HarnessRegistry
 
 #: 内置扩展后端：显式能力需求必须严格校验（第三方后端保持旧兼容行为）
@@ -86,6 +88,7 @@ class _LiveContext:
     # B2：扩展后端的可比较目标身份 / LLM provider（默认空 = 老后端，不参与比对）
     runtime_identity: str = ""
     provider: str = ""
+    model_source: str = "custom"
     last_seen: float = field(default_factory=time.time)
 
 
@@ -158,19 +161,17 @@ class SessionManager:
     @staticmethod
     def _effective_identity(
         backend: str, config: dict[str, Any] | None,
-        runtime_identity: str = "", provider: str = "",
-    ) -> tuple[str, str]:
-        """计算本次调用实际生效的运行时身份与 provider（P1-1）。
+        runtime_identity: Any = "", provider: str = "",
+    ) -> tuple[ResolvedIdentity, str]:
+        """计算本次调用实际生效的结构化运行时身份与 provider。
 
         扩展后端（非 codex/dsh）由包自动计算安全身份，调用方传入的身份只能
-        追加不能覆盖；原生后端保持旧行为（调用方身份原样，空串 = 不参与比对）。
+        追加不能覆盖；原生后端 custom 保持旧行为（调用方身份原样，空串 =
+        不参与比对）。结构化对象在调用链内传递，不重复拼接。
         """
         key = str(backend or "").strip().lower()
-        extra = str(runtime_identity or "")
         prov = str(provider or "")
-        if key in NATIVE_BACKENDS:
-            return extra, prov
-        identity = effective_runtime_identity(key, config, extra)
+        identity = make_resolved_identity(key, config, runtime_identity=runtime_identity)
         if not prov and key == "llm" and isinstance(config, dict):
             prov = str(config.get("protocol") or "")
         return identity, prov
@@ -257,6 +258,8 @@ class SessionManager:
         backend: str,
         config: dict[str, Any] | None,
         user_input_handler: Any = _UNSET,
+        *,
+        runtime_identity: Any = "",
     ) -> Any:
         """取（必要时构建）基座 runtime，并把用户输入处理器挂上去。
 
@@ -272,6 +275,14 @@ class SessionManager:
         kwargs: dict[str, Any] = {}
         if user_input_handler is not _UNSET and user_input_handler is not None:
             kwargs["user_input_handler"] = user_input_handler
+        # 1.8.0 审核修复：显式身份必须进入 Scope 的复用判断（native 与扩展
+        # 后端）。custom codex/dsh 保持旧语义：Scope 只看 config_fingerprint。
+        key = str(backend or "").strip().lower()
+        if runtime_identity and not (
+            key in NATIVE_BACKENDS
+            and model_source_from_config(config) is not ModelSource.NATIVE
+        ):
+            kwargs["runtime_identity"] = runtime_identity
         runtime = await self._scope.get(backend, config=config, **kwargs)
         if user_input_handler is not _UNSET:
             setter = getattr(runtime, "set_user_input_handler", None)
@@ -295,7 +306,7 @@ class SessionManager:
         skills: Any = (),
         sandbox: str = "",
         user_input_handler: Any = _UNSET,
-        runtime_identity: str = "",
+        runtime_identity: Any = "",
         provider: str = "",
     ) -> ResumeResult:
         """恢复（或新建）会话并返回 :class:`ResumeResult`。
@@ -322,6 +333,20 @@ class SessionManager:
         allow_input = (
             user_input_handler is not _UNSET and user_input_handler is not None
         )
+        cap = self._capabilities(backend)
+        # 1.8.0：模型来源在读取存档 / 构建运行时之前校验（非法 / 不支持 / 冲突）。
+        source = validate_model_source(backend, config, cap)
+        if (
+            source is ModelSource.NATIVE
+            and str(model or "").strip()
+            and not bool(getattr(cap, "native_model_override", False))
+        ):
+            raise HarnessUnsupportedCapabilityError(
+                "model",
+                f"后端 {backend!r} 的 native 模式不支持显式模型选择 {model!r}："
+                "该后端无法保证模型选择不会切换认证来源",
+                backend=str(backend),
+            )
         # P1-1：直接调用 SessionManager 时也自动计算扩展后端安全身份（不依赖
         # 宿主手填 runtime_identity）；原生后端保持旧语义。
         eff_identity, eff_provider = self._effective_identity(
@@ -329,7 +354,6 @@ class SessionManager:
         )
         backend_key = str(backend or "").strip().lower()
         extended = backend_key not in NATIVE_BACKENDS
-        cap = self._capabilities(backend)
         # P1-6：内置扩展后端显式 Skills 需求在不支持时提前失败（不静默忽略）；
         # 第三方后端保持旧行为（不破坏已有第三方调用）。
         if (
@@ -372,6 +396,11 @@ class SessionManager:
         # 在触碰 runtime / 发送 load/resume 之前直接新建。
         if state.resume_invalidated:
             return await _fresh("session_invalidated")
+        # 1.8.0：custom 与 native 的会话不能互相续接（旧存档缺字段 = custom）。
+        if str(state.model_source or "custom") != source.value:
+            return await _fresh(
+                f"model_source: {state.model_source!r} != {source.value!r}"
+            )
 
         # 指纹校验（换基座 / 换模型等 → 新会话）
         if state.backend and state.backend != backend:
@@ -379,19 +408,31 @@ class SessionManager:
         # P1-1：扩展后端身份校验 —— 换程序/账号/参数/权限/回调时禁止复用旧
         # 原生 session_id。扩展后端必须两边都有可靠身份：旧存档缺少身份时
         # 采用保守策略（新建），绝不凭空身份加载旧原生会话。
+        eff_text = eff_identity.as_text()
         if extended:
-            if not eff_identity:
+            if not eff_text:
                 return await _fresh("runtime_identity_unavailable")
             if not state.runtime_identity:
                 return await _fresh("runtime_identity_missing")
-            if state.runtime_identity != eff_identity:
+            if state.runtime_identity != eff_text:
                 return await _fresh(
-                    f"runtime_identity: {state.runtime_identity!r} != {eff_identity!r}"
+                    f"runtime_identity: {state.runtime_identity!r} != {eff_text!r}"
                 )
-        elif state.runtime_identity and state.runtime_identity != eff_identity:
+        elif source is ModelSource.NATIVE:
+            # native codex/dsh：自动身份必须存在且一致；旧 custom 存档（即使
+            # 调用方曾经手填 runtime_identity）也不能在 native 下复用。
+            if not eff_text:
+                return await _fresh("runtime_identity_unavailable")
+            if not state.runtime_identity:
+                return await _fresh("runtime_identity_missing")
+            if state.runtime_identity != eff_text:
+                return await _fresh(
+                    f"runtime_identity: {state.runtime_identity!r} != {eff_text!r}"
+                )
+        elif state.runtime_identity and state.runtime_identity != eff_text:
             # 原生后端旧兼容：仅在存档带身份时比对（空串 = 老存档，跳过）
             return await _fresh(
-                f"runtime_identity: {state.runtime_identity!r} != {eff_identity!r}"
+                f"runtime_identity: {state.runtime_identity!r} != {eff_text!r}"
             )
         if state.provider and state.provider != eff_provider:
             return await _fresh(f"provider: {state.provider!r} != {eff_provider!r}")
@@ -402,7 +443,9 @@ class SessionManager:
         if mismatch:
             return await _fresh(mismatch)
 
-        runtime = await self._get_runtime(backend, config, user_input_handler)
+        runtime = await self._get_runtime(
+            backend, config, user_input_handler, runtime_identity=eff_identity,
+        )
         # P1-8：能力协商结果真正参与恢复判定（例如 ACP 握手声明
         # loadSession=false 时不得再尝试恢复，直接走可解释的新建）。
         eff = getattr(runtime, "effective_capabilities", None)
@@ -411,7 +454,8 @@ class SessionManager:
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skill_tuple,
             sandbox=sandbox, runtime=runtime,
-            runtime_identity=eff_identity, provider=eff_provider,
+            runtime_identity=eff_text, provider=eff_provider,
+            model_source=source.value,
         )
 
         # home 检测：适配器可选方法；未实现 = 按「在」处理（fail-open，
@@ -483,20 +527,35 @@ class SessionManager:
         self, key: str, *, backend: str, config: dict[str, Any] | None,
         cwd: str, model: str, skills: tuple[str, ...], sandbox: str,
         reason: str = "", user_input_handler: Any = _UNSET,
-        runtime_identity: str = "", provider: str = "",
+        runtime_identity: Any = "", provider: str = "",
     ) -> Any:
         eff_identity, eff_provider = self._effective_identity(
             backend, config, runtime_identity, provider,
         )
-        runtime = await self._get_runtime(backend, config, user_input_handler)
         cap = self._capabilities(backend)
+        source = validate_model_source(backend, config, cap)
+        if (
+            source is ModelSource.NATIVE
+            and str(model or "").strip()
+            and not bool(getattr(cap, "native_model_override", False))
+        ):
+            raise HarnessUnsupportedCapabilityError(
+                "model",
+                f"后端 {backend!r} 的 native 模式不支持显式模型选择 {model!r}："
+                "该后端无法保证模型选择不会切换认证来源",
+                backend=str(backend),
+            )
+        runtime = await self._get_runtime(
+            backend, config, user_input_handler, runtime_identity=eff_identity,
+        )
         allow_input = (
             user_input_handler is not _UNSET and user_input_handler is not None
         )
         self._live[key] = _LiveContext(
             backend=backend, model=model, cwd=cwd, skills=skills,
             sandbox=sandbox, runtime=runtime,
-            runtime_identity=eff_identity, provider=eff_provider,
+            runtime_identity=eff_identity.as_text(), provider=eff_provider,
+            model_source=source.value,
         )
         chat = runtime.session(
             thread_id=None, cwd=cwd or None, model=model or None,
@@ -594,6 +653,7 @@ class SessionManager:
             task_context=task_dict,
             runtime_identity=live.runtime_identity,
             provider=live.provider,
+            model_source=str(live.model_source or "custom"),
             resume_invalidated=invalidated,
             payload=payload,
         )

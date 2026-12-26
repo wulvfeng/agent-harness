@@ -103,6 +103,8 @@ class _Entry:
     last_active: float
     busy: bool = False
     stale: bool = False
+    # 1.8.0：该槽位创建时的 model_source（None = 旧调用未提供，不参与判定）。
+    model_source: str | None = None
 
 
 class RuntimePool:
@@ -276,6 +278,7 @@ class RuntimePool:
     async def _acquire(
         self, owner: str, key: str, config_fp: str,
         timeout: float | None = None,
+        model_source: str | None = None,
     ) -> SessionLease:
         started = time.monotonic()
         deadline = (started + timeout) if (timeout is not None and timeout > 0) else None
@@ -301,7 +304,14 @@ class RuntimePool:
                         to_close.append(existing.manager)
                         cond.notify_all()
                         retry = True
-                    elif config_fp and existing.config_fp != config_fp:
+                    elif (
+                        (config_fp and existing.config_fp != config_fp)
+                        or (
+                            model_source is not None
+                            and existing.model_source is not None
+                            and existing.model_source != model_source
+                        )
+                    ):
                         existing.busy = True
                         existing.last_active = time.monotonic()
                         entry = existing
@@ -331,6 +341,7 @@ class RuntimePool:
                             key=key,
                             manager=manager,
                             config_fp=config_fp,
+                            model_source=model_source,
                             last_active=time.monotonic(),
                             busy=True,
                         )
@@ -359,6 +370,7 @@ class RuntimePool:
                         else:
                             entry.manager = new_manager
                             entry.config_fp = config_fp
+                            entry.model_source = model_source
                             entry.last_active = time.monotonic()
                             installed = True
                     if leaked is not None:
@@ -425,6 +437,8 @@ class RuntimePool:
         timeout: float | None = None,
         backend: str | None = None,
         config: dict[str, Any] | None = None,
+        model_source: str | None = None,
+        runtime_identity: str = "",
     ) -> AsyncIterator[SessionLease]:
         """租一个会话的独占运行时。
 
@@ -440,15 +454,46 @@ class RuntimePool:
         ``backend`` / ``config``（1.7，可选）：未传 ``config_fp`` 时由包自动
         计算运行时身份（扩展后端覆盖完整有效配置）；外部传入旧 ``config_fp``
         且指定扩展后端时二者合并，保证相同外部指纹下换程序/账号仍能隔离。
+        ``runtime_identity``（1.8.0 审核修复）：显式账号身份参与 native / 扩展
+        后端的池指纹，身份变化时重建 manager；custom codex/dsh 保持旧口径。
 
         ``timeout``：可选等待上限（秒，<=0/None = 不限）。同一会话前一轮未结束、
         或池容量耗尽等待空闲槽位超过上限时，抛 :class:`HarnessTimeoutError`。
         """
-        if backend is not None:
-            from .identity import resolve_pool_fingerprint
+        from .identity import ResolvedIdentity, resolve_pool_fingerprint
 
-            config_fp = resolve_pool_fingerprint(str(backend), config, config_fp)
-        lease = await self._acquire(str(owner), str(key), config_fp, timeout=timeout)
+        if backend is not None:
+            from .model_source import model_source_from_config
+
+            config_fp = resolve_pool_fingerprint(
+                str(backend), config, config_fp, runtime_identity=runtime_identity,
+            )
+            # 1.8.0：把模型来源作为槽位维度；custom<->native 即使 config_fp
+            # 为空（custom 默认配置）也必须重建，不能复用另一模式的运行时。
+            computed_source = model_source_from_config(config).value
+            # 调用方显式给了 model_source 时不能静默覆盖（内部只传其一）。
+            if model_source is not None and model_source != computed_source:
+                raise ValueError(
+                    f"model_source={model_source!r} 与 config 的 model_source="
+                    f"{computed_source!r} 冲突"
+                )
+            model_source = computed_source
+        elif isinstance(runtime_identity, ResolvedIdentity):
+            # 已计算完成的内部身份：直接使用其结构化池指纹，不重复叠加。
+            if not config_fp:
+                config_fp = runtime_identity.pool_fingerprint()
+            if model_source is None:
+                model_source = runtime_identity.model_source
+        elif runtime_identity:
+            # 未给 backend/config 的兼容入口：结构化区分两个字段，不拆分字符串去重。
+            from .identity import _structured_pool_identity
+
+            config_fp = _structured_pool_identity(
+                "", "", config_fp, str(runtime_identity or ""),
+            )
+        lease = await self._acquire(
+            str(owner), str(key), config_fp, timeout=timeout, model_source=model_source,
+        )
         invalidate = False
         try:
             yield lease

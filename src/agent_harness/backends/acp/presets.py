@@ -17,6 +17,11 @@ _DEFAULT_ENV_ALLOWLIST: tuple[str, ...] = (
     "PATH", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE",
     "CODEX_HOME", "DSH_HOME", "LANG", "LC_ALL", "PYTHONIOENCODING",
 )
+#: native 模式额外继承的官方配置/登录目录变量（不是 API Key，不会扩大凭据暴露面）。
+_NATIVE_ENV_ALLOWLIST_EXTRA: tuple[str, ...] = (
+    "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+    "XDG_STATE_HOME", "XDG_CACHE_HOME", "GEMINI_CLI_HOME",
+)
 
 
 @dataclass(frozen=True)
@@ -133,12 +138,35 @@ def resolve_launch_env(
     - 预设注入（如 dsh-acp 的 ``DSH_HOME``）优先于 ``acp.env``。
     """
     from .config import acp_section, env_overrides
+    from ...model_source import (
+        ModelSource,
+        effective_native_codex_home,
+        effective_native_dsh_home,
+        model_source_from_config,
+    )
 
     active = preset or resolve_preset(backend, config)
     section = acp_section(config)
     raw_allow = section.get("env_allowlist")
-    allowlist = (
-        tuple(str(x) for x in raw_allow) if raw_allow is not None else None
-    )
+    native = model_source_from_config(config) is ModelSource.NATIVE
+    if raw_allow is not None:
+        allowlist: tuple[str, ...] | None = tuple(str(x) for x in raw_allow)
+    elif native:
+        # custom 的默认白名单逐字不变；native 额外继承官方 Agent 常用的配置/
+        # 登录目录变量（GitHub CLI / Gemini CLI 等），仍不继承 API Key。
+        allowlist = _DEFAULT_ENV_ALLOWLIST + _NATIVE_ENV_ALLOWLIST_EXTRA
+    else:
+        allowlist = None
     injected = {**env_overrides(config), **dict(active.env)}
-    return child_env(injected, allowlist=allowlist)
+    env = child_env(injected, allowlist=allowlist)
+    if native:
+        key = str(backend or "").strip().lower()
+        if key == "dsh-acp":
+            # dsh --profile acp 必须显式 DSH_HOME；用统一解析结果（冲突会报错），
+            # 未配置时默认官方 ~/.dsh。实际启动 env 与身份计算同一口径。
+            env["DSH_HOME"] = effective_native_dsh_home(config)
+        elif key == "codex-acp":
+            # codex-acp 原生 Home 支持 config.codex_home / acp.codex_home /
+            # 环境 CODEX_HOME；统一解析后注入子进程，保证身份与启动一致。
+            env["CODEX_HOME"] = effective_native_codex_home(config)
+    return env

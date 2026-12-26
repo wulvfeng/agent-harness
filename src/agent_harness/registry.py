@@ -122,6 +122,11 @@ def create_default_registry() -> HarnessRegistry:
 
         return build_dsh_agent(config=config, logger=logger, **kwargs)
 
+    # 标记内置工厂：Scope 仅对内置 DSH 工厂套用真实 DSH 配置合并投影，
+    # 第三方自定义注册表即使占用 "dsh" 键也不会被强行按内置语义解释。
+    _codex._builtin_backend = "codex"  # type: ignore[attr-defined]
+    _dsh._builtin_backend = "dsh"  # type: ignore[attr-defined]
+
     # 能力声明（Phase 5）：只声明，不改变任何默认行为。
     # codex 仍默认 Sandbox.full_access；dsh 仍默认 danger-full-access。
     from .capabilities import HarnessCapabilities, SandboxLevel
@@ -154,6 +159,11 @@ def create_default_registry() -> HarnessRegistry:
             portable_export=True,
             # MCP 凭据承载：codex 原生支持 header/env，不支持 URL query（实测）。
             mcp_carrier_locations=("header", "env"),
+            # 1.8.0：native 复用官方 Codex 登录/配置；允许指定原生模型 id。
+            # 认证状态可经官方 account/read 查询（不发起模型请求）。
+            supported_model_sources=("custom", "native"),
+            native_model_override=True,
+            auth_status_check=True,
         ),
     ))
     reg.register(HarnessSpec(
@@ -185,6 +195,9 @@ def create_default_registry() -> HarnessRegistry:
             portable_export=True,
             # MCP 凭据承载：dsh 原生支持 header/query/env（实测 0.2.1rc2）。
             mcp_carrier_locations=("header", "query", "env"),
+            # 1.8.0：native 复用官方 DSH_HOME / 环境凭据；SDK 无认证状态查询。
+            supported_model_sources=("custom", "native"),
+            native_model_override=True,
         ),
     ))
     return reg
@@ -253,6 +266,7 @@ def create_extended_registry(*, acp: bool = False, llm: bool = False) -> Harness
                 resume_scope="session",
                 resume_requires=("session_id", "model"),
                 capabilities_negotiated=False,
+                supported_model_sources=("custom",),
             )
         else:
             # ACP 协议层静态声明（与 backends.acp.capabilities 保持一致）：

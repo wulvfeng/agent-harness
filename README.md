@@ -82,6 +82,11 @@ openai-codex  ·  deepseek-harness  ·  你的第三方 SDK
 - **通用 LLM 直连**（1.6）：`llm` 后端支持 openai-chat / openai-responses /
   anthropic，httpx 异步流式（仅 llm extra 需要，基础包仍零强制依赖）；
   有状态 SSE / 完成信号检测 / 断流失败；首版只做文本，不执行工具/Shell/文件/MCP
+- **Native 原生模型配置模式**（1.8.0）：显式 `model_source="native"` 时由官方
+   Agent 自己管理模型连接与认证（Codex 官方登录、DSH 自身配置、已登录的 ACP Agent），
+   包内不注入 custom API Key / Base URL / Provider / 模型路由；默认仍为 custom，
+   旧调用与旧指纹 / 旧会话逐字兼容。能力可声明、可查询，提供可选的认证状态检测；
+   custom ↔ native 切换会重建运行时且不会互相续接。
 
 ## 安装
 
@@ -336,6 +341,58 @@ async with TaskAgentScope() as scope:
 from agent_harness import build_agent
 agent = build_agent("codex", config=cfg)   # 未启动，需自己 await agent.start()
 ```
+
+**Scope 缓存、参数覆盖与并发身份规则（1.8.0）**：
+
+- **custom DSH 连接参数入口与优先级**：既可放在 `config`（顶层 `api_key` / `base_url` / `model`
+  / `dsh_home` / `provider_id`+`protocol` / `extra` 等），也可作为 `scope.get("dsh", ...)`、
+  `build_agent` 或 `build_dsh_agent` 的工厂覆盖 kwargs（如 `api_key="..."`、`dsh_home="..."`）。
+  连接参数合并优先级：**工厂覆盖 kwargs > `config.extra` > `config` 顶层 > 环境/settings 默认**。
+  其中 **Home（`dsh_home`）优先级为：工厂 `kwargs.dsh_home` > `config.extra.dsh_home` >
+  `config.dsh_home` > settings/默认目录**（与 1.7.0 一致；空串/`None` 工厂 Home 视为未指定，
+  不覆盖低优先级 Home）。`provider_id`+`protocol` 仅在 config 合并阶段转换为 `provider`/`api`
+  （kwargs override 裸写 `provider_id` 不改路由）。
+- **何时重建 / 何时复用（第六、七轮方向性规则）**：最终生效的静态运行时配置（连接参数、模型、
+  Home、`extra_env`、`mcp_servers` 等）变化时，Scope 先关闭旧实例再创建新实例；被高优先级
+  override 覆盖的低优先级字段变化不影响身份。`user_input_handler` / `logger` 等动态参数
+  变化不触发重建。方向矩阵：
+  - 未指定配置 → 未指定配置：复用（即使期间系统默认环境变化，只要调用方仍未指定新配置就继续复用）；
+  - 显式配置 A → 未指定配置（`config=None` 或不传 `config`）：兼容复用 A；
+  - 默认实例（创建时默认配置 A）→ 显式配置 B：用新请求最终有效配置与**实例创建时的实际摘要**
+    比较——一致则复用（例如默认仍是 A 时的 `{}` / 仅默认 `model_source`），不同则关闭旧实例
+    重建并应用新配置。即使系统默认已从 A 变成 B，旧实例 A 也不会被误判为与 B 等价；
+  - 显式 A → 相同 A：复用；显式 A → 不同 B：重建；Custom ↔ Native：重建。
+- **默认 Runtime 的创建时配置快照（第七轮）**：Scope 为每个已缓存内置 DSH 实例在内部保存
+  `_effective_digests`（仅 16 位十六进制摘要，不存明文 key/配置）。该摘要只在实例 `start()`
+  成功且归属校验通过后，从**实际实例持有的 `_config`** 计算并登记；旧实例淘汰、启动失败/
+  取消未入缓存、延迟完成的废弃任务、`Scope.close()` 时均同步清理，绝不回填。即使默认配置
+  在请求进入与实例构造之间变化，缓存摘要也始终对应实例实际创建配置。
+- **凭据/默认轮换的支持边界（不是自动热更新）**：本机制不做环境轮询或自动账号刷新。当系统
+  默认凭据/模型轮换后，调用方需在下一次 `get` 中**显式传入新配置**才会触发比较与重建；完全
+  不传新配置时仍按历史语义复用。若 SDK 在更晚的子进程启动阶段才读取的宿主环境值或外部官方
+  账号文件状态发生变化，超出 Scope 配置快照识别范围，需调用方显式传入配置或使用独立 Scope。
+- **`config=None` 与 `config={}` 边界**：`config=None` 表示未指定新配置（`fp` 为空），`config={}`
+  表示显式空配置（`fp` 非空），两者并发初始化仍按不同身份拒绝冲突；顺序上默认配置未变时
+  默认实例与 `{}` 最终运行时配置等价，允许复用；默认配置已变时 `{}` 按当前默认构造新实例。
+- **Native 与 Custom 的 Home 规则区分**：Custom DSH 按上面的覆盖优先级生效；Native 继续执行
+  严格规则——多个显式 Home 来源（含工厂 kw 与 config/extra）指向不同目录时早抛
+  `HarnessConfigError`（只报字段名），同路径不同写法允许。
+- **等价写法复用**：省略 `model_source` 与 `"custom"` / `ModelSource.CUSTOM` / `None` / `""` /
+  大小写空白变体 / `acp.model_source` 等价；`native` 的枚举/嵌套/大小写写法同理；Home 的
+  `str`/`Path`、等价绝对路径与后端支持的合法嵌套位置（如 native 的 `acp.dsh_home`、DSH 的
+  `extra.dsh_home`）在一致时等价。非法 `model_source` 与冲突写法仍抛 `HarnessConfigError`。
+- **DSH Native 完整账号身份 vs 实际配置快照（第八轮）**：内置 DSH 在 native 模式下同时维护两个
+  独立的身份维度——完整原生账号身份（`scope_native_base_fp` 经 `runtime_cache_identity` 计算，
+  覆盖 `runtime_identity`、`native_identity`、原生 Home、model/profile/配置与环境摘要，支持
+  `ResolvedIdentity` 结构化传入）和实际实例创建时的配置快照（`_effective_digests`）。缓存复用
+  必须两者同时一致：同一官方 Home 下切换 `runtime_identity` 或 `native_identity` 任一字段都会
+  关闭旧 Runtime 并重建（绝不因为 Home/模型相同而复用旧账号）；两者均一致才复用。Custom 模式
+  继续使用第七轮的创建时配置快照，不受 Native 规则影响。同一官方 Home 切换账号请为每次 `get`
+  显式传入当前 `runtime_identity`（或通过 `SessionManager.resume(..., runtime_identity=...)` /
+  `native_identity` 传递非敏感账号标识）。
+- **并发限制**：同一 Scope 同一 backend 只允许同身份并发共享初始化；不同 key、不同 Home
+  或 custom/native 混用的并发初始化会明确抛 `HarnessError`。多账号同时在线请使用独立
+  `TaskAgentScope`（或 `RuntimePool` 不同槽位）。Scope 只存凭据摘要，异常文本只报字段名。
 
 ### 能力模型（`capabilities.py`）
 
@@ -641,6 +698,9 @@ finally:
 | MCP 凭据承载 | header/env | header/query/env | 默认 fail-closed（不伪造） | ❌ |
 | 工具执行 | ✅ | ✅ | 由 Agent 决定（权限默认拒绝） | ❌（首版纯文本） |
 | 结构化输出 / 技能 | ✅ | 部分 | 不声明 | ❌ |
+| 模型来源 `model_source` | custom / native | custom / native | custom / native | 仅 custom |
+| native 显式 `model` | ✅ | ✅ | ❌（无标准接口） | — |
+| 认证状态 `check_auth` | ✅ 官方 `account/read` | ❌ unsupported | ❌ unsupported | ❌ unsupported |
 
 `runtime.effective_capabilities` = 静态声明 ∩ 握手协商 ∩ 宿主允许；实例协商结果
 独立保存，不回写全局注册表。`usage_update` 的上下文窗口占用与
@@ -715,6 +775,222 @@ LLM 完成判定（三协议流式与非流式一致）：必须收到协议原�
 - 扩展后端失败不影响已安装的原生 SDK 后端；SessionState 旧存档仍可读取——
   原生后端 `runtime_identity` 为空时按旧行为续接，扩展后端旧存档缺少身份时
   保守新建，不加载旧原生 ID。
+
+## Native 原生模型配置模式（1.8.0）
+
+
+默认仍然是 **custom**。`model_source` 只决定「模型连接配置和认证由谁提供」，
+不是新 backend、也不是 transport；调用方显式选择 native 后，官方 Agent 自己管理
+模型连接与认证，agent-harness 负责启动、调用和管理 Agent。
+完整可运行示例：`examples/native_model_source.py`（`capabilities` / `auth` / `identity` /
+`native` / `custom` 子命令；只有带 prompt 的运行命令会真正调用模型）。
+
+```python
+from agent_harness import ModelSource, build_agent, create_extended_registry
+
+# 1) 原有调用：不传 model_source，行为与 1.7.0 一致（默认 custom）
+codex = build_agent("codex", config=cfg)
+
+# 2) 显式 custom：与不传等价
+codex_custom = build_agent("codex", config={"model_source": "custom", **cfg})
+
+# 3) Codex native：复用官方登录与 CODEX_HOME / ~/.codex 配置
+codex_native = build_agent("codex", config={"model_source": "native"})
+
+# 4) DSH native：复用官方 DSH_HOME 与 DSH 自己的认证
+dsh_native = build_agent("dsh", config={"model_source": "native"})
+
+# 5) 通用 ACP native：接入已登录的第三方 Agent（命令来自可信宿主配置）
+reg = create_extended_registry(acp=True)
+gemini = build_agent("acp", registry=reg, config={
+    "model_source": "native",
+    "acp": {"command": "gemini", "args": ["--experimental-acp"]},
+})
+
+# 6) 同一系统混用：每个会话各自用 config 选择模式，互不影响
+reviewer = build_agent("llm", registry=create_extended_registry(llm=True), config=llm_cfg)
+worker = build_agent("codex", config={"model_source": "native"})
+```
+
+> native 需要用户**提前完成官方配置/登录**；native 不等于免费使用模型，也不保证
+> 一定使用官方服务器（最终取决于用户的原生 Agent 配置，例如自定义 provider 或网关）。
+> 不同 Agent 的认证方式不同（ChatGPT 登录、OAuth、API Key、配置文件、系统凭据等），
+> 本包不统一管理第三方官方账号登录。
+
+### 各后端行为与支持矩阵
+
+| 后端 | custom | native | native 显式 model | native 认证状态检测 |
+|---|---|---|---|---|
+| `codex` | 原有逻辑 | 官方登录 + CODEX_HOME/config.toml | ✅ 只选择原生 provider 下的模型 | ✅ `AsyncCodex.account()` |
+| `dsh` | 原有逻辑 | 官方 DSH_HOME + DSH 认证 | ✅ 作为原生模型 id 传入 | ❌ unsupported |
+| `acp` / `codex-acp` / `dsh-acp` | 原有逻辑 | Agent 自己的登录/配置 | ❌（标准 ACP 无模型选择接口） | ❌ unsupported |
+| `llm` | 原有逻辑 | ❌ 提前报错 | — | ❌ unsupported |
+| 第三方适配器（未声明） | ✅ 默认 | ❌ unsupported | — | ❌ unsupported |
+
+能力可查询，不需要靠捕获异常猜测：
+
+```python
+caps = create_extended_registry(acp=True).capabilities("codex")
+caps.supported_model_sources   # ('custom', 'native')
+caps.supports_model_source("native")
+caps.native_model_override     # native 模式是否允许指定 model
+caps.auth_status_check         # 是否实现 check_auth()
+```
+
+`HarnessCapabilities` 新增字段全部带默认值：`supported_model_sources=('custom',)`、
+`native_model_override=False`、`auth_status_check=False`。第三方适配器不改代码仍然
+按 custom 工作；要支持 native 需显式声明并实现，不能只改声明不实现。
+
+### native 模式下各后端不做什么
+
+- **Codex**：不注入 `model_provider` / `model_providers.*` / `CODEX_USER_API_KEY` /
+  `base_url` / `model_context_window` / `model_max_output_tokens`。保留沙箱、
+  `web_search`、MCP 与 `extra.reasoning_effort`；`model` 可选（只改原生模型 id）。
+  可选 `codex_home` 只给本次子进程注入 `CODEX_HOME`，不改 `os.environ`，用于
+  多用户/多运行时并发隔离不同官方配置目录；不显式给则尊重环境 `CODEX_HOME` 或 `~/.codex`。
+- **DSH**：不读包内 `GEN_DSH_MODEL/PROVIDER/API_KEY/BASE_URL` 作为 native 配置，
+  不向 SDK 传 provider / api_key / base_url，不注入 `DEEPSEEK_API_KEY` /
+  `DEEPSEEK_BASE_URL`。DSH_HOME 取「显式 `dsh_home` > 环境 `DSH_HOME` > `~/.dsh`」，
+  不再默认 `cwd/.dsh`；保留 profile、权限、Skills、MCP、流式桥接与超时。自动生成的
+  stream-bridge / skills / MCP patch 写到 `AGENT_HARNESS_CACHE_DIR` 或
+  `~/.agent-harness/dsh-patches/<home摘要>`，不写官方 DSH_HOME。
+- **ACP**：不注入 custom 模型连接；`codex-acp` / `dsh-acp` 的 `acp.env` 中属于对应官方
+  保留集合（Home / 认证 / 模型路由变量）的项在配置校验阶段明确报错，只报告字段名、不回显
+  值（不误删 MCP 等无关配置；通用 `acp` 第三方 Agent 的正常启动配置照常放行）。native
+  默认额外继承 APPDATA / LOCALAPPDATA / XDG_* / GEMINI_CLI_HOME 等官方配置目录，
+  但不继承 OPENAI_API_KEY 等 API Key；`acp.env_allowlist` 显式给出时仍按调用方白名单。
+  `dsh-acp` 未给 `acp.dsh_home` 且宿主无 DSH_HOME 时默认 `~/.dsh`；`auth_method_id`
+  继续用于 Agent 官方认证握手。native 不允许指定 `model`（标准 ACP 无法保证模型选择）。
+- **LLM**：纯 API 直连没有独立 Agent 登录环境，`model_source='native'` 抛
+  `HarnessUnsupportedCapabilityError`，不静默回退 custom。
+
+> **DSH 的真实限制**：项目依赖锁定 `deepseek-harness-sdk==0.3.0rc2` 与
+> `deepseek-harness-runtime-bin==0.3.0rc2`（本机曾安装 0.2.1rc2，历史验证也覆盖
+> 0.2.2rc2 / 0.3.0rc2）。锁定版本的 `DeepSeekHarnessConfig` 仍默认
+> `provider="deepseek-official"`、`model="deepseek-v4-flash"`，没有查询 profile 默认模型
+> 的公开接口。因此 DSH native 未指定 `model` 时使用 SDK 自身的默认 provider/model，
+> **不会解析** profile 里的 `agent-default-model` 配置；需要与 profile 默认一致时请显式
+> 传 `model`，或继续用 custom。native 仍复用 DSH_HOME 与 DSH 自身的认证；这不是「读取了
+> 用户所有官方配置」的承诺。
+
+### 认证状态检测（可选）
+
+```python
+from agent_harness import AuthStatus, check_auth
+
+result = await agent.check_auth()          # 运行时方法（可选）
+result = await check_auth(agent, timeout=10)  # 顶层 helper：未实现 → unsupported
+print(result.to_dict())
+# {'backend': 'codex', 'model_source': 'native', 'status': 'authenticated',
+#  'auth_method': 'chatgpt', 'message': None}
+if result.status is AuthStatus.AUTHENTICATED:
+    ...
+```
+
+- 状态值：`authenticated` / `unauthenticated` / `unknown` / `unsupported`。
+- Codex 用官方 `AsyncCodex.account()`（`account/read`）判断账号类型，不发起模型请求，
+  不登录、不退出、不刷新 Token；返回只含 `chatgpt` / `api_key` / `amazon_bedrock` / `gcp`
+  等方法名，不含邮箱、Token、Cookie 或凭据文件内容。
+- DSH / ACP / LLM 没有可靠的官方认证状态查询 → `unsupported`；检测失败 / 超时 →
+  `unknown`；顶层 `check_auth(runtime)` 对没有 `check_auth()` 的第三方运行时返回
+  `unsupported`，不向 Protocol 添加必选方法。
+- 正常调用不需要先做认证检测；不默认弹浏览器或进入交互式登录。
+
+### 身份、运行时池与会话恢复
+
+- **custom 指纹不变**：`config_fingerprint()` / `resolve_runtime_identity()` 在 custom
+  下的输出与 1.7.0 逐字一致（`model_source='custom'` 不参与旧指纹）。
+- **native 自动身份**：包含 model_source、有效原生 home（显式配置 / 环境 / 官方默认）、
+  显式 model、profile（dsh）、整份配置摘要与认证相关环境摘要；只回 16 位摘要，不含明文。
+  不读取/散列 OAuth Token 或凭据文件。
+- **不跨模式续接**：`SessionState` 新增 `model_source` 字段（旧存档缺字段按 custom 读）；
+  custom ↔ native 互相新建（reason 含 `model_source`），native 还要求 `runtime_identity`
+  一致；旧 native 存档缺身份 → `runtime_identity_missing`。
+- **池/Scope 重建**：`RuntimePool` 与 `TaskAgentScope` 跟踪槽位的 model_source；
+  custom ↔ native 切换即使 config_fp 为空（默认 custom）也会关闭旧运行时并重建；
+  native 同配置正确复用。`SessionManager` 模式切换后按原有上下文交接机制返回
+  `context` / `task_context`，由调用方注入新会话。
+- **显式账号切换失效**：同一原生 home 内换账号无法在「不读凭据文件」的前提下自动
+  识别。可传非敏感显式身份：`SessionManager.resume(..., runtime_identity='account-b')`、
+  `TurnRequest(runtime_identity='account-b')`、`RuntimePool.session(..., config_fp='account-b')`
+  （native 下自动身份始终保留，外部值只能追加），或 native config 里放
+  `native_identity='account-b'`（参与身份摘要）触发重建 / 新建。不传时同一 home 的
+  换账号需要调用方自行让旧运行时失效（如新建 SessionManager / Pool 槽位）。
+- **portable 安全边界**：Codex / DSH native 的 `export_session(portable=True)` 返回空、
+  `import_session` 拒绝，避免把官方 home 的配置 / 凭据 / 会话打包或解包覆盖。native
+  会话不跨机迁移（依赖官方 Agent 自己的持久化）；custom 的既有 portable 行为不变。
+- **结构化池身份（第二轮审核）**：`RuntimePool` 的 native / 扩展后端指纹采用
+  `pool2:<摘要>`，把自动身份、外部 `config_fp` 与显式 `runtime_identity` 作为独立字段
+  做确定性 JSON 摘要；相同字符串出现在不同字段不再被误合并，字段值含 `|` 也不会破坏
+  边界。调用链内用 `ResolvedIdentity` 传递已计算结果，不重复拼接；custom codex/dsh 的
+  1.7.0 外部 `config_fp` 语义逐字不变。历史兼容边界：六后端的
+  `resolve_runtime_identity` 与 1.7.0 逐字一致，codex/dsh custom 的
+  `resolve_pool_fingerprint` 也与 1.7.0 一致；ACP 系列与 LLM 的池指纹为 `pool2:`
+  结构化摘要，与 1.7.0 旧拼接值不同（旧格式存在字段碰撞）。
+- **启动失败清理（第二轮审核）**：`TaskAgentScope` 在 Runtime 构造成功但 `start()`
+  抛异常 / 超时 / 取消时，会给未入缓存的实例一次带超时的 `close()` 清理机会，保留
+  原始异常与取消语义，失败实例不进入缓存、不回退复用旧账号 Runtime，允许后续重试。
+  清理任务自身抛出 `CancelledError` 不被误判为外部取消；后台清理任务由强引用集合持有、
+  完成后移除并消费异常（第三轮审核）。
+- **有界初始化与关闭（第三轮审核）**：各 backend 的初始化作为独立任务跟踪，
+  `TaskAgentScope.close()` 主动取消并有界等待初始化任务，不再等待初始化锁；已关闭的
+  Scope 不会回填延迟完成的 Runtime。若第三方 SDK 完全忽略取消，Scope 的等待仍受
+  `CLOSE_TIMEOUT` 约束，但无法强制终止不合作的 Python 协程，该任务由后台集合可靠持有。
+- **Scope 并发所有权（第四轮审核）**：每个 backend 的活跃初始化任务由 Scope 统一拥有，
+  并关联创建时的**有效身份**（model_source、有效配置全字段摘要、缓存身份）。同 backend
+  同身份并发 `get()` 共享一次初始化；同 backend 不同身份**并发初始化**时明确抛
+  `HarnessError`（提示等待完成或为不同账号使用独立 Scope），绝不静默返回错误账号实例。
+  顺序调用的身份切换仍按既有语义关闭旧实例并重建，不破坏 1.7.0 兼容性。
+  单个等待者取消通过 `asyncio.shield` 隔离，不影响其他有效等待者；所有等待者都取消后
+  Scope 主动取消并回收未完成的初始化任务；废弃任务即使延迟完成也不会回填缓存。
+  `close()` 由唯一共享关闭任务执行，所有调用方等待该任务，单个调用方取消不中断整体
+  清理，后续再次 `close()` 可继续等待同一流程，已启动实例不会残留。
+
+### 服务端 / 多用户部署注意
+
+- **`model_source` 正式入口与冲突处理（第二轮审核）**：`model_source` 只能通过
+  `config`（顶层，或兼容 `acp.model_source`）指定；工厂额外参数（`build_agent` /
+  `build_dsh_agent` 的 `**overrides`）不得单方面决定或覆盖它。重复给出但语义一致允许，
+  冲突或非法值一律抛 `HarnessConfigError`（只报字段名，不回显值）；native 下
+  `dsh_home` / 认证字段 / 保留环境变量的 overrides 冲突同样拒绝，确保身份、能力校验、
+  最终 Runtime 模式与 portable 保护始终一致。校验通过后，框架会消费重复的 `model_source`
+  参数，不再透传给不接受该参数的底层 SDK / Runtime（六内置后端行为一致，第三方 kwargs
+  原样透传；第三轮审核）。
+- **Native Home 优先级（第二轮审核）**：显式 `codex_home` / `dsh_home`（含
+  `extra.dsh_home`、合法 ACP 显式 Home） > 宿主官方环境变量 `CODEX_HOME` /
+  `DSH_HOME` > `~/.codex` / `~/.dsh`。宿主环境变量属于默认配置发现，显式 Home 可覆盖
+  它且不修改 `os.environ`；被覆盖的宿主 Home 不再影响身份计算。多个显式来源指向不同
+  目录仍报配置冲突；同目录（含 Windows 大小写/分隔符等价写法）正常接受。多账号并发
+  时为每个 Runtime 单独指定 `codex_home` / `dsh_home` 即可，无需改动进程级环境。
+  `codex_home` / `dsh_home` 也可作为工厂参数（`build_agent` / `build_dsh_agent` /
+  `TaskAgentScope.get`）传入：公共入口会合入有效配置并参与身份与缓存判断，不会静默
+  忽略，也不会错误透传给 SDK 构造函数；`llm` 明确拒绝 Home 参数（第三轮审核）。
+  多账号**同时**运行时，请为每个账号使用独立 `TaskAgentScope`（或独立
+  `RuntimePool` 槽位）；同一 Scope 的同一 backend 仅支持顺序身份切换，不支持不同身份
+  的并发初始化。
+
+- native 不是天然的用户账号隔离机制：同一进程/同一 home 的并发 Agent 共享官方认证。
+  多用户部署应为每个隔离边界使用独立的官方 home（如 per-user `CODEX_HOME` /
+  `DSH_HOME` 或 native `codex_home` / `dsh_home`），并配合操作系统文件权限隔离。
+- 本包不复制官方凭据到普通会话目录、不修改进程级全局环境变量、不主动改写用户
+  已有官方配置文件；native 的 `codex_home` 只通过子进程 env 传入。
+- native 模式下显式传入冲突的 custom 连接配置（`api_key` / `base_url` /
+  `provider_id` / `protocol` / 窗口覆盖等，或 ACP 的凭据 env）会在配置校验阶段报
+  `HarnessConfigError`（只列字段名，不回显值）。
+
+### 已知限制与未验证
+
+- DSH native 不解析 profile 的 `agent-default-model`（锁定 SDK 的
+  `DeepSeekHarnessConfig` 默认 `deepseek-official` / `deepseek-v4-flash`，见上）；
+  未指定 model 时使用 SDK 默认值。
+- DSH / ACP / LLM 的 `check_auth()` 是 `unsupported`；Codex 认证状态依赖官方
+  `account/read` 返回值。
+- 自动化测试使用假 SDK / 假 runtime，不依赖真实账号、网络或模型费用。真实 Codex
+  SDK / ChatGPT 登录、DSH 原生登录、Gemini CLI 等第三方 ACP 的端到端调用未验证
+  （本机无 openai-codex / codex CLI；未获授权进行真实登录或付费请求）。
+- 官方 SDK / 第三方 Agent 自身的认证方式、刷新与失效策略由它们决定；本包只做
+  启动、调用、管理与会声明的状态查询。
+
 
 ## 接入一个第三方 harness
 
@@ -826,11 +1102,15 @@ python -m unittest test_my_backend.py
 | `create_extended_registry` / `resolve_target` | **Stable**（1.4 起） | 扩展注册表独立实例、backend+transport 解析；老入口不变 |
 | `runtime_fingerprint` | **Stable**（1.4 起） | 扩展后端确定性指纹；`config_fingerprint` 输出逐字不变 |
 | `resolve_runtime_identity` | **Stable**（1.7 起） | 按 backend 自动计算运行时身份（含程序/凭据值与有效环境摘要）；原生后端沿用旧指纹 |
-| `effective_runtime_identity` / `resolve_pool_fingerprint` | **Stable**（1.7 起） | 自动身份与外部附加身份幂等合并；Pool 槽位指纹统一口径 |
+| `effective_runtime_identity` / `resolve_pool_fingerprint` | **Stable**（1.7 起） | 自动身份与外部附加身份幂等合并；Pool 槽位指纹统一口径（native/扩展后端自第二轮起为 `pool2:` 结构化摘要，custom 旧口径不变） |
 | `HarnessUnsupportedCapabilityError` | **Stable**（1.7 起） | 显式能力需求不被后端支持时 fail-closed 抛错（`capability` / `backend`） |
 | `effective_capabilities` | **Stable**（1.7 起） | 静态声明 ∩ 握手协商 ∩ 宿主允许的有效能力 |
 | `HarnessCapabilities.mcp_carrier_locations` / `capabilities_negotiated` | **Stable**（1.4 起） | 带默认值新字段，位置参数兼容 |
 | `SessionState.runtime_identity` / `provider` | **Stable**（1.4 起） | 带默认值新字段，1.3.0 存档可读 |
+| `ModelSource` / `config['model_source']` | **Stable**（1.8.0 起） | 默认 custom；native 显式选择；非法值抛 `HarnessConfigError` |
+| `HarnessCapabilities.supported_model_sources` / `native_model_override` / `auth_status_check` | **Stable**（1.8.0 起） | 带默认值新字段，位置参数兼容 |
+| `AuthStatus` / `AuthCheckResult` / `check_auth()` | **Stable**（1.8.0 起） | 可选运行时方法 + 顶层 helper；不加入 AgentRuntime Protocol |
+| `SessionState.model_source` | **Stable**（1.8.0 起） | 带默认值 "custom"，旧存档可读 |
 | `backends/` / `codex/` 下的 SDK 适配 | **Internal** | 随上游 SDK 升级调整，不保证跨版本稳定 |
 | `_` 前缀的私有实现 | **Internal** | 随时可能变化 |
 

@@ -120,7 +120,9 @@ def _positive_int(raw: Any) -> int | None:
     return value if value > 0 else None
 
 
-def _config_overrides(config: dict[str, Any] | None) -> tuple[str, ...]:
+def _config_overrides(
+    config: dict[str, Any] | None, *, native: bool = False,
+) -> tuple[str, ...]:
     """把供应商配置翻译成 codex config_overrides。
 
     config 为 None 时只保留沙箱覆盖（系统默认路径，如冒烟的假 agent 链路）。
@@ -143,45 +145,53 @@ def _config_overrides(config: dict[str, Any] | None) -> tuple[str, ...]:
     if not config:
         return tuple(overrides)
 
-    model = (config.get("model") or "").strip()
-    provider_id = (config.get("provider_id") or "").strip()
-    protocol = (config.get("protocol") or "").strip()
-    base_url = (config.get("base_url") or "").strip()
-    api_key = (config.get("api_key") or "").strip()
+    if native:
+        # native：只允许用 model=... 选择一个原生 Provider 支持的模型；不注入
+        # model_provider / model_providers.* / api_key / base_url / 窗口覆盖，
+        # 完全尊重 ~/.codex/config.toml（或 CODEX_HOME）里的原生 provider 配置。
+        model = (config.get("model") or "").strip()
+        if model:
+            overrides.append(f"model={model}")
+    else:
+        model = (config.get("model") or "").strip()
+        provider_id = (config.get("provider_id") or "").strip()
+        protocol = (config.get("protocol") or "").strip()
+        base_url = (config.get("base_url") or "").strip()
+        api_key = (config.get("api_key") or "").strip()
 
-    if model:
-        overrides.append(f"model={model}")
-    if provider_id:
-        overrides.append(f"model_provider={provider_id}")
-    if provider_id:
-        # ⚠️ name 必填：codex 校验 model_providers.<id> 的 name 非空，缺失/为空
-        # 直接 `error loading default config: provider name must not be empty`
-        # —— 子进程起不来，表现为 TransportClosedError: Codex process closed stdout。
-        # 为什么用 provider_id 而不是 endpoint 显示名：provider_id 受正则约束
-        # （^[a-z][a-z0-9-]*$），纯 ASCII 恒安全；中文显示名进子进程参数有编码风险。
-        # 超管环境一直没炸是巧合——~/.codex/config.toml 里手工定义过同名 provider
-        # （带 name），-c override 与 TOML 合并后补上了；全新 provider_id 就会炸。
-        overrides.append(f"model_providers.{provider_id}.name={provider_id}")
-    if provider_id and protocol:
-        wire_api = _WIRE_API_BY_PROTOCOL.get(protocol)
-        if wire_api:
-            overrides.append(f"model_providers.{provider_id}.wire_api={wire_api}")
-    if provider_id and base_url:
-        overrides.append(f"model_providers.{provider_id}.base_url={base_url}")
-    if provider_id and api_key:
-        overrides.append(f"model_providers.{provider_id}.env_key={CODEX_USER_API_KEY_ENV}")
+        if model:
+            overrides.append(f"model={model}")
+        if provider_id:
+            overrides.append(f"model_provider={provider_id}")
+        if provider_id:
+            # ⚠️ name 必填：codex 校验 model_providers.<id> 的 name 非空，缺失/为空
+            # 直接 `error loading default config: provider name must not be empty`
+            # —— 子进程起不来，表现为 TransportClosedError: Codex process closed stdout。
+            # 为什么用 provider_id 而不是 endpoint 显示名：provider_id 受正则约束
+            # （^[a-z][a-z0-9-]*$），纯 ASCII 恒安全；中文显示名进子进程参数有编码风险。
+            # 超管环境一直没炸是巧合——~/.codex/config.toml 里手工定义过同名 provider
+            # （带 name），-c override 与 TOML 合并后补上了；全新 provider_id 就会炸。
+            overrides.append(f"model_providers.{provider_id}.name={provider_id}")
+        if provider_id and protocol:
+            wire_api = _WIRE_API_BY_PROTOCOL.get(protocol)
+            if wire_api:
+                overrides.append(f"model_providers.{provider_id}.wire_api={wire_api}")
+        if provider_id and base_url:
+            overrides.append(f"model_providers.{provider_id}.base_url={base_url}")
+        if provider_id and api_key:
+            overrides.append(f"model_providers.{provider_id}.env_key={CODEX_USER_API_KEY_ENV}")
 
-    # ---- 模型窗口 / 输出上限（2026-12-16）----
-    # 平台模型目录里填的 context_window / max_output_tokens 经配置顶层键透传
-    # （远端容器模式下模型目录本身不下发）。codex CLI 对目录外的自定义模型
-    # 会用内置元数据自报窗口（tokenUsage.model_context_window），导致平台填的
-    # 窗口不生效；这里显式覆盖成 config.toml 的规范键，与平台配置保持一致。
-    context_window = _positive_int(config.get("model_context_window"))
-    if context_window:
-        overrides.append(f"model_context_window={context_window}")
-    max_output_tokens = _positive_int(config.get("model_max_output_tokens"))
-    if max_output_tokens:
-        overrides.append(f"model_max_output_tokens={max_output_tokens}")
+        # ---- 模型窗口 / 输出上限（2026-12-16）----
+        # 平台模型目录里填的 context_window / max_output_tokens 经配置顶层键透传
+        # （远端容器模式下模型目录本身不下发）。codex CLI 对目录外的自定义模型
+        # 会用内置元数据自报窗口（tokenUsage.model_context_window），导致平台填的
+        # 窗口不生效；这里显式覆盖成 config.toml 的规范键，与平台配置保持一致。
+        context_window = _positive_int(config.get("model_context_window"))
+        if context_window:
+            overrides.append(f"model_context_window={context_window}")
+        max_output_tokens = _positive_int(config.get("model_max_output_tokens"))
+        if max_output_tokens:
+            overrides.append(f"model_max_output_tokens={max_output_tokens}")
 
     # ---- 内置 MCP（2026-11-14）----
     # 只有调用方**显式带上** mcp_servers 键才启用管控：config=None / 冒烟 /
@@ -204,7 +214,9 @@ def _config_overrides(config: dict[str, Any] | None) -> tuple[str, ...]:
     return tuple(overrides)
 
 
-def _env(config: dict[str, Any] | None) -> dict[str, str] | None:
+def _env(
+    config: dict[str, Any] | None, *, native: bool = False,
+) -> dict[str, str] | None:
     """把 api_key 与内置 MCP 凭据装进子进程环境变量。
 
     - api_key：配合 ``model_providers.<id>.env_key`` 指向它；
@@ -221,10 +233,11 @@ def _env(config: dict[str, Any] | None) -> dict[str, str] | None:
         for name, value in mcp_env.items():
             if isinstance(name, str) and name and isinstance(value, str):
                 env[name] = value
-    api_key = (config.get("api_key") or "").strip()
-    if api_key:
-        # 放最后：模型 key 的固定变量名不允许被 MCP 同名变量覆盖
-        env[CODEX_USER_API_KEY_ENV] = api_key
+    if not native:
+        api_key = (config.get("api_key") or "").strip()
+        if api_key:
+            # 放最后：模型 key 的固定变量名不允许被 MCP 同名变量覆盖
+            env[CODEX_USER_API_KEY_ENV] = api_key
     return env or None
 
 
@@ -258,9 +271,33 @@ def build_codex_agent(
     """
     from openai_codex import CodexConfig
 
+    from ..model_source import (
+        ModelSource,
+        consume_framework_kwargs,
+        effective_native_codex_home,
+        model_source_from_config,
+        validate_native_conflicts,
+    )
+
+    # 统一消费框架拥有的 model_source / codex_home 工厂参数，避免透传给 CodexAgent。
+    effective_config, rest_overrides = consume_framework_kwargs("codex", config, overrides)
+    source = model_source_from_config(effective_config)
+    native = source is ModelSource.NATIVE
+    if native:
+        # 直接调用工厂也做一次冲突校验（build_agent 已校验；这里保证不绕过）。
+        validate_native_conflicts("codex", effective_config, allow_model=True)
+    env = _env(effective_config, native=native)
+    native_home = ""
+    if native:
+        native_home = effective_native_codex_home(effective_config)
+        # 始终把统一解析出的有效 Home 注入本次子进程 env（str / Path / 相对路径
+        # 一视同仁）；不写 os.environ，不修改调用方 config。这样身份计算、
+        # SessionHome、account() 与实际 SDK 启动看到的目录完全一致。
+        env = dict(env or {})
+        env["CODEX_HOME"] = native_home
     codex_config = CodexConfig(
-        config_overrides=_config_overrides(config),
-        env=_env(config),
+        config_overrides=_config_overrides(effective_config, native=native),
+        env=env,
     )
 
     # 思考档位默认 low（2026-11-17）。
@@ -282,7 +319,7 @@ def build_codex_agent(
     # 这里翻译成 codex 原生值。normalize_effort 也认存量手敲的 codex/dsh 原生值，
     # 非法值回退 low —— 它是 str 子类、构造不校验，必须先归一再构造。
     kwargs: dict[str, Any] = {}
-    extra = (config or {}).get("extra") or {}
+    extra = (effective_config or {}).get("extra") or {}
     # extra 可能是非字典（底层函数允许测试/特殊场景直传），统一在 isinstance 块内读取，
     # 块外不碰 .get —— 否则字符串/列表类型的 extra 会在 .get 处抛 AttributeError。
     raw_effort: Any = None
@@ -299,7 +336,7 @@ def build_codex_agent(
     kwargs["default_effort"] = ReasoningEffort(
         normalize_effort(raw_effort, "codex")
     )
-    kwargs.update(overrides)
+    kwargs.update(rest_overrides)
 
     agent = CodexAgent(
         config=codex_config,
@@ -307,12 +344,15 @@ def build_codex_agent(
         logger=logger,
         **kwargs,
     )
+    agent._model_source = source.value
+    if native:
+        agent._codex_home = native_home
     # 用户问答（Phase 5）：可选注入，None 时保持 SDK 默认行为（全不询问）。
     # 与 dsh 侧一致地支持两种给法：显式形参优先，其次 config["user_input_handler"]
     # （注册表路径只能传 config，必须支持从 config 读取，否则问答在注册表下不可用）。
     handler = user_input_handler
-    if handler is None and isinstance(config, dict):
-        handler = config.get("user_input_handler")
+    if handler is None and isinstance(effective_config, dict):
+        handler = effective_config.get("user_input_handler")
     if handler is not None:
         agent._user_input_handler = handler
     return agent

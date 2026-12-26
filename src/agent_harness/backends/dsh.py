@@ -98,7 +98,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
-from ..errors import HarnessError
+from ..auth import AuthCheckResult, AuthStatus
+from ..errors import HarnessConfigError, HarnessError
 from ..events import AgentEvent, iter_agent_events
 from ..mcp import (
     MCP_ENV_KEY,
@@ -109,6 +110,12 @@ from ..text import (
     shorten_paths as _shorten_paths,
     short_path as _short_path,
     truncate_line as _truncate_line,
+)
+from ..model_source import (
+    ModelSource,
+    effective_native_dsh_home,
+    model_source_from_config,
+    validate_native_conflicts,
 )
 from .dsh_stream_bridge import (
     DEFAULT_STREAM_COALESCE_MS,
@@ -363,6 +370,10 @@ class DshRuntime:
     def __init__(self, config: dict[str, Any], *, logger_: logging.Logger | None = None) -> None:
         self._config = config
         self.log = logger_ or logger
+        # 1.8.0：模型来源；native 必须由 build_dsh_agent / 调用方显式设置。
+        self._model_source = model_source_from_config(config)
+        if self._model_source is ModelSource.NATIVE:
+            validate_native_conflicts("dsh", config, allow_model=True)
         self._slots: "OrderedDict[tuple[str, str, tuple[str, ...], str], _Slot]" = OrderedDict()
         self._pool_lock: asyncio.Lock | None = None
         # 启动串行锁：多个运行时共享同一个 DSH_HOME，而 dsh 启动时会往
@@ -532,9 +543,21 @@ class DshRuntime:
 
     # ---- 会话状态（P0，包内通用会话抽象用） -----------------------------
 
+    def _effective_home(self) -> str:
+        """统一的有效 DSH_HOME：native 走公共解析器，custom 保留旧选择行为。
+
+        ``build_dsh_agent`` 会把解析结果写入 ``config["dsh_home"]``；但直接构造
+        ``DshRuntime(config=...)`` 时可能只有 ``extra.dsh_home`` 或仅依赖环境
+        ``DSH_HOME``。统一在这里解析，保证 Session Home / 环境校验 / patch 目录 /
+        子进程启动参数全部与身份计算使用同一目录。
+        """
+        if self._model_source is ModelSource.NATIVE:
+            return effective_native_dsh_home(self._config)
+        return str(self._config.get("dsh_home") or "")
+
     def _session_home(self) -> Path:
         """dsh 会话状态目录：DSH_HOME（session 元数据 + profiles + patches）。"""
-        return Path(self._config.get("dsh_home") or str(Path.home() / ".dsh"))
+        return Path(self._effective_home() or str(Path.home() / ".dsh"))
 
     def session_home_exists(self, session_id: str) -> bool:
         """home 里是否已有该 session_id 的持久化记录。"""
@@ -546,6 +569,10 @@ class DshRuntime:
         """导出会话 payload；非 portable 返回空（就地引用）。"""
         if not portable:
             return b""
+        if self._model_source is ModelSource.NATIVE:
+            # native 复用官方 DSH_HOME：profiles/patches 属于用户配置，可能含
+            # 认证/Provider 信息；绝不打包进 SessionState.payload。
+            return b""
         from ..session_home import pack_home
 
         # dsh 的 session 状态可能在 DSH_HOME 根下多个子目录，打包整个 home
@@ -554,9 +581,25 @@ class DshRuntime:
 
     def import_session(self, state: Any) -> None:
         """把 portable payload 解包回 DSH_HOME。"""
+        if self._model_source is ModelSource.NATIVE:
+            raise HarnessConfigError(
+                "dsh native 模式禁止导入会话 payload：避免覆盖官方 DSH_HOME 中的 profiles/patches/凭据"
+            )
         from ..session_home import unpack_home
 
         unpack_home(getattr(state, "payload", b"") or b"", self._session_home())
+
+    async def check_auth(self, *, timeout: float | None = None) -> AuthCheckResult:
+        """DSH SDK（含锁定的 0.3.0rc2）没有认证状态查询接口 → 明确 unsupported。
+
+        native 模式依赖 DSH 自己的登录/凭据；本包不读取 .credentials.yaml，
+        不伪造 authenticated / unauthenticated。"""
+        return AuthCheckResult(
+            backend="dsh",
+            model_source=self._model_source.value,
+            status=AuthStatus.UNSUPPORTED,
+            message="DeepSeek Harness SDK 未提供官方认证状态查询接口",
+        )
 
     # ---- 契约：session --------------------------------------------------
 
@@ -803,6 +846,26 @@ class DshRuntime:
                 reason = "运行时已关闭" if self._closed else "槽位配置已失效"
                 raise DshError(f"dsh {reason}，已关闭刚启动的实例")
 
+    def _patch_dir(self) -> Path:
+        """生成 patch 的目录：custom = DSH_HOME/patches；native = 包自有缓存目录。
+
+        native 复用用户真实 DSH_HOME 时，不能把 stream-bridge / skills / MCP 的
+        自动生成文件写进官方 home（避免修改用户已有官方配置），因此改写到
+        ``$AGENT_HARNESS_CACHE_DIR 或 ~/.agent-harness`` 下按 home 摘要隔离的目录。
+        """
+        cfg = self._config
+        explicit = cfg.get("patch_dir")
+        if explicit:
+            return Path(str(explicit))
+        if self._model_source is ModelSource.NATIVE:
+            cache = os.environ.get("AGENT_HARNESS_CACHE_DIR") or str(
+                Path.home() / ".agent-harness"
+            )
+            home = os.path.normcase(self._effective_home())
+            digest = hashlib.sha256(home.encode("utf-8")).hexdigest()[:12]
+            return Path(cache) / "dsh-patches" / digest
+        return Path(cfg["dsh_home"]) / "patches"
+
     def _route_patch_path(self, slot: _Slot) -> str | None:
         """为本槽位生成/复用「路由声明」覆盖文件，返回其绝对路径（None = 不需要）。
 
@@ -818,6 +881,9 @@ class DshRuntime:
             写盘走「临时文件 + os.replace」，避免多个 worker 线程互相看到半截内容。
         """
         cfg = self._config
+        if self._model_source is ModelSource.NATIVE:
+            # native 不声明 custom 路由，不改写 DSH_HOME 的 patches。
+            return None
         provider = str(cfg.get("provider") or "").strip()
         # 内置路由无需声明；显式把 provider 配成 deepseek-official 时也一样
         # （pi-ai 再去认领这个名字会以 DUPLICATE_ADAPTER 失败）。
@@ -854,7 +920,7 @@ class DshRuntime:
 
         digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
         try:
-            patch_dir = Path(cfg["dsh_home"]) / "patches"
+            patch_dir = self._patch_dir()
             patch_dir.mkdir(parents=True, exist_ok=True)
             path = patch_dir / f"route-{provider}-{digest}.yml"
             if not path.exists() or path.read_text("utf-8") != text:
@@ -865,7 +931,7 @@ class DshRuntime:
             # 写不进就当作没有这份声明，让下面照常启动 —— 失败信息会由运行时
             # 以 NO_ADAPTER 抛出，比在这里抛更贴近事实（也可能 patches 目录不可写
             # 但路由其实早已就绪）。
-            self.log.error("写入 dsh 路由声明失败（%s/patches）：%s", cfg["dsh_home"], exc)
+            self.log.error("写入 dsh 路由声明失败（%s）：%s", patch_dir, exc)
             return None
         return str(path)
 
@@ -894,12 +960,12 @@ class DshRuntime:
         cfg = self._config
         text = _render_skills_patch(
             slot.skill_roots,
-            dsh_home=str(cfg.get("dsh_home") or ""),
+            dsh_home=self._effective_home() or str(cfg.get("dsh_home") or ""),
             agents_home=str(cfg.get("agents_home") or ""),
         )
         digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
         try:
-            patch_dir = Path(cfg["dsh_home"]) / "patches"
+            patch_dir = self._patch_dir()
             patch_dir.mkdir(parents=True, exist_ok=True)
             path = patch_dir / f"skills-{digest}.yml"
             if not path.exists() or path.read_text("utf-8") != text:
@@ -907,7 +973,7 @@ class DshRuntime:
                 tmp.write_text(text, "utf-8")
                 os.replace(tmp, path)
         except OSError as exc:
-            self.log.error("写入 dsh 技能根声明失败（%s/patches）：%s", cfg["dsh_home"], exc)
+            self.log.error("写入 dsh 技能根声明失败（%s）：%s", patch_dir, exc)
             return None
         return str(path)
 
@@ -932,7 +998,7 @@ class DshRuntime:
             return None
         digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
         try:
-            patch_dir = Path(cfg["dsh_home"]) / "patches"
+            patch_dir = self._patch_dir()
             patch_dir.mkdir(parents=True, exist_ok=True)
             path = patch_dir / f"mcp-{digest}.yml"
             if not path.exists() or path.read_text("utf-8") != text:
@@ -940,7 +1006,7 @@ class DshRuntime:
                 tmp.write_text(text, "utf-8")
                 os.replace(tmp, path)
         except OSError as exc:
-            self.log.error("写入 dsh MCP 声明失败（%s/patches）：%s", cfg["dsh_home"], exc)
+            self.log.error("写入 dsh MCP 声明失败（%s）：%s", patch_dir, exc)
             return None
         return str(path)
 
@@ -961,7 +1027,8 @@ class DshRuntime:
             self.log.info("dsh 流式桥接已禁用（stream_mode=off），按完整消息整段输出")
             return None
         patch_path = install_stream_bridge(
-            str(cfg.get("dsh_home") or ""), log=self.log
+            self._effective_home() or str(cfg.get("dsh_home") or ""), log=self.log,
+            patch_dir=self._patch_dir(),
         )
         if patch_path:
             self._stream_bridge_installed = True
@@ -985,7 +1052,10 @@ class DshRuntime:
         from deepseek_harness import DeepSeekHarness, DeepSeekHarnessConfig
 
         cfg = self._config
-        patch_path = self._route_patch_path(slot)
+        native = self._model_source is ModelSource.NATIVE
+        # native 不生成 custom 路由声明；其余 patch（stream/skills/MCP）照常，
+        # 但写进包自有 patch 目录（_patch_dir），不修改官方 DSH_HOME。
+        patch_path = None if native else self._route_patch_path(slot)
         # 技能根也是**启动期**参数（坑 5）：没有技能时返回 None，不进 patches
         skills_patch = self._skills_patch_path(slot)
         # 内置 MCP 同样是启动期 insert patch；清单为空时 None，不进 patches
@@ -993,7 +1063,7 @@ class DshRuntime:
         # 实时文本增量桥接（--patch 注入小插件把 assistant-stream 帧转成通知）；
         # 写盘失败返回 None → 降级为旧的整段输出，不阻断对话
         stream_patch = self._stream_bridge_patch_path()
-        api_key = cfg.get("api_key")
+        api_key = None if native else cfg.get("api_key")
         # 子进程环境变量（SDK 会 merge 进 os.environ 后再传给运行时）。
         # ⚠️ `DSH_PERMISSION_MODE` 是 dsh **官方定义**的配置名，必须原样使用 ——
         # 与下面 ENDPOINT_API_KEY_ENV 注释里「自定义变量避开 DSH_ 前缀」不冲突：
@@ -1039,35 +1109,50 @@ class DshRuntime:
             question_handler = getattr(ui_handler, "dsh_question_handler", ui_handler)
             ui_kwargs["on_user_question"] = question_handler
             ui_kwargs["approval_requests"] = True
-        harness_cfg = DeepSeekHarnessConfig(
-            provider=cfg["provider"],
-            # 模型是运行时级参数（坑 1）：槽位自带（session 传入）；空 = 配置默认
-            model=slot.model or cfg["model"],
-            reasoning_effort=cfg.get("reasoning_effort"),
-            max_tokens=cfg.get("max_tokens"),
+        if native:
+            dsh_home = self._effective_home()
+        else:
+            dsh_home = cfg["dsh_home"]
+        harness_kwargs: dict[str, Any] = {
+            "reasoning_effort": cfg.get("reasoning_effort"),
+            "max_tokens": cfg.get("max_tokens"),
             # 工作区：模型写产物的地方（技能也靠它向上查找 .agents/skills）
-            cwd=slot.cwd,
-            profile=cfg["profile"],
-            dsh_home=cfg["dsh_home"],
+            "cwd": slot.cwd,
+            "profile": cfg.get("profile") or DEFAULT_PROFILE,
+            "dsh_home": dsh_home,
             # 显式传 dsh_bin 时才会跳过捆绑运行时；官方的
             # deepseek-harness-runtime-bin 已随 wheel 装好 → 保持 None 用内置的
-            dsh_bin=cfg.get("dsh_bin"),
+            "dsh_bin": cfg.get("dsh_bin"),
             # 只保护握手回执；整轮上限由本模块的 wait_for 兜底（坑 2）
-            initialize_timeout_seconds=cfg["initialize_timeout"],
-            request_timeout_seconds=cfg.get("request_timeout"),
-            shutdown_timeout_seconds=cfg["shutdown_timeout"],
-            # 内置 deepseek-official 路由从环境读 key；声明式路由从 apiKeyEnv 读
-            api_key=api_key,
-            base_url=cfg.get("base_url"),
+            "initialize_timeout_seconds": cfg["initialize_timeout"],
+            "request_timeout_seconds": cfg.get("request_timeout"),
+            "shutdown_timeout_seconds": cfg["shutdown_timeout"],
             # --patch 层按顺序叠加：流式桥接 + 路由声明 + 技能根追加 + 内置 MCP insert。
             # 各层 id 互不相同（插入条目都是新 id，不覆盖任何已有行），
             # 所以顺序不影响结果；insert 层放最后便于排查 dump-config。
-            patches=tuple(
+            "patches": tuple(
                 p for p in (stream_patch, patch_path, skills_patch, mcp_patch) if p
             ),
-            env=env,
+            "env": env,
             **ui_kwargs,
-        )
+        }
+        if native:
+            # native：provider / api_key / base_url 全部不传 —— 用 SDK 自带默认
+            # provider（deepseek-official）与 DSH 自己的认证配置；显式 model 仅作为
+            # 原生模型 id 传给 initialize（能力声明 native_model_override=True）。
+            model = (slot.model or cfg.get("model") or "").strip()
+            if model:
+                harness_kwargs["model"] = model
+        else:
+            harness_kwargs.update(
+                provider=cfg["provider"],
+                # 模型是运行时级参数（坑 1）：槽位自带（session 传入）；空 = 配置默认
+                model=slot.model or cfg["model"],
+                # 内置 deepseek-official 路由从环境读 key；声明式路由从 apiKeyEnv 读
+                api_key=api_key,
+                base_url=cfg.get("base_url"),
+            )
+        harness_cfg = DeepSeekHarnessConfig(**harness_kwargs)
         if patch_path:
             self.log.info(
                 "dsh 路由声明已就绪: provider=%s api=%s model=%s patch=%s",
@@ -1166,7 +1251,8 @@ class DshRuntime:
                 "deepseek-harness，那是第三方同名包）"
             ) from exc
 
-        dsh_home = Path(self._config["dsh_home"])
+        raw_home = self._effective_home()
+        dsh_home = Path(raw_home) if raw_home else Path(self._config["dsh_home"])
         try:
             dsh_home.mkdir(parents=True, exist_ok=True)
         except OSError as exc:  # pragma: no cover
@@ -2341,7 +2427,9 @@ def _read_settings(settings_obj: Any = None) -> dict[str, Any]:
     }
 
 
-def _merge_endpoint_config(base: dict[str, Any], endpoint: dict[str, Any]) -> dict[str, Any]:
+def _merge_endpoint_config(
+    base: dict[str, Any], endpoint: dict[str, Any], *, native: bool = False,
+) -> dict[str, Any]:
     """把「该用户在该基座的激活接入点」叠加到系统默认配置之上。
 
     为什么叠加而不是替换：接入点只填了用户关心的几个字段（key / 模型 / 地址），
@@ -2365,10 +2453,36 @@ def _merge_endpoint_config(base: dict[str, Any], endpoint: dict[str, Any]) -> di
             未知协议才会被拒）。在这里**fail fast**是刻意的：静默换一条路由
             会让请求发往完全不相干的端点，错误信息指向上游 4xx，极难定位。
     """
+    if native:
+        # native：只保留非模型连接配置（extra/profile/timeouts/MCP 等）；
+        # 清掉 base 中来自包内 settings 的 custom 模型默认值，绝不污染官方环境。
+        validate_native_conflicts("dsh", endpoint, allow_model=True)
+        # 统一 Home 解析：多个显式来源冲突在进入合并前就报错。
+        effective_native_dsh_home(endpoint)
+        merged = dict(base)
+        drop = (
+            "api_key", "base_url", "provider", "provider_id", "provider_name",
+            "api", "model", "model_catalog", "model_context_window",
+            "model_max_output_tokens", "protocol", "model_provider",
+        )
+        for key in drop:
+            merged.pop(key, None)
+        merged["model_catalog"] = []
+        merged["model_source"] = "native"
+        sanitized = {k: v for k, v in endpoint.items() if k not in drop}
+        # 递归走非 native 分支处理 extra / MCP / 数值参数；此时已无连接字段。
+        result = _merge_endpoint_config(merged, sanitized, native=False)
+        model = _blank_to_none(endpoint.get("model"))
+        if model is not None:
+            result["model"] = model
+        result["model_source"] = "native"
+        result["dsh_home"] = effective_native_dsh_home(endpoint)
+        return result
+
     merged = dict(base)
 
-    # 顶层字段：base_url / api_key / model 直接透传
-    for key in ("base_url", "api_key", "model"):
+    # 顶层字段：base_url / api_key / model / dsh_home 直接透传
+    for key in ("base_url", "api_key", "model", "dsh_home"):
         value = _blank_to_none(endpoint.get(key))
         if value is not None:
             merged[key] = value
@@ -2480,6 +2594,62 @@ def _merge_endpoint_config(base: dict[str, Any], endpoint: dict[str, Any]) -> di
 merge_endpoint_config = _merge_endpoint_config
 
 
+def _resolve_dsh_factory_config(
+    *,
+    config: dict[str, Any] | None = None,
+    settings_obj: Any = None,
+    user_input_handler: Any = None,
+    overrides: Any = None,
+) -> dict[str, Any]:
+    """纯计算地解析 build_dsh_agent 最终传给 DshRuntime 的配置（不构造实例、不启动 SDK）。
+
+    1.8.0 第五轮：Scope 的身份计算与实际工厂共用这一份合并优先级，避免
+    config 入口与 overrides 入口各算一套身份。调用方原始 config / overrides 不被修改。
+    """
+    merged = _read_settings(settings_obj)
+    from ..model_source import (
+        ModelSource,
+        consume_framework_kwargs,
+        effective_native_dsh_home,
+        model_source_from_config,
+        validate_factory_overrides,
+        validate_native_conflicts,
+    )
+
+    # 统一消费框架拥有的 model_source / Home 工厂参数：
+    # 有效配置同时用于身份、缓存、SDK 启动与 Session Home，避免 overrides 被静默忽略。
+    effective_config, rest_overrides = consume_framework_kwargs("dsh", config, overrides)
+    source = model_source_from_config(effective_config)
+    native = source is ModelSource.NATIVE
+    if native:
+        validate_factory_overrides("dsh", effective_config, rest_overrides, allow_model=True)
+        # 包内 settings 的 GEN_DSH_* 模型连接默认值不得污染 native；
+        # DSH_HOME 改用官方发现：显式 dsh_home > 环境 DSH_HOME > ~/.dsh。
+        for key in (
+            "api_key", "base_url", "provider", "provider_id", "provider_name",
+            "api", "model", "model_catalog", "model_context_window",
+            "model_max_output_tokens", "protocol", "model_provider",
+        ):
+            merged.pop(key, None)
+        merged["model_catalog"] = []
+        merged["dsh_home"] = effective_native_dsh_home(effective_config)
+        merged["model_source"] = source.value
+    if effective_config:
+        merged = _merge_endpoint_config(merged, effective_config, native=native)
+    merged.update(rest_overrides)
+    if native:
+        validate_native_conflicts("dsh", merged, allow_model=True)
+        if model_source_from_config(merged) is not source:
+            raise HarnessConfigError(
+                "model_source 冲突：最终配置与已校验的模型来源不一致"
+            )
+        merged["dsh_home"] = effective_native_dsh_home(effective_config)
+        merged["model_source"] = source.value
+    if user_input_handler is not None:
+        merged["user_input_handler"] = user_input_handler
+    return merged
+
+
 def build_dsh_agent(
     *,
     logger: Any = None,
@@ -2499,14 +2669,13 @@ def build_dsh_agent(
         user_input_handler: 可选问答回调；None = 保持 SDK 默认（不询问）。
         **overrides: 透传覆盖（优先级最高，供测试/特殊场景用）。
 
-    ⚠️ 本函数会 import `deepseek_harness`（经由 _validate_environment），
-    因此必须**惰性调用**（core.agent.build_agent 里就是函数内 import）——
-    否则用 codex 时也会被拖进 dsh 依赖链。
+    配置解析见 `_resolve_dsh_factory_config`；真实子进程环境检查在 `start()` 阶段
+    惰性进行（`deepseek_harness` 按需导入，构造期不强制拉起 SDK）。
     """
-    merged = _read_settings(settings_obj)
-    if config:
-        merged = _merge_endpoint_config(merged, config)
-    merged.update(overrides)
-    if user_input_handler is not None:
-        merged["user_input_handler"] = user_input_handler
+    merged = _resolve_dsh_factory_config(
+        config=config,
+        settings_obj=settings_obj,
+        user_input_handler=user_input_handler,
+        overrides=overrides,
+    )
     return DshRuntime(merged, logger_=logger or logger)
